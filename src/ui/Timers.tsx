@@ -1,0 +1,173 @@
+import { ArrowUpRight, Maximize2, ChevronDown, Plus, Timer, PictureInPicture2 } from 'lucide-react';
+import { dayStart, ordered, summary } from '../model';
+import {
+  type UI,
+  api,
+  compact,
+  Running,
+  NewProject,
+  Heading,
+  AddTime,
+  Stats,
+  Strip,
+  Name,
+  TimerButton,
+  Brand,
+  live,
+  lastStop,
+  style,
+  span,
+  clock,
+  dateLabel,
+  duration,
+  pages,
+  type Page,
+} from './shared';
+export function Timers({ ui }: { ui: UI }) {
+  const { state, now, open } = ui;
+  const start = dayStart(now),
+    data = summary(state.entries, start, now, now),
+    projects = ordered(state.projects);
+  const rows = projects.map((p) => {
+    const current = live(state, p),
+      last = lastStop(state, p.id);
+    const sub = current ? (
+      <span className="on">
+        Running since {current.start < start ? dateLabel(current.start, true) + ' · ' : ''}
+        {clock(current.start)}
+      </span>
+    ) : last && last > start ? (
+      'Stopped at ' + clock(last)
+    ) : (
+      'No time today'
+    );
+    const total = data.totals.get(p.id) ?? 0;
+    return (
+      <div key={p.id} className={'project ' + (compact ? 'fastrow' : 'timerow')} style={style(p.color)}>
+        <Name
+          p={p}
+          sub={compact ? undefined : sub}
+          onClick={() => (compact ? api.show('projects') : open({ kind: 'project', project: p }))}
+        />
+        <div className="row">
+          {current && (
+            <span className="wave" aria-label="Running">
+              <i />
+              <i />
+              <i />
+              <i />
+            </span>
+          )}
+          <span
+            className={
+              (compact ? 'mono' : 'clock') + (!current ? ' off muted' : '') + (!total ? ' empty' : '')
+            }
+          >
+            {duration(total, state.settings.seconds)}
+          </span>
+        </div>
+        <TimerButton p={p} ui={ui} />
+      </div>
+    );
+  });
+  if (compact)
+    return (
+      <div className="popup">
+        <div className="pophead">
+          <Brand />
+          <div className="right">
+            <button className="iconbutton" title="Open Tandem" onClick={() => api.show('timers')}>
+              <Maximize2 />
+            </button>
+            <button className="iconbutton" title="Hide" onClick={api.hide}>
+              <ChevronDown />
+            </button>
+          </div>
+        </div>
+        <div className="quick">
+          <div className="spread">
+            <Running ui={ui} />
+            <small>Today</small>
+          </div>
+          <div className="quickrows">
+            {rows.length ? rows : <p>Add your first project to start tracking.</p>}
+          </div>
+          <div className="quickbottom">
+            <button className="tlink" onClick={() => api.show('new')}>
+              <Plus />
+              New project
+            </button>
+            <div className="loc">
+              Elapsed today <b>{span(data.elapsed)}</b>
+            </div>
+          </div>
+        </div>
+        <nav className="appnav">
+          {(['day', 'history', 'reports', 'projects', 'settings'] as Page[]).map((k) => {
+            const [label, I] = pages[k];
+            return (
+              <button className="navitem" key={k} onClick={() => api.show(k)}>
+                <I />
+                {label}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+    );
+  if (!rows.length)
+    return (
+      <>
+        <Heading title="Today" sub={dateLabel(start)} />
+        <div className="welcome">
+          <div className="illustration" aria-hidden>
+            <div />
+            <div />
+            <div />
+            <span>
+              <Timer />
+            </span>
+          </div>
+          <h2>{state.projects.length ? 'All projects archived' : 'What are you working on?'}</h2>
+          <p>Start with a project name. You can run several timers together and see where they overlap.</p>
+          <button className="primary" onClick={() => open({ kind: 'project' })}>
+            <Plus />
+            {state.projects.length ? 'New project' : 'Create your first project'}
+          </button>
+          {state.projects.length > 0 && (
+            <button className="tlink" onClick={() => ui.go('projects')}>
+              Manage projects
+            </button>
+          )}
+        </div>
+        <div className="welcomefoot">
+          <PictureInPicture2 />
+          Tandem stays in your {navigator.platform.startsWith('Mac') ? 'menu bar' : 'system tray'} when you
+          close this window.
+        </div>
+      </>
+    );
+  return (
+    <>
+      <Heading title="Today" sub={dateLabel(start)}>
+        <NewProject ui={ui} />
+      </Heading>
+      <div className="toc">
+        <Running ui={ui} />
+        <small className="total-label">Time today</small>
+        <AddTime ui={ui} link />
+      </div>
+      {rows}
+      <div className="daily">
+        <div className="sumbar">
+          <Stats data={data} />
+          <button className="tlink" onClick={() => ui.go('reports')}>
+            View report
+            <ArrowUpRight />
+          </button>
+        </div>
+        <Strip data={data} ui={ui} />
+      </div>
+    </>
+  );
+}

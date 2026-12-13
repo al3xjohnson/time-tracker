@@ -1,0 +1,228 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Tracker } from '../src/store';
+import { Service } from '../src/service';
+import { type Action, type Entry, summary, dayStart, weekStart, addDays } from '../src/model';
+
+function create(name: string, start = false): Action {
+  return { kind: 'create', color: 0, icon: 0, pinned: false, name, start };
+}
+function fixture() {
+  let now = 1000;
+  const tracker = new Tracker(':memory:', () => now);
+  for (const n of ['One', 'Two', 'Three', 'Four']) tracker.apply(create(n));
+  return { tracker, advance: () => (now += 1000) };
+}
+function sample(projectId: number, start: number, end: number | null): Entry {
+  return { projectId, start, end, note: '', id: 1 };
+}
+test('starting a second project requires an explicit choice, including create and start', () => {
+  const { tracker } = fixture();
+  tracker.apply({ kind: 'start', id: 1 });
+  const before = tracker.snapshot();
+  assert.throws(() => tracker.apply({ kind: 'start', id: 2 }), /still running/);
+  assert.throws(() => tracker.apply(create('Five', true)), /still running/);
+  assert.deepEqual(tracker.snapshot(), before);
+  assert.throws(
+    () => tracker.apply({ kind: 'save', projectId: 2, start: 999, end: null, note: '' }),
+    /Use Start/,
+  );
+  assert.throws(() => tracker.apply({ kind: 'archive', id: 1, archived: true }), /Stop/);
+  tracker.close();
+});
+test('three concurrent timers are independent, repeated starts and stops are idempotent', () => {
+  const { tracker, advance } = fixture();
+  tracker.apply({ kind: 'start', id: 1 });
+  advance();
+  tracker.apply({ kind: 'start', id: 2, mode: 'parallel' });
+  advance();
+  tracker.apply({ kind: 'start', id: 3, mode: 'parallel' });
+  advance();
+  tracker.apply({ kind: 'start', id: 1, mode: 'switch' });
+  assert.deepEqual(
+    tracker.snapshot().entries.map((e) => e.end),
+    [null, null, null],
+  );
+  tracker.apply({ kind: 'stop', id: 2 });
+  advance();
+  tracker.apply({ kind: 'stop', id: 2 });
+  assert.deepEqual(
+    tracker.snapshot().entries.map((e) => e.end),
+    [null, 4000, null],
+  );
+  tracker.apply({ kind: 'stopAll' });
+  assert.deepEqual(
+    tracker.snapshot().entries.map((e) => e.end),
+    [5000, 4000, 5000],
+  );
+  tracker.close();
+});
+test('a switch closes all active sessions at the exact instant of the new start', () => {
+  const { tracker, advance } = fixture();
+  tracker.apply({ kind: 'start', id: 1 });
+  advance();
+  tracker.apply({ kind: 'start', id: 2, mode: 'parallel' });
+  advance();
+  const snapshot = tracker.apply({ kind: 'start', id: 3, mode: 'switch' });
+  assert.deepEqual(
+    snapshot.entries.map((e) => [e.projectId, e.start, e.end]),
+    [
+      [3, 3000, null],
+      [2, 2000, 3000],
+      [1, 1000, 3000],
+    ],
+  );
+  tracker.close();
+});
+test('switch rolls back if a clock adjustment makes the start invalid', () => {
+  let t = 10000;
+  const db = new Tracker(':memory:', () => t);
+  db.apply(create('First'));
+  db.apply(create('Other'));
+  db.apply({ kind: 'save', projectId: 2, start: 500, end: 9000, note: '' });
+  db.apply({ kind: 'start', id: 1 });
+  t = 8000;
+  assert.throws(() => db.apply({ kind: 'start', id: 2, mode: 'switch' }), /system clock/);
+  assert.equal(db.snapshot().entries[0].end, null);
+  db.close();
+});
+test('manual intervals can touch, cannot overlap in one project, and are preserved by archiving', () => {
+  const { tracker } = fixture();
+  const log = (projectId: number, start: number, end: number) =>
+    tracker.apply({ kind: 'save', projectId, start, end, note: 'Draft' });
+  log(1, 100, 300);
+  log(1, 300, 500);
+  log(2, 100, 500);
+  assert.throws(() => log(1, 200, 400), /already/);
+  assert.throws(() => log(1, 200, 100), /after/);
+  assert.throws(() => log(1, 600, 1200), /future/);
+  tracker.apply({ kind: 'archive', id: 1, archived: true });
+  assert.throws(() => tracker.apply({ kind: 'start', id: 1 }), /Restore/);
+  assert.throws(() => tracker.apply(create(' one ')), /already in use/);
+  assert.equal(tracker.snapshot().entries.length, 3);
+  tracker.close();
+});
+test('project hours include nested intervals, elapsed time is the union, clipped at midnight', () => {
+  const entries = [
+    sample(1, 100, 400),
+    sample(2, 170, 280),
+    sample(4, 650, 700),
+    sample(3, 210, null),
+    sample(5, 800, 810),
+  ];
+  const s = summary(entries, 150, 675, 510);
+  assert.equal(s.total, 250 + 110 + 25 + 300);
+  assert.equal(s.elapsed, 360 + 25);
+  assert.equal(s.totals.get(1), 250);
+  assert.equal(s.totals.has(5), false);
+  assert.equal(
+    summary(
+      [1, 2, 3].map((n) => sample(n, 0, 3600000)),
+      0,
+      3600000,
+      3600000,
+    ).elapsed,
+    3600000,
+  );
+});
+test('local day boundaries stay at midnight across both DST changes and weeks start Monday', () => {
+  const zone = process.env.TZ;
+  process.env.TZ = 'America/Chicago';
+  try {
+    for (const [m, d, h] of [
+      [2, 8, 23],
+      [10, 1, 25],
+    ]) {
+      const t = new Date(2026, m, d, 16).getTime(),
+        start = dayStart(t),
+        end = addDays(start, 1);
+      assert.equal(end - start, h * 3600000);
+      assert.equal(new Date(weekStart(t)).getDay(), 1);
+      const s = summary([sample(1, start - 1500, end + 5000)], start, end, end + 5000);
+      assert.equal(s.elapsed, h * 3600000);
+    }
+  } finally {
+    if (zone) process.env.TZ = zone;
+    else delete process.env.TZ;
+  }
+});
+test('restart preserves running timestamps, notes and opt-in preferences', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tandem-store-'));
+  try {
+    const path = join(dir, 'db.sqlite');
+    const db = new Tracker(path, () => 10000);
+    db.apply(create('One', true));
+    db.apply({ kind: 'save', id: 1, projectId: 1, start: 5000, end: null, note: 'Note' });
+    const before = db.apply({ kind: 'settings', key: 'seconds', value: false });
+    db.close();
+    const again = new Tracker(path);
+    assert.deepEqual(again.snapshot(), before);
+    again.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+function connection(timeout = 1500) {
+  const { tracker } = fixture();
+  const svc = new Service(tracker, () => {}, timeout);
+  const act = (a: Action) => svc.dispatch(svc.snapshot().revision, a);
+  const enable = () => {
+    act({ kind: 'settings', key: 'connector', value: true });
+    act({ kind: 'settings', key: 'control', value: true });
+  };
+  return { svc, act, enable };
+}
+test('read is opt-in and isolated from notes, writes are separately controlled', async () => {
+  const { svc, act } = connection(),
+    signal = new AbortController().signal;
+  await assert.rejects(svc.tool('Local MCP', { op: 'projects' }, signal), /Enable/);
+  act({ kind: 'settings', key: 'connector', value: true });
+  act({ kind: 'save', projectId: 1, start: 1, end: 100, note: 'private-note' });
+  act({ kind: 'start', id: 1 });
+  for (const op of ['status', 'projects', 'report'] as const) {
+    const reply = await svc.tool('Local MCP', op === 'report' ? { op, period: 'today' } : { op }, signal);
+    assert(!JSON.stringify(reply).includes('private-note'));
+  }
+  await assert.rejects(svc.tool('Desktop helper', { op: 'stop', id: 1 }, signal), /disabled/);
+  svc.close();
+});
+test('no client can provide its own overlap approval or replay a decision', async () => {
+  const { svc, act, enable } = connection();
+  enable();
+  act({ kind: 'start', id: 1 });
+  const signal = new AbortController().signal;
+  // @ts-expect-error Clients are never allowed to supply a mode.
+  await assert.rejects(svc.tool('Local MCP', { op: 'start', id: 2, mode: 'switch' }, signal));
+  const changed = svc.tool('Desktop helper', { op: 'start', id: 2 }, signal);
+  const request = svc.snapshot().pending!.id;
+  assert.throws(() => act({ kind: 'answer', request, decision: 'allow' }), /Choose/);
+  await assert.rejects(svc.tool('Local MCP', { op: 'stop', id: 1 }, signal), /waiting/);
+  assert.equal(svc.snapshot().entries.length, 1);
+  act({ kind: 'answer', request, decision: 'parallel' });
+  await changed;
+  assert.equal(svc.snapshot().entries.length, 2);
+  assert.throws(() => act({ kind: 'answer', request, decision: 'switch' }), /no longer/);
+  const revision = svc.snapshot().revision;
+  act({ kind: 'stop', id: 2 });
+  assert.throws(() => svc.dispatch(revision, { kind: 'start', id: 3, mode: 'switch' }), /changed/);
+  svc.close();
+});
+test('timeout, disconnect, denial, and revocation default to no change', async () => {
+  for (const mode of ['timeout', 'abort', 'deny', 'disable']) {
+    const { svc, act, enable } = connection(30);
+    enable();
+    const controller = new AbortController();
+    const result = svc.tool('Local MCP', { op: 'start', id: 1 }, controller.signal);
+    if (mode === 'abort') controller.abort();
+    if (mode === 'deny') act({ kind: 'answer', request: svc.snapshot().pending!.id, decision: 'deny' });
+    if (mode === 'disable') act({ kind: 'settings', key: 'connector', value: false });
+    await assert.rejects(result);
+    assert.equal(svc.snapshot().pending, null);
+    assert.equal(svc.snapshot().entries.length, 0);
+    if (mode === 'disable') assert.equal(svc.snapshot().settings.control, false);
+    svc.close();
+  }
+});

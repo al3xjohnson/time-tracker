@@ -1,0 +1,149 @@
+import { z } from 'zod';
+
+export type Project = {
+  id: number;
+  name: string;
+  color: number;
+  icon: number;
+  pinned: boolean;
+  archived: boolean;
+};
+export type Entry = { id: number; projectId: number; start: number; end: number | null; note: string };
+export type Settings = { seconds: boolean; shortcuts: boolean; connector: boolean; control: boolean };
+export type Data = { projects: Project[]; entries: Entry[]; settings: Settings; since?: number };
+export type Proposal = {
+  id: string;
+  projectId: number;
+  source: 'Local MCP' | 'Desktop helper';
+  op: 'start' | 'stop';
+  expires: number;
+};
+export type State = Data & { revision: number; pending: Proposal | null };
+export type Setup = { mcp: string; helper: string; prompt: string; path: string };
+export type BackupKind = 'auto' | 'manual' | 'safety';
+export type BackupItem = { file: string; created: number; kind: BackupKind; size: number };
+export type BackupStatus = { items: BackupItem[]; warning: string };
+export type RestorePreview = {
+  token: string;
+  created: number;
+  projects: number;
+  sessions: number;
+  running: string[];
+  revision: number;
+};
+export type BackupTask =
+  | { kind: 'list' | 'create' | 'folder' | 'browse' }
+  | { kind: 'preview'; file: string }
+  | { kind: 'restore'; token: string; resume: boolean };
+export type BackupReply = {
+  status?: BackupStatus;
+  preview?: RestorePreview;
+  error?: string;
+  restored?: boolean;
+};
+export type Bridge = {
+  get: () => Promise<State>;
+  history: (day: number, revision: number) => Promise<Entry[]>;
+  setup: () => Promise<Setup>;
+  checkHelper: () => Promise<number>;
+  backup: (task: BackupTask) => Promise<BackupReply>;
+  onBackup: (listener: (status: BackupStatus) => void) => () => void;
+  dispatch: (revision: number, action: Action) => Promise<{ error?: string }>;
+  subscribe: (listener: (snapshot: State) => void) => () => void;
+  show: (view: string) => void;
+  onShow: (listener: (view: string) => void) => () => void;
+  copy: (key: 'mcp' | 'helper' | 'prompt') => Promise<void>;
+  hide: () => void;
+  quit: () => void;
+};
+const id = z.number().int().positive();
+const mode = z.enum(['parallel', 'switch']).optional();
+const instant = z.number().int().nonnegative().max(8640000000000000);
+export const projectFields = {
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .refine((n) => !/[\x00-\x1f\x7f]/.test(n)),
+  color: z.number().int().min(0).max(6),
+  icon: z.number().int().min(0).max(7),
+  pinned: z.boolean(),
+};
+export const schema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('create'), ...projectFields, start: z.boolean(), mode }),
+  z.strictObject({ kind: z.literal('update'), id, ...projectFields }),
+  z.strictObject({ kind: z.literal('archive'), id, archived: z.boolean() }),
+  z.strictObject({ kind: z.literal('start'), id, mode }),
+  z.strictObject({ kind: z.literal('stop'), id }),
+  z.strictObject({ kind: z.literal('stopAll') }),
+  z.strictObject({
+    kind: z.literal('save'),
+    id: id.optional(),
+    projectId: id,
+    start: instant,
+    end: instant.nullable(),
+    note: z.string().trim().max(500),
+  }),
+  z.strictObject({ kind: z.literal('delete'), id }),
+  z.strictObject({
+    kind: z.literal('settings'),
+    key: z.enum(['seconds', 'shortcuts', 'connector', 'control']),
+    value: z.boolean(),
+  }),
+  z.strictObject({
+    kind: z.literal('answer'),
+    request: z.string(),
+    decision: z.enum(['deny', 'allow', 'parallel', 'switch']),
+  }),
+]);
+export type Action = z.infer<typeof schema>;
+export type StartAction = Extract<Action, { kind: 'create' | 'start' }>;
+export type Choice = 'parallel' | 'switch';
+export const toolSchema = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('projects') }),
+  z.strictObject({ op: z.literal('status') }),
+  z.strictObject({ op: z.literal('report'), period: z.enum(['today', 'week']) }),
+  z.strictObject({ op: z.literal('start'), id }),
+  z.strictObject({ op: z.literal('stop'), id }),
+]);
+export type Tool = z.infer<typeof toolSchema>;
+export function ordered(projects: Project[]) {
+  return projects
+    .filter((p) => !p.archived)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.id - b.id);
+}
+export function dayStart(t: number) {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+export function addDays(t: number, n: number) {
+  const d = new Date(t);
+  d.setDate(d.getDate() + n);
+  return d.getTime();
+}
+export function weekStart(t: number) {
+  return addDays(dayStart(t), -((new Date(t).getDay() + 6) % 7));
+}
+export function summary(entries: Entry[], from: number, to: number, now: number) {
+  const totals = new Map<number, number>();
+  const counts = new Map<number, number>();
+  let elapsed = 0,
+    total = 0,
+    edge = from;
+  for (const e of entries
+    .filter((e) => e.start < to && (e.end ?? now) > from)
+    .sort((a, b) => a.start - b.start)) {
+    const left = Math.max(from, e.start),
+      right = Math.min(to, e.end ?? now);
+    if (right <= left) continue;
+    const span = right - left;
+    total += span;
+    elapsed += Math.max(0, right - Math.max(edge, left));
+    edge = Math.max(edge, right);
+    totals.set(e.projectId, (totals.get(e.projectId) ?? 0) + span);
+    counts.set(e.projectId, (counts.get(e.projectId) ?? 0) + 1);
+  }
+  return { total, elapsed, totals, counts };
+}

@@ -1,0 +1,122 @@
+import { _electron as electron } from 'playwright';
+import { resolve, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { mkdir, copyFile, writeFile } from 'node:fs/promises';
+import { tempHome, clean, click } from './desktop-fixture.mjs';
+import assert from 'node:assert/strict';
+const update = process.argv.includes('--update');
+if (update && process.env.CI) throw Error('Baseline updates are local only.');
+const baselines = resolve('tests/baselines'),
+  actual = resolve('.cache/visual');
+await mkdir(actual, { recursive: true });
+if (update) await mkdir(baselines, { recursive: true });
+const now = new Date(2026, 6, 15, 14, 32, 15).getTime();
+const home = await tempHome();
+const env = { ...process.env, TANDEM_DATA_DIR: home, FIXTURE_TIME: String(now) };
+delete env.ELECTRON_RUN_AS_NODE;
+const failures = [];
+let app;
+try {
+  app = await electron.launch({ args: [resolve('tests/visual-app.cjs')], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(5000);
+  page.on('pageerror', (err) => failures.push(err.message));
+  await page.clock.setFixedTime(now);
+  async function open(hash, width, height, theme = 'light') {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await app.evaluate(
+      ({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(...size),
+      [width, height],
+    );
+    await page.goto(pathToFileURL(resolve('build/index.html')).href + '?width=' + width + '#' + hash);
+    await page.locator('.td').waitFor();
+    await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
+  }
+  async function capture(name) {
+    const path = join(actual, name + '.png'),
+      reference = join(baselines, name + '.png');
+    await page.mouse.move(1, 1);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      if (document.documentElement.scrollWidth > innerWidth) throw Error('Horizontal overflow');
+      for (const b of document.querySelectorAll('button.action')) {
+        if (b.scrollWidth > b.clientWidth + 1) throw Error('Timer action clipped');
+      }
+    });
+    await page.screenshot({ path, animations: 'disabled', scale: 'css', caret: 'hide' });
+    if (update) {
+      await copyFile(path, reference);
+      return;
+    }
+    const result = await app.evaluate(
+      ({ nativeImage }, { path, reference }) => {
+        const a = nativeImage.createFromPath(path),
+          b = nativeImage.createFromPath(reference);
+        if (a.isEmpty() || b.isEmpty()) throw Error('Missing visual baseline ' + reference);
+        const { width, height } = a.getSize();
+        if (width !== b.getSize().width || height !== b.getSize().height)
+          throw Error('Dimensions changed ' + reference);
+        const x = a.toBitmap(),
+          y = b.toBitmap(),
+          out = Buffer.from(x);
+        const delta = (i, j) =>
+          Math.max(Math.abs(x[i] - y[j]), Math.abs(x[i + 1] - y[j + 1]), Math.abs(x[i + 2] - y[j + 2]));
+        let changed = 0;
+        for (let i = 0; i < x.length; i += 4) {
+          // Ignore small rasterization differences and one-pixel antialiased edges.
+          if (delta(i, i) < 36) continue;
+          if (
+            [i - 4, i + 4, i - width * 4, i + width * 4].some(
+              (j) => j >= 0 && j < y.length && delta(i, j) < 26 && delta(j, i) < 26,
+            )
+          )
+            continue;
+          changed++;
+          out[i] = 160;
+          out[i + 1] = 0;
+          out[i + 2] = 255;
+          out[i + 3] = 255;
+        }
+        const percent = (100 * changed) / (width * height);
+        return {
+          changed,
+          percent,
+          diff:
+            percent > 0.2
+              ? nativeImage.createFromBitmap(out, { width, height }).toPNG().toString('base64')
+              : null,
+        };
+      },
+      { path, reference },
+    );
+    if (result.diff) await writeFile(join(actual, name + '-diff.png'), Buffer.from(result.diff, 'base64'));
+    console.log(name, result.changed, 'changed pixels');
+    if (result.percent > 0.2) failures.push(name + ' differs by ' + result.percent.toFixed(3) + '%');
+  }
+  await open('main', 1024, 710);
+  await capture('timers');
+  await click(page, 'Start Planning');
+  await page.getByRole('dialog').waitFor();
+  await capture('overlap');
+  await click(page, 'Cancel');
+  await click(page, 'Day view');
+  await capture('timeline');
+  await click(page, 'Reports');
+  await capture('reports');
+  await click(page, 'Settings');
+  await click(page, 'Manage backups');
+  await page.locator('.backup-entry').first().waitFor();
+  await capture('backups');
+  await page.locator('.backup-entry button').first().click();
+  await page.getByRole('dialog').waitFor();
+  await capture('restore');
+  await open('main', 690, 600, 'dark');
+  await capture('narrow-dark');
+  await open('tray', 404, 460);
+  await capture('mini');
+  assert.deepEqual(failures, []);
+  console.log(update ? 'Generated eight fixtures for review.' : 'Eight renderer comparisons passed.');
+} finally {
+  await clean(home, app);
+}

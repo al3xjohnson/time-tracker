@@ -1,0 +1,138 @@
+// Run against a disposable Windows profile only. The installer writes real
+// per-user shortcuts and registry values and the test refuses existing installs.
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readFile, readdir, rename } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import assert from 'node:assert/strict';
+import { openDesktop, getState, click } from './desktop-fixture.mjs';
+import { digest } from '../scripts/runtime.mjs';
+
+if (
+  process.platform !== 'win32' ||
+  (process.env.RUNNER_ENVIRONMENT !== 'github-hosted' && !process.argv.includes('--disposable-profile'))
+)
+  throw Error('Use a disposable Windows profile with --disposable-profile.');
+const setup = resolve('release/Tandem-Setup.exe');
+if (process.env.RUNNER_ARCH) assert.equal(process.arch, process.env.RUNNER_ARCH.toLowerCase());
+const expected = (await readFile(setup + '.sha256', 'utf8')).split(' ')[0];
+assert.equal(await digest(setup), expected);
+const root = join(process.env.LOCALAPPDATA, 'Programs', 'Tandem Time Tracker');
+const exe = join(root, 'App', 'Tandem.exe'),
+  uninstall = join(root, 'App', 'Uninstall Tandem.exe');
+const home = join(process.env.APPDATA, 'Tandem Time Tracker');
+const registry = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TandemTimeTracker';
+const shell = (script) =>
+  execFileSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference='Stop';" + script],
+    { encoding: 'utf8', timeout: 30000 },
+  ).trim();
+const shortcuts = ['DesktopDirectory', 'Programs'].map((n) =>
+  join(shell("[Environment]::GetFolderPath('" + n + "')"), 'Tandem.lnk'),
+);
+const keyExists = () => shell("Test-Path -LiteralPath '" + registry + "'") === 'True';
+assert.equal(keyExists(), false);
+for (const path of [home, root, ...shortcuts])
+  assert.ok(!existsSync(path), 'Refusing to touch existing ' + path);
+const run = (file, args) => execFileSync(file, args, { timeout: 120000, stdio: 'inherit' });
+const version = JSON.parse(await readFile('package.json', 'utf8')).version;
+async function verify() {
+  assert.ok(existsSync(exe) && existsSync(uninstall));
+  assert.ok(keyExists());
+  const meta = JSON.parse(
+    shell(
+      "Get-ItemProperty -LiteralPath '" +
+        registry +
+        "' | Select-Object DisplayVersion,UninstallString | ConvertTo-Json",
+    ),
+  );
+  assert.equal(meta.DisplayVersion, version);
+  assert.equal(meta.UninstallString, '"' + uninstall + '"');
+  for (const path of shortcuts) {
+    assert.ok(existsSync(path));
+    const target = shell(
+      "(New-Object -ComObject WScript.Shell).CreateShortcut('" + path.replaceAll("'", "''") + "').TargetPath",
+    );
+    assert.equal(target.toLowerCase(), exe.toLowerCase());
+  }
+  const bytes = await readFile(exe);
+  assert.equal(bytes.readUInt16LE(bytes.readUInt32LE(60) + 4), process.arch === 'arm64' ? 0xaa64 : 0x8664);
+}
+async function remove() {
+  run(uninstall, ['/S']);
+  // NSIS may hand off to its temporary uninstaller.
+  for (
+    let i = 0;
+    i < 100 &&
+    (existsSync(exe) || existsSync(uninstall) || keyExists() || shortcuts.some((p) => existsSync(p)));
+    i++
+  )
+    await wait(100);
+  assert.ok(!existsSync(exe) && !existsSync(uninstall) && !keyExists());
+  for (const path of shortcuts) assert.ok(!existsSync(path));
+}
+const seed = process.env.TANDEM_PREVIOUS_SETUP ? resolve(process.env.TANDEM_PREVIOUS_SETUP) : setup;
+run(seed, ['/S']);
+if (seed === setup) await verify();
+console.log('Installed Windows build on', process.arch);
+const { app, main } = await openDesktop(home, exe, { useProfile: true });
+let expectedState;
+try {
+  await click(main, 'Create your first project');
+  await main.getByLabel('Project name').fill('Install test');
+  await main.getByLabel('Start timer now').check();
+  await click(main, 'Create project');
+  await main.getByRole('button', { name: 'Stop Install test' }).waitFor();
+  expectedState = await getState(main);
+  const copy = await main.evaluate(() => window.tandem.backup({ kind: 'create' }));
+  assert.ok(copy.status.items.some((i) => i.kind === 'manual'));
+} finally {
+  await app.close();
+}
+const copies = new Map();
+for (const file of await readdir(join(home, 'Backups')))
+  copies.set(file, await digest(join(home, 'Backups', file)));
+async function verifyData() {
+  assert.ok(existsSync(join(home, 'tandem.sqlite')));
+  for (const [name, hash] of copies) assert.equal(await digest(join(home, 'Backups', name)), hash);
+}
+async function reopen() {
+  const { app, main } = await openDesktop(home, exe, { useProfile: true });
+  try {
+    const after = await getState(main);
+    assert.deepEqual(after.projects, expectedState.projects);
+    assert.deepEqual(after.entries, expectedState.entries);
+  } finally {
+    await app.close();
+  }
+}
+await verifyData();
+// Exercise the real replacement/repair path, including replacing a missing resource.
+await rename(join(root, 'App', 'resources', 'NOTICES.txt'), join(root, 'saved-notices.txt'));
+run(setup, ['/S']);
+assert.ok(existsSync(join(root, 'App', 'resources', 'NOTICES.txt')));
+await verify();
+await verifyData();
+await reopen();
+console.log('Repair restored missing resources and preserved the timer and backups.');
+await remove();
+await verifyData();
+run(setup, ['/S']);
+await verify();
+await reopen();
+await verifyData();
+console.log('Reinstalled and verified shortcuts, uninstall registration, timer and backup hashes.');
+for (const [test, args] of [
+  ['desktop', []],
+  ['desktop-crash', []],
+  ['performance', ['--import', 'tsx']],
+]) {
+  run(process.execPath, [...args, 'tests/' + test + '.mjs', exe]);
+}
+await remove();
+await verifyData();
+console.log(
+  'Windows install, shortcuts, architecture, replacement, reinstall, desktop, performance and removal passed.',
+);

@@ -1,0 +1,394 @@
+import { _electron as electron } from 'playwright';
+import { copyFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import assert from 'node:assert/strict';
+
+const home = await mkdtemp(join(tmpdir(), 'tandem-desktop-'));
+const env = { ...process.env, TANDEM_DATA_DIR: home };
+delete env.ELECTRON_RUN_AS_NODE;
+const executablePath = process.argv[2] ? resolve(process.argv[2]) : undefined;
+const launch = () =>
+  electron.launch({ executablePath, env, args: executablePath ? [] : ['.'], timeout: 18000 });
+let app, page, tray, client;
+const errors = [];
+const captures = resolve('.cache/screens');
+await mkdir(captures, { recursive: true });
+async function open() {
+  app = await launch();
+  app.on('console', (msg) => {
+    if (msg.type() === 'error') console.error(msg.text().slice(0, 240));
+  });
+  await app.firstWindow();
+  await app.evaluate(async ({ BrowserWindow }) => {
+    for (const win of BrowserWindow.getAllWindows())
+      if (win.webContents.isLoading())
+        await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
+  });
+  const windows = app.windows();
+  page = windows.find((w) => w.url().endsWith('#main'));
+  tray = windows.find((w) => w.url().endsWith('#tray'));
+  assert(page && tray, windows.map((w) => w.url()).join(','));
+  for (const w of [page, tray]) {
+    w.on('pageerror', (e) => errors.push(e));
+    w.setDefaultTimeout(4800);
+    await w
+      .locator('.td')
+      .waitFor({ state: 'attached' })
+      .catch(async (e) => {
+        console.error(await w.locator('body').innerText());
+        throw e;
+      });
+  }
+}
+const snap = async (name, w = page) => {
+  await w.mouse.move(5, 5);
+  await w.waitForTimeout(100);
+  await w.screenshot({ path: join(captures, name + '.png'), scale: 'css' });
+};
+const button = (name, w = page) => w.getByRole('button', { name, exact: true });
+const click = (name, w = page) => button(name, w).click();
+const wait = (name, w = page) => w.getByText(name, { exact: true }).first().waitFor();
+const data = () => page.evaluate(() => window.tandem.get());
+async function checkTimerLayout(view) {
+  const buttons = await view.locator('button.action').evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const rect = node.getBoundingClientRect();
+      return {
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+        visible:
+          rect.width > 0 &&
+          rect.height > 0 &&
+          rect.left >= 0 &&
+          rect.right <= innerWidth &&
+          node.scrollWidth <= node.clientWidth + 1,
+      };
+    }),
+  );
+  assert.equal(buttons.length, 5);
+  buttons.forEach((button, i) => {
+    assert.ok(button.visible, 'Timer control clipped');
+    assert.ok(Math.abs(button.right - buttons[0].right) <= 1, 'Timer buttons misaligned');
+    if (i > 0) assert.ok(button.top >= buttons[i - 1].bottom, 'Timer controls overlap');
+  });
+}
+const waitForState = async (select, expected) => {
+  const deadline = Date.now() + 4000;
+  let actual = select(await data());
+  while (actual !== expected && Date.now() < deadline) {
+    await page.waitForTimeout(40);
+    actual = select(await data());
+  }
+  assert.equal(actual, expected);
+};
+const count = (n) => waitForState((s) => s.entries.filter((e) => e.end === null).length, n);
+const make = async (name, start = false) => {
+  await click((await data()).projects.length ? 'New project' : 'Create your first project');
+  await page.getByLabel('Project name').fill(name);
+  if (start) await page.getByLabel('Start timer now').check();
+  await click('Create project');
+};
+try {
+  await open();
+  await snap('welcome');
+  await make('Coverling', true);
+  await count(1);
+  await make('Mat Draft', true);
+  await wait('Time is still running');
+  await snap('warning');
+  assert.equal((await data()).projects.length, 1);
+  await page
+    .getByRole('dialog', { name: 'Time is still running' })
+    .getByRole('button', { name: 'Cancel' })
+    .click();
+  await click('Create project');
+  await click('Run both');
+  await count(2);
+  await make('Eudoxus');
+  await wait('Eudoxus');
+  await make('Homelab');
+  await wait('Homelab');
+  await make('Admin');
+  await wait('Admin');
+  // Seed elapsed sessions through the same store API as the entry editor.
+  await page.evaluate(async () => {
+    const state = await window.tandem.get();
+    const base = Math.min(...state.entries.map((e) => e.start));
+    for (const [projectId, offset, minutes] of [
+      [1, 247, 82],
+      [2, 181, 94],
+      [3, 170, 65],
+      [4, 83, 35],
+      [1, 68, 43],
+    ]) {
+      const start = base - offset * 60000;
+      const before = await window.tandem.get();
+      const result = await window.tandem.dispatch(before.revision, {
+        kind: 'save',
+        projectId,
+        start,
+        end: start + 60000 * minutes,
+        note: 'Earlier session',
+      });
+      if (result.error) throw Error(result.error);
+    }
+  });
+  await page.keyboard.press('3');
+  await wait('Time is still running');
+  await click('Run all together');
+  await count(3);
+  await snap('timers');
+  await checkTimerLayout(page);
+  await click('Mini timer');
+  await wait('3 running', tray);
+  await snap('quick', tray);
+  await checkTimerLayout(tray);
+  await click('Start Admin', tray);
+  await wait('Time is still running', tray);
+  await snap('quick-warning', tray);
+  await click('Cancel', tray);
+  await count(3);
+  await click('Start Admin', tray);
+  await click('Stop all & switch', tray);
+  await count(1);
+  await click('Day view', tray);
+  await page.locator('.gantt').waitFor();
+  await click('Start Mat Draft');
+  await click('Run both');
+  await count(2);
+  await snap('day');
+  await click('History');
+  await page.getByTitle('Edit Admin session').first().click();
+  await page.getByLabel('Note (optional)').fill('Private details');
+  await click('Save');
+  await wait('Private details');
+  await click('Reports');
+  await click('Week');
+  await snap('reports');
+  console.log('Main, shortcuts, creation, tray, day view, history and reports OK');
+  await click('Grok Bot & MCP');
+  const setup = await page.evaluate(() => window.tandem.setup());
+  const config = JSON.parse(setup.mcp).mcpServers.tandem;
+  const helper = async (...args) => {
+    const result = await promisify(execFile)(config.command, [config.args[0], ...args], {
+      env: { ...env, ...config.env },
+      timeout: 8000,
+    });
+    return JSON.parse(result.stdout);
+  };
+  await assert.rejects(helper('status'), /Enable local|turn on local/);
+  await page.getByRole('switch', { name: 'Local access' }).click();
+  await wait('Allowed');
+  await click('Test local helper');
+  await wait('Local helper responded with 2 running timers.');
+  await snap('connector');
+  const status = await helper('status');
+  assert.equal(status.running.length, 2);
+  if (process.platform === 'darwin') {
+    const cli = join(config.args[0], '..', 'tandem');
+    assert.equal(
+      JSON.parse((await promisify(execFile)(cli, ['projects'], { env })).stdout).projects.length,
+      5,
+    );
+  }
+  client = new Client({ name: 'tandem-desktop-test', version: '1.0.0' });
+  const transport = new StdioClientTransport({ ...config, env: { ...env, ...config.env }, stderr: 'pipe' });
+  await client.connect(transport);
+  assert.equal((await client.listTools()).tools.length, 5);
+  const call = (name, args = {}) => client.callTool({ name, arguments: args });
+  const read = await call('running_timers');
+  assert.equal(JSON.parse(read.content[0].text).running.length, 2);
+  const report = (await call('time_report', { period: 'today' })).content[0].text;
+  assert(!report.includes('Private details'));
+  assert(JSON.parse(report).projectMs >= JSON.parse(report).elapsedMs);
+  assert.equal((await call('start_timer', { projectId: 1 })).isError, true);
+  await page.getByRole('switch', { name: 'Request timer changes' }).click();
+  await waitForState((s) => s.settings.control, true);
+  await click('Projects');
+  await click('New project');
+  await page.getByLabel('Project name').fill('Unsaved project');
+  const deniedWhileEditing = call('stop_timer', { projectId: 2 });
+  await wait('Timer request');
+  await click('Deny');
+  assert((await deniedWhileEditing).isError);
+  assert.equal(await page.getByLabel('Project name').inputValue(), 'Unsaved project');
+  await click('Cancel');
+  await click('Grok Bot & MCP');
+  const rejected = call('start_timer', { projectId: 1 });
+  await wait('Time is still running');
+  await snap('permission');
+  await click('Deny');
+  assert((await rejected).isError);
+  await count(2);
+  const allowed = call('start_timer', { projectId: 1 });
+  await wait('Time is still running');
+  await click('Run all together');
+  assert(!(await allowed).isError);
+  await count(3);
+  const stopping = helper('stop', '1');
+  await wait('Timer request');
+  await click('Allow once');
+  assert.equal((await stopping).running, false);
+  await count(2);
+  await page.getByRole('switch', { name: 'Local access' }).click();
+  await wait('Off');
+  assert((await call('running_timers')).isError);
+  await client.close();
+  client = null;
+  console.log('Local helper, packaged configuration, MCP read, denial, approval and revocation OK');
+  await app.close();
+  app = null;
+  await open();
+  await count(2);
+  assert.equal((await data()).projects.length, 5);
+  assert.equal((await data()).settings.control, false);
+  await click('Stop all');
+  await page.locator('dialog').getByText('Stop all', { exact: true }).click();
+  await count(0);
+  await click('Start Coverling');
+  await count(1);
+  await click('Start Mat Draft');
+  await wait('Time is still running');
+  await snap('switch');
+  await click('Switch projects');
+  await count(1);
+  assert.equal((await data()).entries.find((e) => e.end === null).projectId, 2);
+  await click('Stop Mat Draft');
+  await count(0);
+  await click('Projects');
+  await page.getByTitle('Pin Homelab').click();
+  await page.getByTitle('Edit Homelab', { exact: true }).first().click();
+  await click('Archive');
+  await click('Archived');
+  await click('Restore');
+  await click('History');
+  await click('Add time');
+  const historical = new Date(Date.now() - 2 * 86400000);
+  const day = [
+    historical.getFullYear(),
+    String(historical.getMonth() + 1).padStart(2, '0'),
+    String(historical.getDate()).padStart(2, '0'),
+  ].join('-');
+  await page.locator('input[name=start]').fill(day + 'T10:00:00');
+  await page.locator('input[name=end]').fill(day + 'T11:45:00');
+  await page.getByLabel('Note (optional)').fill('Manual session');
+  await page.locator('form button[type=submit]').click();
+  await wait('Manual session');
+  await page.getByText('Manual session').click();
+  await click('Delete');
+  await click('Delete');
+  await wait('No sessions this day');
+  console.log('Switch, pin, archive, restore, manual entry and delete OK');
+  console.log('Restart persistence and stop-all OK');
+  await click('Timers');
+  await click('Start Coverling');
+  await count(1);
+  await click('Settings');
+  await click('Manage backups');
+  await wait('Automatic backups are on');
+  const backupItems = async () =>
+    page.evaluate(async () => (await window.tandem.backup({ kind: 'list' })).status.items);
+  assert.ok((await backupItems()).some((item) => item.kind === 'auto'));
+  await click('Back up now');
+  await wait('Backup saved on this computer.');
+  const manual = (await backupItems()).find((item) => item.kind === 'manual');
+  assert.ok(manual);
+  const external = join(home, 'copy for another computer.sqlite');
+  await copyFile(join(home, 'Backups', manual.file), external);
+  await click('Timers');
+  await click('Stop Coverling');
+  await count(0);
+  await make('Research');
+  await wait('Research');
+  await click('Grok Bot & MCP');
+  await page.getByRole('switch', { name: 'Local access' }).click();
+  await wait('Allowed');
+  await click('Settings');
+  await click('Manage backups');
+  const restoreButton = (name) => page.getByRole('button', { name }).first();
+  const manualButton = restoreButton(/^Restore Manual /);
+  await manualButton.waitFor();
+  await snap('backups');
+  await manualButton.click();
+  await wait('Restore this backup?');
+  const resume = () => page.getByLabel('Keep running and count the time since this backup');
+  assert.equal(await resume().isChecked(), false);
+  await snap('restore');
+  await click('Cancel');
+  assert.equal((await data()).projects.length, 6);
+  await manualButton.click();
+  await click('Restore backup');
+  const restored = () => wait('Backup restored. Choose the new “Before restore” copy to undo this change.');
+  await restored();
+  assert.equal((await data()).projects.length, 5);
+  assert.equal((await data()).settings.connector, false);
+  assert((await data()).entries.some((e) => e.note === 'Private details'));
+  assert((await data()).entries.some((e) => e.end === manual.created));
+  await count(0);
+  await assert.rejects(helper('status'), /Enable local|turn on local/);
+  await restoreButton(/^Restore Before restore /).click();
+  await click('Restore backup');
+  await restored();
+  assert.equal((await data()).projects.length, 6);
+  assert.equal((await data()).settings.connector, false);
+  // Stub just the OS file chooser. The selected file goes through normal validation and restore.
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+  }, external);
+  await click('Restore from file');
+  await wait('Restore this backup?');
+  await resume().check();
+  await click('Restore backup');
+  await restored();
+  await count(1);
+  assert.equal((await data()).projects.length, 5);
+  await tray.getByRole('button', { name: 'Stop Coverling' }).waitFor();
+  await app.close();
+  app = null;
+  await open();
+  await count(1);
+  assert.equal((await data()).projects.length, 5);
+  assert.equal((await data()).settings.connector, false);
+  assert.equal((await backupItems()).filter((item) => item.kind === 'safety').length, 3);
+  console.log(
+    'Automatic and manual backups, cancel, restore, safety undo, access revocation, external file, resume, tray and restart OK',
+  );
+  const previous = (await backupItems()).find((item) => item.kind === 'auto').file;
+  await click('Stop Coverling');
+  await count(0);
+  await click('Settings');
+  await click('Manage backups');
+  await page.waitForFunction(
+    (old) => {
+      const title = document.querySelector('.backup-entry .tile.auto + .stack')?.getAttribute('title');
+      return !!title && title !== old;
+    },
+    previous,
+    { timeout: 37500, polling: 500 },
+  );
+  const latest = (await backupItems()).find((item) => item.kind === 'auto');
+  assert.notEqual(latest.file, previous);
+  const latestRow = page
+    .locator('.backup-entry')
+    .filter({ has: page.getByTitle(latest.file, { exact: true }) });
+  await latestRow.getByRole('button', { name: /^Restore Automatic / }).click();
+  await wait('Restore this backup?');
+  assert.equal(await resume().count(), 0);
+  const stopped = await data();
+  await click('Restore backup');
+  await restored();
+  assert.deepEqual((await data()).entries, stopped.entries);
+  assert.deepEqual((await data()).projects, stopped.projects);
+  console.log('Live 30-second automatic backup, preview and restore OK');
+  assert.deepEqual(errors, []);
+} finally {
+  await client?.close();
+  await app?.close();
+  await rm(home, { recursive: true, force: true, maxRetries: 3 });
+}

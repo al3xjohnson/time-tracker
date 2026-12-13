@@ -1,0 +1,49 @@
+# Tandem test guide
+
+Run `npm run test:all` after the [development setup](README.md#build-and-verify). The tests use synthetic projects, temporary application profiles and real SQLite files. No bot account, server or personal database is needed. The command launches several desktop windows and deliberately stops a dedicated test process.
+
+## What the checks cover
+
+| Command | Checks |
+| --- | --- |
+| `npm run check` | TypeScript and 25 tests. These exercise overlap decisions, reports, time zones, persistence, permission checks, retention, restore, rollback and recovery. |
+| `npm run desktop:test` | Builds the app and drives it with Playwright. Includes timer and tray interactions, control layout, editing, a real local MCP stdio client, restarts, undo after restore and a real 30-second backup cycle. The file picker is simulated. |
+| `npm run test:crash` | Terminates the Electron test process after a committed change. Reopens the same profile and checks the running timer, new project and manual backup. |
+| `npm run test:visual` | Compares eight fixture screenshots of the built renderer. Includes the overlap decision, mini timer, timeline, reports, backups, restore and narrow dark mode. |
+| `npm run test:performance` | Creates 100,000 sessions over 2,000 days, exercises timer writes during backup, reads and edits old entries, and checks a historical weekly report against SQLite. |
+
+The individual renderer, crash and performance commands use existing build files. Run `npm run build` first when testing source edits. Each of `tests/desktop.mjs`, `tests/desktop-crash.mjs` and `tests/performance.mjs` also accepts a packaged executable as its first argument. Run the performance test with `node --import tsx`.
+
+Coverage gates require 95% lines, 85% branches and 95% functions across the core modules loaded by the Node tests. In the local 0.3.0 run, coverage was 98.05% lines, 91.39% branches and 99.23% functions for the model, storage, service, backup and recovery modules. Those percentages exclude the renderer, Electron entry points, worker messaging, native installers and connectors. Desktop tests exercise those paths separately.
+
+[Forced shutdown tests](tests/reliability.test.ts) also interrupt dedicated child processes immediately after a timer commit, after writing an unfinished snapshot and inside an uncommitted restore. They check that committed data survives, the incomplete restore rolls back, unrelated files are untouched and the last verified copy is readable. These are process crashes. Physical media failure and power loss have different failure modes.
+
+## Measuring responsiveness
+
+The timer screen now receives the current and previous local calendar weeks plus every open timer. SQLite loads older weeks on demand. A separate worker handles backup creation, validation and restore. During restore, Tandem temporarily blocks competing edits. It continues to commit timer changes with full SQLite synchronization.
+
+Local measurements used the packaged universal Mac apps on Apple silicon. The same 100,000-entry fixture and 24 start/stop clicks were used for both versions. Timing starts at the renderer click and ends when React updates the button after the database commit. It excludes physical input and display latency.
+
+| Measurement | 0.2.0 | 0.3.0 |
+| --- | ---: | ---: |
+| Median timer update | 154.8 ms | 2.4 ms |
+| 95th percentile timer update | 162.8 ms | 3.7 ms |
+| Slowest measured timer update | 164.6 ms | 5.8 ms |
+| Launch to first available Start control | 874 ms | 324 ms |
+| Session rows at startup | 100,000 | 612 |
+
+The original build exceeded the new history and interaction budgets. On 0.3.0, a second 24-click run started alongside a manual backup measured 2.3 ms at the 95th percentile. Loading a day from several years earlier took 89 ms. These are sample measurements on one Mac. Hardware, storage, background activity and time of week affect results.
+
+The test requires fewer than 1,000 initial session rows on this fixture, a 95th percentile below 100 ms, no individual update reaching 250 ms, and an old day loading in under 500 ms. Both timer limits also apply while a backup is requested. Startup time is reported separately.
+
+## Visual changes
+
+The visual test uses fixed local dates, example projects, real app styles and a test IPC fixture. It renders the production UI in Electron at a fixed scale. It ignores small color and edge differences, then fails if over 0.2% of a view changes. Inspect `.cache/visual` for captures and highlighted differences. Review deliberate changes against [the checked-in images](tests/baselines) before regenerating locally on macOS with `node tests/visual.mjs --update`. CI cannot update these images.
+
+## CI and native installation
+
+[The GitHub Actions workflow](.github/workflows/desktop.yml) runs on pushes, pull requests and manual dispatches in the [private repository](https://github.com/al3xjohnson/time-tracker/actions/workflows/desktop.yml). It builds the installers once on macOS, runs the screenshot comparisons and verifies the Windows packages. It passes test installers to the native runners as one-day artifacts. Failure screenshots use only the renderer fixture. No release is published.
+
+- Apple silicon and Intel Mac jobs check the disk image, copy the app to a temporary Applications folder, verify the signatures and architectures and exercise it. CI tests same-version replacement. Pass two different app bundles to `node tests/mac-upgrade.mjs` for an upgrade across releases.
+- Windows x64 and ARM64 jobs use the real silent installer and test the installed executable. They check shortcuts, the uninstall registry entry, repair, removal, reinstall and retention of data and backups. They also run the desktop, crash and performance suites. The Windows test uses a disposable OS account and refuses an existing installation or profile. The default tests replace the current build. Set `TANDEM_PREVIOUS_SETUP` to a trusted older installer with backup support to test a cross-version upgrade.
+- Locally, the workflow passed `actionlint`. The Windows package test matched all 76 app files for each architecture and verified the four local test signatures. Each native job writes its measured launch, timer, backup and history timings to the Actions run summary. Compare results from the same runner architecture and inspect the job conclusion for the full test outcome.

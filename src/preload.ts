@@ -1,0 +1,25 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { BackupStatus, Bridge, State } from './model';
+function subscribe<T>(channel: string, cb: (data: T) => void) {
+  const listener = (_: unknown, data: T) => cb(data);
+  ipcRenderer.on(channel, listener);
+  return () => {
+    ipcRenderer.removeListener(channel, listener);
+  };
+}
+const api: Bridge = {
+  get: () => ipcRenderer.invoke('snapshot'),
+  history: (day, revision) => ipcRenderer.invoke('history', day, revision),
+  setup: () => ipcRenderer.invoke('setup'),
+  checkHelper: () => ipcRenderer.invoke('check-helper'),
+  backup: (task) => ipcRenderer.invoke('backup', task),
+  onBackup: (fn) => subscribe<BackupStatus>('backups', fn),
+  dispatch: (revision, action) => ipcRenderer.invoke('act', revision, action),
+  subscribe: (fn) => subscribe<State>('state', fn),
+  onShow: (fn) => subscribe<string>('page', fn),
+  show: (view) => ipcRenderer.send('show', view),
+  hide: () => ipcRenderer.send('hide'),
+  quit: () => ipcRenderer.send('quit'),
+  copy: (key) => ipcRenderer.invoke('copy', key),
+};
+contextBridge.exposeInMainWorld('tandem', api);
