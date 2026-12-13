@@ -24,10 +24,9 @@ try {
   await page.clock.setFixedTime(now);
   async function open(hash, width, height, theme = 'light') {
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-    await app.evaluate(
-      ({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(...size),
-      [width, height],
-    );
+    // Hosted displays can constrain native windows to a smaller work area.
+    // Set the renderer viewport independently of the physical screen.
+    await page.setViewportSize({ width, height });
     await page.goto(pathToFileURL(resolve('build/index.html')).href + '?width=' + width + '#' + hash);
     await page.locator('.td').waitFor();
     await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height]);

@@ -13,7 +13,12 @@ const project = { kind: 'create', name: 'First', start: false, color: 2, icon: 1
 for (const phase of ['timer', 'backup', 'restore']) {
   test('forced shutdown during ' + phase + ' preserves the last commit and usable backups', (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'tandem-crash-'));
-    t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 4 }));
+    let reopened: Tracker | undefined;
+    t.after(() => {
+      // Windows holds the SQLite files open until the connection is closed.
+      reopened?.close();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 4 });
+    });
     const file = join(dir, 'tandem.sqlite');
     const store = new Tracker(file);
     const b = new Backups(dir, store);
@@ -29,7 +34,7 @@ for (const phase of ['timer', 'backup', 'restore']) {
     assert.notEqual(child.status, 0, child.stderr);
     assert.equal(readFileSync(join(dir, 'boundary'), 'utf8'), phase);
     const db = new Tracker(file);
-    t.after(() => db.close());
+    reopened = db;
     const backups = new Backups(dir, db);
     if (phase === 'timer') {
       assert.equal(db.snapshot().entries.length, 1);
