@@ -45,6 +45,13 @@ const shortcuts = ['DesktopDirectory', 'Programs'].map((n) =>
 );
 const keyExists = () => shell("Test-Path -LiteralPath '" + registry + "'") === 'True';
 const run = (file, args) => execFileSync(file, args, { timeout: 120000, stdio: 'inherit' });
+const appFiles = [
+  exe,
+  uninstall,
+  join(root, 'App', 'clockstitch-install.id'),
+  join(root, 'App', 'resources', 'app.asar'),
+];
+
 // Allow reads and writes, including Setup's closed-app probe, but deny deletion.
 // Use a copy and NSIS's _?= mode to wait for the actual removal code and read
 // its exit status instead of the temporary worker's launcher status.
@@ -61,13 +68,7 @@ async function checkBlockedRemoval() {
         $worker.ExitCode
       } finally { $handle.Dispose() }
     `);
-    const required = [
-      exe,
-      uninstall,
-      join(root, 'App', 'clockstitch-install.id'),
-      join(root, 'App', 'resources', 'app.asar'),
-      shortcuts[1],
-    ];
+    const required = [...appFiles, shortcuts[1]];
     const missing = required.filter((path) => !existsSync(path));
     if (!keyExists()) missing.push(registry);
     console.log('Delete blocked. Worker exit', code, 'missing files or registration', missing);
@@ -98,13 +99,13 @@ function removeWithTemporaryLock() {
   `);
 }
 
-async function remove(temporaryLock = false) {
+async function remove({ temporaryLock = false } = {}) {
   if (temporaryLock) removeWithTemporaryLock();
   else run(uninstall, ['/S']);
   // NSIS hands off to its temporary uninstaller, which can still be deleting
   // files for well over ten seconds on a busy Windows ARM runner.
   const left = () => [
-    ...[exe, uninstall, ...shortcuts].filter((p) => existsSync(p)),
+    ...[...appFiles, ...shortcuts].filter((p) => existsSync(p)),
     ...(keyExists() ? [registry] : []),
   ];
   const deadline = Date.now() + 60000;
@@ -273,7 +274,7 @@ await verify(false);
 await reopen();
 await verifyData(copies);
 console.log('Blocked uninstall preserved the working app, registration, timer and backups.');
-await remove(true);
+await remove({ temporaryLock: true });
 await verifyData(copies);
 console.log('Uninstalled after a temporary delete lock and preserved the timer and backups.');
 run(setup, ['/S']);

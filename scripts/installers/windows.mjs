@@ -99,7 +99,9 @@ try {
     run(process.execPath, [signer, join(app, 'Clockstitch.exe')]);
   }
   // Generate exact deletions for our payload. No recursive wildcard removals.
-  const lines = ['!macro RemovePayload folder'],
+  // The installer handles the executable first, before touching recovery files.
+  paths.delete('Clockstitch.exe');
+  const lines = ['!macro RemoveRemainingPayload folder'],
     dirs = new Set();
   for (const path of [...paths, 'Uninstall Clockstitch.exe', 'clockstitch-install.id']) {
     const parts = path.split('/');
