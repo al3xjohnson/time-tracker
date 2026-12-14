@@ -3,6 +3,8 @@
 ## Unreleased
 
 - See the current version at the top of Settings. Click **Install update** below the navigation bar to download, verify, install and restart Clockstitch on Windows and Mac. Active timers keep counting.
+- Connect multiple assistants, choose permissions separately and review recent changes. You can allow routine time tracking and undo unchanged automatic entries.
+- Follow guided setup on Windows and Mac with the bundled local helper and optional reusable Clockstitch skill. See the [Windows walkthrough](docs/grok-bot-windows.md).
 
 ## 0.5.0
 

@@ -30,7 +30,8 @@ import {
   live,
 } from './shared';
 import { Timers } from './Timers';
-import { Day, History, Reports, Projects, Settings, Bot } from './Views';
+import { Day, History, Reports, Projects, Settings } from './Views';
+import { Bot } from './Integrations';
 import { ConfirmStart, EditorDialog, RequestDialog } from './Dialogs';
 
 function Navigation({ ui }: { ui: UI }) {
@@ -382,11 +383,15 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           if (page !== 'day' && page !== 'history') notify('Time entry deleted');
         } else notify('Time entry deleted');
       }
+      if (a.kind === 'undoAutomatic') notify('Automatic change undone');
       if (a.kind === 'answer') {
         const messages = {
           start: 'Timer started',
           stop: 'Timer stopped',
           create: 'Project created',
+          add: 'Time added',
+          edit: 'Time entry updated',
+          delete: 'Time entry deleted',
           import: 'CSV import approved',
           export: 'CSV export approved',
         };

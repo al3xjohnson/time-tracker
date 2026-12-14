@@ -349,7 +349,7 @@ try {
   };
   await assert.rejects(helper('status'), /Enable local|turn on local/);
   await page.getByRole('switch', { name: 'Local access' }).click();
-  await wait('Allowed');
+  await page.getByText('Other local apps and troubleshooting').click();
   await click('Test local helper');
   await wait('Local helper responded with 2 running timers.');
   await snap('connector');
@@ -366,7 +366,10 @@ try {
   const transport = new StdioClientTransport({ ...config, env: { ...env, ...config.env }, stderr: 'pipe' });
   await client.connect(transport);
   assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), [
+    'add_time',
     'create_project',
+    'delete_time',
+    'edit_time',
     'export_csv',
     'import_csv',
     'list_projects',
@@ -430,8 +433,137 @@ try {
   await click('Allow once');
   assert.equal((await stopping).running, false);
   await count(2);
+  // Keep the real system clipboard untouched. Exercise both connection formats
+  // using the exact text the desktop would copy.
+  await app.evaluate(({ clipboard }) => {
+    clipboard.writeText = (text) => {
+      globalThis.setupCopy = text;
+    };
+  });
+  const copied = () => app.evaluate(() => globalThis.setupCopy);
+  // Exercise the actual pasted command in the desktop shell, including the
+  // installed PowerShell + .cmd path in both Windows lifecycle jobs.
+  const selector = page.getByLabel('Assistant', { exact: true });
+  await selector.selectOption('grok');
+  assert.equal(await page.getByLabel('Assistant name').inputValue(), 'Grok Bot');
+  await click('Continue');
+  await click('Copy Grok Bot setup');
+  const setupMessage = await copied();
+  const checkCommand = setupMessage.split('\n')[1];
+  const profile = checkCommand.match(/--profile ([a-f0-9]{32}) check$/)?.[1];
+  assert.ok(profile);
+  const grokCode = await readFile(join(home, 'helper-' + profile + '.key'), 'utf8');
+  assert.ok(!setupMessage.includes(grokCode) && !JSON.stringify(await data()).includes(grokCode));
+  const localCommand = async (args) => {
+    const command = checkCommand.replace(/ check$/, ' ' + args);
+    const windows = process.platform === 'win32';
+    const shell = windows ? 'powershell.exe' : '/bin/sh';
+    const flags = windows ? ['-NoProfile', '-NonInteractive', '-Command'] : ['-c'];
+    const result = await promisify(execFile)(shell, [...flags, command], { env, timeout: 10000 });
+    return JSON.parse(result.stdout);
+  };
+  const checked = await localCommand('check');
+  assert.equal(checked.access, 'ask');
+  assert.equal(checked.connected, true);
+  assert.equal(checked.projects, undefined);
+  await wait('Connected this session');
+  await click('Copy skill instructions');
+  const skill = await copied();
+  assert.ok(skill.includes('private skill') && skill.includes('add_time'));
+  assert.ok(
+    !skill.includes(grokCode) &&
+      !skill.includes(profile) &&
+      !skill.includes(home) &&
+      !skill.includes('--connection'),
+  );
+  await click('Add assistant');
+  await selector.selectOption('grok');
+  assert.equal(await page.getByLabel('Assistant name').inputValue(), 'Grok Bot 2');
+  await click('Cancel');
+  const project = (await localCommand('projects')).projects[0];
+  await page.getByLabel('Permissions for Grok Bot').selectOption('routine');
+  await click('Allow routine changes');
+  await waitForState((s) => s.clients[0].access, 'routine');
+  const recorded = await localCommand('add ' + project.id + ' 2024-04-15 30 grokTest1');
+  assert.equal(Date.parse(recorded.end) - Date.parse(recorded.start), 30 * 60000);
+  assert.equal((await data()).activity[0].source, 'Grok Bot');
+  await click('Recent activity');
+  await page
+    .getByRole('button', { name: /Undo Added/ })
+    .first()
+    .click();
+  await wait('Undone');
+  await click('Assistants');
+  await page.getByTitle('Disconnect Grok Bot').click();
+  await click('Disconnect');
+  await waitForState((s) => s.clients?.length ?? 0, 0);
+  await assert.rejects(localCommand('check'), /revoked/);
+  console.log('Grok Bot desktop setup command, private skill, 30-minute entry, undo and disconnect OK');
+  await page.getByLabel('Assistant name').fill('Work assistant');
+  await click('Continue');
+  await click('Copy setup instructions');
+  const instructions = await copied();
+  const workProfile = instructions.match(/--profile ([a-f0-9]{32}) status/)?.[1];
+  assert.ok(workProfile);
+  const code = await readFile(join(home, 'helper-' + workProfile + '.key'), 'utf8');
+  assert.ok(/^[a-f0-9]{64}$/.test(code) && !instructions.includes(code));
+  assert(!JSON.stringify(await data()).includes(code));
+  const paired = (...args) => helper('--connection', code, ...args);
+  await paired('status');
+  await wait('Connected this session');
+  const access = page.getByLabel('Permissions for Work assistant');
+  assert.equal(await access.inputValue(), 'ask');
+  await access.selectOption('routine');
+  await click('Allow routine changes');
+  await waitForState((s) => s.clients[0].access, 'routine');
+  await click('Add assistant');
+  await page.getByLabel('Assistant name').fill('Review assistant');
+  await click('Continue');
+  await page.getByLabel('Permissions for Review assistant').selectOption('read');
+  await waitForState((s) => s.clients[1].access, 'read');
+  await page.getByText('Advanced setup with MCP').click();
+  await page.locator('.assistant-help').getByRole('button', { name: 'Copy MCP config' }).click();
+  const secondConfig = JSON.parse(await copied()).mcpServers.clockstitch;
+  assert.ok(secondConfig.env.CLOCKSTITCH_PROFILE && secondConfig.env.CLOCKSTITCH_PROFILE !== workProfile);
+  assert.ok(!JSON.stringify(secondConfig).includes(code));
+  assert.equal(secondConfig.env.CLOCKSTITCH_CONNECTION, undefined);
+  const second = new Client({ name: 'clockstitch-connection-test', version: '1.0.0' });
+  await second.connect(
+    new StdioClientTransport({ ...secondConfig, env: { ...env, ...secondConfig.env }, stderr: 'pipe' }),
+  );
+  try {
+    assert(!(await second.callTool({ name: 'running_timers', arguments: {} })).isError);
+    const add = {
+      name: 'add_time',
+      arguments: { projectId: 1, date: '2024-04-17', minutes: 90, requestId: 'meeting' },
+    };
+    assert.equal((await second.callTool(add)).isError, true);
+    const logged = await paired('add', '1', '2024-04-16', '120', 'session1');
+    assert.ok(logged.entryId);
+    assert.equal((await data()).pending, null);
+    await click('Recent activity');
+    await page.getByRole('button', { name: /Undo Added 2h/ }).click();
+    await wait('Undone');
+    await click('Assistants');
+    await page.getByLabel('Permissions for Review assistant').selectOption('ask');
+    await waitForState((s) => s.clients[1].access, 'ask');
+    const requested = second.callTool(add);
+    await wait('Add time?');
+    await click('Deny');
+    assert.equal((await requested).isError, true);
+    await page.getByTitle('Disconnect Work assistant').click();
+    await click('Disconnect');
+    await waitForState((s) => s.clients.length, 1);
+    await assert.rejects(paired('status'), /revoked/);
+    assert(!(await second.callTool({ name: 'running_timers', arguments: {} })).isError);
+  } finally {
+    await second.close();
+  }
   await page.getByRole('switch', { name: 'Local access' }).click();
-  await wait('Off');
+  await click('Turn off');
+  await waitForState((s) => s.settings.connector, false);
+  assert.equal((await data()).clients, undefined);
+
   assert((await call('running_timers')).isError);
   await client.close();
   client = null;
@@ -667,7 +799,7 @@ try {
   await click('Settings');
   await click('Integrations');
   await page.getByRole('switch', { name: 'Local access' }).click();
-  await wait('Allowed');
+  await page.getByText('Other local apps and troubleshooting').click();
   await click('Settings');
   await click('Manage backups');
   const restoreButton = (name) => page.getByRole('button', { name }).first();
@@ -801,6 +933,7 @@ try {
   assert.ok((await readFile(external)).length);
   await click('Integrations');
   await page.getByRole('switch', { name: 'Local access' }).click();
+  await page.getByText('Other local apps and troubleshooting').click();
   await page.getByRole('switch', { name: 'Allow requests' }).click();
   await waitForState((s) => s.settings.control, true);
   client = new Client({ name: 'clockstitch-transfer-test', version: '1.0.0' });
@@ -815,11 +948,11 @@ try {
   await wait('Project created');
   await button('Start MCP Project').waitFor();
   await button('Start MCP Project', tray).waitFor({ state: 'attached' });
-  const localCreate = helper('create', 'Grok Project');
+  const localCreate = helper('create', 'Helper Project');
   await wait('Create project?');
   await click('Allow once');
   assert.equal((await localCreate).running, false);
-  await button('Start Grok Project').waitFor();
+  await button('Start Helper Project').waitFor();
   await count(0);
   // Only substitute OS interactions. Exercise the actual worker, DB and live renderers.
   const input = join(home, 'input.csv'),

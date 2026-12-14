@@ -322,7 +322,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
           </div>
           <p className="dialogcopy">
             Clockstitch will save a safety copy, then replace your projects, time entries and preferences.
-            Grok Bot and MCP access will turn off.
+            Local access will turn off. {ui.state.clients?.length ? 'All assistants will disconnect.' : ''}
           </p>
           {active > 0 && (
             <p className="danger">

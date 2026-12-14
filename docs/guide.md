@@ -49,31 +49,51 @@ Planning,2026-01-08T09:00:00-06:00,2026-01-08T09:30:00-06:00,Review
 Research,,,
 ```
 
-## Connect Grok Bot
+## Connect an assistant
 
-1. Start Clockstitch on the computer you want to track. Open **Settings → Integrations** and turn on **Local access**. Select **Test local helper**. This runs the packaged command locally and displays the running timer count. It does not contact Grok.
-2. Choose **Copy Grok instructions** and paste the text into the Grok Bot desktop conversation you want to use. Review the local execution request on that machine. Grok Bot documents [per-command approval for local execution](https://docs.grok.com/grok-bot/approvals-security-and-privacy). Use **Ask every time** and review the command and destination. The instruction includes your app path. Results returned to Grok Bot leave your computer.
-3. Try “Which projects are running?” or “How much time did I spend on each project this week?” Enable **Allow requests** to ask Grok to create a project, start or stop its timer, or import or export CSV. Approve each request in Clockstitch. New projects start stopped. If another timer is running, the same overlap choices appear. Changes appear immediately in the main window and tray. You choose the CSV file locally. The helper receives counts only.
-4. If you move the app or switch computers, copy fresh instructions from the destination. To revoke access, switch off **Local access**. This also turns off change requests.
+1. In **Settings → Integrations**, turn on **Local access**. Local apps running as you can now read project names, running timers and totals while Clockstitch is open.
+2. Choose your assistant, keep the suggested name or enter your own, and choose **Continue**. Select **Other assistant** for any other compatible local app. Each new connection starts on **Ask every time**. Use **Add assistant** for additional connections.
+3. Follow the instructions shown for your app. See the [Grok Bot walkthrough for Windows](grok-bot-windows.md). For another assistant that can run commands on this computer, paste **Copy setup instructions** into a private chat. For a local MCP client, use the [installation options below](#connect-a-local-mcp-client). Your assistant may send command results to its service.
+4. Look for **Connected this session** beside its name. This means Clockstitch received a request since launch. If you see no result, keep Clockstitch open and check the assistant’s local execution permissions.
 
-Grok Bot runs [custom MCP command servers on its cloud computer](https://docs.grok.com/grok-bot/mcp). Clockstitch uses Grok Bot's separate local command capability. A bot restricted to its cloud computer cannot reach the desktop helper. If execution is unavailable, check the local computer policy. Clockstitch does not create a tunnel, web endpoint or remote account.
+Keep the setup for each connection private. Its profile selects a credential stored on this computer. Anyone who runs the copied command as you can use that connection’s permissions. If you move the app, choose **Set up** next to the assistant and copy fresh instructions.
 
-[Connector setup](../screenshots/connector.png) · [Approval example](../screenshots/permission.png)
+[Setup](../screenshots/assistant-setup.png) · [Multiple assistants](../screenshots/connector.png) · [Recent activity](../screenshots/assistant-activity.png)
+
+### Choose what each assistant can do
+
+| Permission | What happens |
+| --- | --- |
+| Read only | The assistant can list active projects, check running timers and read totals. |
+| Ask every time | Clockstitch asks you to approve each change within 45 seconds. |
+| Allow routine changes | The assistant can add completed time, start and stop timers and create stopped projects automatically. Clockstitch asks before overlaps, edits, deletions and CSV transfers. |
+
+Try “Add two hours to Studio for yesterday.” Clockstitch finds a free interval for that project, using the same rules as **Add time**. It asks before counting time that overlaps another project. Two entries on the same project cannot overlap. Your assistant may also ask for its own permissions.
+
+**Recent activity** shows the last 30 project and time changes from local clients. Use **Undo** for an automatic change while the affected records are still unchanged. Undoing a start removes the running session. Undoing a stop resumes the timer from its original start if no later entry conflicts. A new project must be empty to undo its creation.
+
+**Disconnect** revokes one setup code. Turning **Local access** off revokes all codes and disables change requests. Restoring a backup also clears the local activity log. For older setups without a code, use **Other local apps and troubleshooting**. Those apps can read data and can only request changes when **Allow requests from other local apps** is on. They always need approval.
 
 ## Connect a local MCP client
 
-Enable **Local access** and click **Copy MCP config**. Add the `clockstitch` server to the client's existing `mcpServers` object, keeping other servers. Clients with separate fields need the exact command, argument list and environment from the copied configuration. Restart the client and call `running_timers`. The desktop app must be running on the same computer.
+For [Codex](https://learn.chatgpt.com/docs/extend/mcp), [Claude Code](https://code.claude.com/docs/en/mcp) and [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/), choose the corresponding assistant and **Copy install command**. Run it in PowerShell on Windows or Terminal on Mac with the matching CLI installed. It registers a separate local server in the user's configuration. Keep the command private. Restart the client and ask it to check your Clockstitch timers.
+
+For other local clients, choose **Other assistant**, then **Set up → Advanced setup with MCP → Copy MCP config**. Add the `clockstitch` server to the client’s existing `mcpServers` object, keeping other servers. For separate fields, use the exact command, arguments and environment from the configuration, including `CLOCKSTITCH_PROFILE`. If the server name is already taken, use a different server name in the client. Restart the client and call `running_timers`. The client must support local stdio servers on the same computer. Clockstitch has no remote endpoint.
 
 | MCP tool | Helper arguments | What it returns |
 | --- | --- | --- |
+| Helper only | `check` | Current access, today, yesterday and local time zone. Excludes project and timer data. |
 | `list_projects` | `projects` | Active project names, IDs and timer status |
 | `running_timers` | `status` | Running projects and UTC start times |
 | `time_report` with `period` set to `today` or `week` | `report today` or `report week` | Local period, elapsed milliseconds, project milliseconds and per-project totals. Weeks start on Monday unless **Start weeks on Sunday** is enabled in Settings. |
-| `create_project` with `name` | `create "Project name"` | New project ID and stopped status after approval |
+| `create_project` with `name` | `create "Project name"` | New project ID and stopped status |
+| `add_time` with `projectId`, `date`, `minutes`, `requestId` | `add ID YYYY-MM-DD MINUTES REQUEST_ID` | Chosen UTC start, end, project ID and entry ID. Use whole minutes and a new alphanumeric request ID per addition. Reuse it on retries to prevent duplicates. |
+| `edit_time` with `entryId` and `minutes` | `edit ENTRY_ID MINUTES` | After approval, changes a completed entry’s duration. Keeps its start and note. |
+| `delete_time` with `entryId` | `delete ENTRY_ID` | After approval, removes the completed entry and its note. |
 | `export_csv` | `export` | Counts after you choose a destination or a cancellation result |
 | `import_csv` | `import` | Counts after local review or a cancellation result |
-| `start_timer` with numeric `projectId` | `start ID` | Result of the approved start or an unchanged status |
-| `stop_timer` with numeric `projectId` | `stop ID` | Result of the approved stop or an unchanged status |
+| `start_timer` with numeric `projectId` | `start ID` | Result of the start or an unchanged status |
+| `stop_timer` with numeric `projectId` | `stop ID` | Result of the stop or an unchanged status |
 
 **Copy test command** gives a shell command for macOS or PowerShell on Windows. Replace the final `status` with the appropriate helper arguments. The MCP server and the command use the same local service. No client can choose the overlap policy on your behalf. Approval is single-use and expires after 45 seconds. Requests are canceled on disconnect, rejection, revocation or a conflicting local change.
 
@@ -84,4 +104,4 @@ Each computer has its own SQLite database. Only backup copies can be synced thro
 - Windows uses `%LOCALAPPDATA%\Clockstitch Time Tracker\clockstitch.sqlite`.
 - macOS uses `~/Library/Application Support/Clockstitch Time Tracker/clockstitch.sqlite`.
 
-Keep the data directory private. The app uses the permissions of your OS account. Local access is off initially. When enabled, processes running as you can use the local helper to read project names, timers and totals. The helper omits notes and offers no session editing, deletion, backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.
+Keep the data directory private. The app uses the permissions of your OS account. Local access is off initially. When enabled, processes running as you can use the local helper to read project names, timers and totals. The helper omits notes and offers no backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.

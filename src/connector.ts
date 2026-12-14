@@ -1,3 +1,4 @@
+import { readProfile } from './helper-profiles';
 import { profileDir } from './profile';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -6,7 +7,7 @@ import { createConnection } from 'node:net';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { projectFields, type Tool } from './model';
+import { projectFields, timeFields, type Tool } from './model';
 import { validAddress, parseCommand } from './commands';
 import { version } from '../package.json';
 
@@ -16,6 +17,8 @@ const dataDir = profileDir(
     : join(homedir(), 'Library', 'Application Support'),
   process.env.CLOCKSTITCH_DATA_DIR,
 );
+const args = process.argv.slice(2);
+let connection = process.env.CLOCKSTITCH_CONNECTION;
 function request(input: Tool, signal?: AbortSignal): Promise<unknown> {
   const unavailable = 'Open Clockstitch and turn on local access in Settings → Integrations.';
   return new Promise((resolve, reject) => {
@@ -42,7 +45,9 @@ function request(input: Tool, signal?: AbortSignal): Promise<unknown> {
     signal?.addEventListener('abort', abort, { once: true });
     socket.setEncoding('utf8');
     socket.on('connect', () =>
-      socket.write(JSON.stringify({ token, input, source: signal ? 'Local MCP' : 'Desktop helper' }) + '\n'),
+      socket.write(
+        JSON.stringify({ token, connection, input, source: signal ? 'Local MCP' : 'Desktop helper' }) + '\n',
+      ),
     );
     let buffer = '';
     socket.on('data', (chunk) => {
@@ -94,11 +99,42 @@ async function mcp() {
   server.registerTool(
     'create_project',
     {
-      description: 'Ask to create one stopped project. Start its timer separately after approval.',
+      description: 'Create one stopped project. Start its timer separately if requested.',
       inputSchema: { name: projectFields.name },
       annotations: { readOnlyHint: false, openWorldHint: false },
     },
     ({ name }, ctx) => invoke({ op: 'create', name }, ctx.signal),
+  );
+  const id = z.number().int().positive();
+  server.registerTool(
+    'add_time',
+    {
+      description:
+        'Add completed time for a project on a local date (YYYY-MM-DD). Give each distinct request a unique requestId and reuse it on retries. Returns the chosen interval and entryId. Overlaps need approval.',
+      inputSchema: { projectId: id, ...timeFields },
+      annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    ({ projectId, ...fields }, ctx) => invoke({ op: 'add', id: projectId, ...fields }, ctx.signal),
+  );
+  server.registerTool(
+    'edit_time',
+    {
+      description:
+        'Ask to change the duration of a completed entry, keeping its start and note. Use the entryId returned by add_time.',
+      inputSchema: { entryId: id, minutes: timeFields.minutes },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    },
+    ({ entryId, minutes }, ctx) => invoke({ op: 'edit', entryId, minutes }, ctx.signal),
+  );
+  server.registerTool(
+    'delete_time',
+    {
+      description:
+        'Ask to delete a completed entry, including its note. Use the entryId returned by add_time.',
+      inputSchema: { entryId: id },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    },
+    ({ entryId }, ctx) => invoke({ op: 'delete', entryId }, ctx.signal),
   );
   for (const op of ['import', 'export'] as const) {
     server.registerTool(
@@ -115,7 +151,7 @@ async function mcp() {
     server.registerTool(
       op + '_timer',
       {
-        description: `Request user approval in Clockstitch to ${op} one project timer. The user decides how to handle concurrent timers.`,
+        description: `Request to ${op} one project timer. The user decides how to handle concurrent timers.`,
         inputSchema: { projectId: z.number().int().positive() },
         annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: false },
       },
@@ -125,7 +161,13 @@ async function mcp() {
   await server.connect(new StdioServerTransport());
 }
 async function main() {
-  const input = parseCommand(process.argv.slice(2));
+  if (args[0] === '--profile') connection = readProfile(dataDir, args.splice(0, 2)[1] ?? '');
+  else if (args[0] === '--connection') connection = args.splice(0, 2)[1] ?? '';
+  else if (process.env.CLOCKSTITCH_PROFILE !== undefined)
+    connection = readProfile(dataDir, process.env.CLOCKSTITCH_PROFILE);
+  if (connection !== undefined && !/^[a-f0-9]{64}$/.test(connection))
+    throw Error('Invalid connection code. Copy fresh instructions in Clockstitch.');
+  const input = parseCommand(args);
   if (input === 'mcp') return mcp();
   console.log(JSON.stringify(await request(input)));
 }

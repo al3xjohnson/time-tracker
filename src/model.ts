@@ -17,15 +17,60 @@ export type Settings = {
   control: boolean;
 };
 export type Data = { projects: Project[]; entries: Entry[]; settings: Settings; since?: number };
+export type ClientAccess = 'read' | 'ask' | 'routine';
+export const assistants = {
+  grok: 'Grok Bot',
+  claude: 'Claude Code',
+  codex: 'Codex',
+  gemini: 'Gemini CLI',
+  other: 'Other assistant',
+} as const;
+export type Assistant = keyof typeof assistants;
+export type Client = {
+  id: number;
+  name: string;
+  assistant?: Assistant;
+  access: ClientAccess;
+  connected?: boolean;
+};
+export type Activity = {
+  id: number;
+  at: number;
+  source: string;
+  op: 'start' | 'stop' | 'create' | 'add' | 'edit' | 'delete';
+  project: string;
+  start: number | null;
+  end: number | null;
+  automatic: boolean;
+  undone: boolean;
+  canUndo: boolean;
+};
+export type Source = 'Local MCP' | 'Desktop helper';
 export type Proposal = {
   id: string;
-  source: 'Local MCP' | 'Desktop helper';
+  source: string;
   expires: number;
 } & (
-  { op: 'start' | 'stop'; projectId: number } | { op: 'create'; name: string } | { op: 'import' | 'export' }
+  | { op: 'start' | 'stop'; projectId: number }
+  | { op: 'create'; name: string }
+  | { op: 'add'; projectId: number; start: number; end: number; overlap: boolean }
+  | {
+      op: 'edit' | 'delete';
+      projectId: number;
+      entryId: number;
+      start: number;
+      end: number;
+      previousEnd: number;
+    }
+  | { op: 'import' | 'export' }
 );
-export type State = Data & { revision: number; pending: Proposal | null };
-export type StateUpdate = State | (Pick<State, 'revision' | 'pending'> & { changed: Entry[] });
+export type State = Data & {
+  revision: number;
+  pending: Proposal | null;
+  clients?: Client[];
+  activity?: Activity[];
+};
+export type StateUpdate = State | (Pick<State, 'revision' | 'pending' | 'activity'> & { changed: Entry[] });
 // The main process and both windows apply the same committed timer rows.
 export function mergeTimers(entries: Entry[], changed: Entry[]) {
   if (!changed.length) return entries;
@@ -39,7 +84,13 @@ export function receiveUpdate(state: State, update: StateUpdate): State | undefi
   if (!('changed' in update)) return update;
   if (update.revision !== state.revision + 1) return undefined;
   const { revision, pending, changed } = update;
-  return { ...state, revision, pending, entries: mergeTimers(state.entries, changed) };
+  return {
+    ...state,
+    revision,
+    pending,
+    ...(update.activity ? { activity: update.activity } : {}),
+    entries: mergeTimers(state.entries, changed),
+  };
 }
 export type Theme = 'system' | 'light' | 'dark';
 export type Setup = {
@@ -105,7 +156,7 @@ export type Bridge = {
   subscribe: (listener: (update: StateUpdate) => void) => () => void;
   show: (view: string) => void;
   onShow: (listener: (view: string) => void) => () => void;
-  copy: (key: 'mcp' | 'helper' | 'prompt') => Promise<void>;
+  copy: (key: 'mcp' | 'helper' | 'prompt' | 'skill', client?: number) => Promise<void>;
   hide: () => void;
   quit: () => void;
 };
@@ -124,6 +175,14 @@ export const projectFields = {
   pinned: z.boolean(),
 };
 export const schema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('connect'),
+    name: projectFields.name,
+    assistant: z.enum(Object.keys(assistants) as Assistant[]).optional(),
+  }),
+  z.strictObject({ kind: z.literal('permission'), id, access: z.enum(['read', 'ask', 'routine']) }),
+  z.strictObject({ kind: z.literal('disconnect'), id }),
+  z.strictObject({ kind: z.literal('undoAutomatic'), id }),
   z.strictObject({ kind: z.literal('create'), ...projectFields, start: z.boolean(), mode }),
   z.strictObject({ kind: z.literal('update'), id, ...projectFields }),
   z.strictObject({ kind: z.literal('archive'), id, archived: z.boolean() }),
@@ -153,12 +212,21 @@ export const schema = z.discriminatedUnion('kind', [
 export type Action = z.infer<typeof schema>;
 export type StartAction = Extract<Action, { kind: 'create' | 'start' }>;
 export type Choice = 'parallel' | 'switch';
+export const timeFields = {
+  date: z.iso.date(),
+  minutes: z.number().int().positive().max(1500),
+  requestId: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
+};
 export const toolSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('projects') }),
   z.strictObject({ op: z.literal('status') }),
+  z.strictObject({ op: z.literal('check') }),
   z.strictObject({ op: z.literal('report'), period: z.enum(['today', 'week']) }),
   z.strictObject({ op: z.literal('start'), id }),
   z.strictObject({ op: z.literal('stop'), id }),
+  z.strictObject({ op: z.literal('add'), id, ...timeFields }),
+  z.strictObject({ op: z.literal('edit'), entryId: id, minutes: timeFields.minutes }),
+  z.strictObject({ op: z.literal('delete'), entryId: id }),
   z.strictObject({ op: z.literal('create'), name: projectFields.name }),
   z.strictObject({ op: z.literal('import') }),
   z.strictObject({ op: z.literal('export') }),

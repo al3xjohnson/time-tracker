@@ -1,0 +1,261 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Service } from '../src/service';
+import { Tracker } from '../src/store';
+import { Backups, readBackup } from '../src/backups';
+import { parseCommand } from '../src/commands';
+import type { Action, Tool } from '../src/model';
+
+function fixture(t: test.TestContext, path = ':memory:') {
+  let now = new Date(2026, 11, 14, 14).getTime();
+  const db = new Tracker(path, () => now);
+  const svc = new Service(
+    db,
+    () => {},
+    2000,
+    async (op, _signal, id) => ({ op, id }),
+    () => now,
+  );
+  t.after(() => svc.close());
+  const state = () => svc.snapshot();
+  const act = (action: Action) => svc.dispatch(state().revision, action);
+  const call = (code: unknown, input: Tool) =>
+    svc.tool('Local MCP', input, new AbortController().signal, code);
+  const answer = (decision: 'allow' | 'parallel' | 'deny') =>
+    act({ kind: 'answer', request: state().pending!.id, decision });
+  const connect = (name: string) => {
+    act({ kind: 'connect', name });
+    const id = state().clients!.at(-1)!.id;
+    return { code: svc.connectionCode(id), id };
+  };
+  const routine = () => {
+    act({ kind: 'settings', key: 'connector', value: true });
+    const { id, code } = connect('Work');
+    act({ kind: 'permission', id, access: 'routine' });
+    return code;
+  };
+  return {
+    db,
+    svc,
+    state,
+    act,
+    call,
+    answer,
+    connect,
+    routine,
+    tick: () => {
+      now += 60000;
+    },
+  };
+}
+const add = { op: 'add', id: 1, date: '2025-06-05', minutes: 120, requestId: 'retro-1' } as const;
+test('local check returns calendar context and access without project data', async (t) => {
+  const { act, call, svc, state } = fixture(t);
+  act({ kind: 'settings', key: 'connector', value: true });
+  act({ kind: 'connect', name: 'My timer', assistant: 'grok' });
+  const code = svc.connectionCode(1);
+  const check = parseCommand(['check']);
+  assert.notEqual(check, 'mcp');
+  if (check === 'mcp') throw Error();
+  assert.throws(() => parseCommand(['check', 'extra']));
+  const result = {
+    connected: true,
+    today: '2026-12-14',
+    yesterday: '2026-12-13',
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
+  assert.deepEqual(await call(undefined, check), { ...result, access: 'read' });
+  assert.equal(state().clients![0].connected, false);
+  assert.deepEqual(await call(code, check), { ...result, access: 'ask' });
+  assert.equal(state().clients![0].assistant, 'grok');
+  assert.equal(state().clients![0].connected, true);
+  assert.equal(state().pending, null);
+  assert.equal(state().activity?.length ?? 0, 0);
+  act({ kind: 'permission', id: 1, access: 'routine' });
+  assert.deepEqual(await call(code, check), { ...result, access: 'routine' });
+  act({ kind: 'disconnect', id: 1 });
+  await assert.rejects(call(code, check), /revoked/);
+});
+test('helper syntax checks dates, whole minutes, request IDs and completed entry IDs', () => {
+  assert.deepEqual(parseCommand(['add', '1', add.date, '120', 'retro-1']), add);
+  assert.deepEqual(parseCommand(['edit', '21', '30']), { op: 'edit', entryId: 21, minutes: 30 });
+  assert.deepEqual(parseCommand(['delete', '21']), { op: 'delete', entryId: 21 });
+  for (const args of [
+    ['add', '1', '2025-02-29', '30', 'x'],
+    ['add', '1', add.date, '-1', 'x'],
+    ['add', '1', add.date, '5', 'bad key'],
+    ['add', '1', add.date, '30'],
+    ['edit', '1', '0'],
+    ['delete', '1', 'now'],
+    ['delete', '01'],
+  ])
+    assert.throws(() => parseCommand(args));
+});
+test('no implicit trust, per-client verification, read-only, request, automatic and single revocation', async (t) => {
+  const { svc, call, connect, routine, state, act, answer } = fixture(t);
+  assert.equal(state().settings.connector, false);
+  assert.throws(() => connect('Work'), /Enable/);
+  assert.throws(() => svc.connectionCode(1), /Enable/);
+  const code = routine();
+  const other = connect('Review');
+  assert.throws(() => connect('review'), /different name/);
+  assert.notEqual(code, other.code);
+  assert.equal(state().clients![1].access, 'ask');
+  assert.equal(state().clients![0].connected, false);
+  assert(!JSON.stringify(state()).includes(code));
+  for (const bad of ['Work', true, '0'.repeat(64), null])
+    await assert.rejects(call(bad, { op: 'status' }), /revoked/);
+  await call(code, { op: 'status' });
+  assert.equal(state().clients![0].connected, true);
+  assert.equal(state().clients![1].connected, false);
+  const create = { op: 'create', name: 'Studio' } as const;
+  await assert.rejects(call(undefined, create), /disabled/);
+  const pending = call(other.code, create);
+  assert.equal(state().pending?.source, 'Review');
+  await assert.rejects(call(code, create), /waiting/);
+  answer('deny');
+  await assert.rejects(pending, /denied/);
+  act({ kind: 'permission', id: other.id, access: 'read' });
+  act({ kind: 'settings', key: 'control', value: true });
+  await assert.rejects(call(other.code, create), /disabled/);
+  await call(code, create);
+  assert.equal(state().projects[0].name, 'Studio');
+  const generic = call(undefined, { op: 'start', id: 1 });
+  assert.equal(state().pending?.source, 'Local MCP');
+  answer('deny');
+  await assert.rejects(generic, /denied/);
+  act({ kind: 'disconnect', id: 1 });
+  assert.throws(() => svc.connectionCode(1), /no longer/);
+  assert.throws(() => act({ kind: 'permission', id: 1, access: 'routine' }), /no longer/);
+  await assert.rejects(call(code, { op: 'status' }), /revoked/);
+  assert.deepEqual(await call(other.code, { op: 'status' }), { running: [] });
+  act({ kind: 'settings', key: 'connector', value: false });
+  assert.equal(state().clients, undefined);
+  act({ kind: 'settings', key: 'connector', value: true });
+  await assert.rejects(call(other.code, { op: 'status' }), /revoked/);
+});
+test('automatic changes are logged atomically and undo cannot overwrite new data', async (t) => {
+  const { call, act, routine, tick, state, db, svc } = fixture(t);
+  const code = routine();
+  const undo = (id: number) => act({ kind: 'undoAutomatic', id });
+  await call(code, { op: 'create', name: 'Research' });
+  await call(code, { op: 'start', id: 1 });
+  assert.equal(state().activity![0].source, 'Work');
+  assert.equal(state().activity![0].automatic, true);
+  assert.throws(() => undo(1), /no longer/);
+  tick();
+  await call(code, { op: 'stop', id: 1 });
+  undo(3);
+  assert.equal(state().entries[0].end, null);
+  assert.throws(() => undo(3), /no longer/);
+  undo(2);
+  assert.equal(state().entries.length, 0);
+  undo(1);
+  assert.equal(state().projects.length, 0);
+  await call(code, { op: 'create', name: 'New project' });
+  await call(code, { op: 'start', id: 2 });
+  tick();
+  await call(code, { op: 'stop', id: 2 });
+  await call(code, { op: 'start', id: 2 });
+  assert.throws(() => undo(6), /no longer/);
+  const e = db.snapshot().entries[0];
+  act({ kind: 'save', ...e, note: 'Private note' });
+  assert.throws(() => undo(7), /no longer/);
+  assert(!JSON.stringify(state().activity).includes('Private note'));
+  const ctl = new AbortController();
+  ctl.abort();
+  await assert.rejects(svc.tool('Local MCP', { op: 'stop', id: 2 }, ctl.signal, code), /disconnected/);
+});
+test('duration placement checks historical records, duplicate requests, invalid times and cross-project approval', async (t) => {
+  const { call, act, routine, state, db, answer } = fixture(t);
+  const code = routine();
+  await call(code, { op: 'create', name: 'Studio' });
+  await call(code, { op: 'create', name: 'Review' });
+  const reply = (await call(code, add)) as { entryId: number; start: string; end: string };
+  assert.equal(Date.parse(reply.end) - Date.parse(reply.start), 7200000);
+  assert.equal(new Date(reply.start).getHours(), 9);
+  assert.equal(state().entries.length, 0);
+  assert.equal(db.snapshot().entries.length, 1);
+  await assert.rejects(call(code, add), /already added/);
+  await assert.rejects(call(code, { ...add, requestId: 'other', date: '2026-12-15' }), /date/);
+  await assert.rejects(call(code, { ...add, requestId: 'other', minutes: 1440 }), /free interval/);
+  const other = call(code, { ...add, id: 2, requestId: 'other-project' });
+  assert.equal(state().pending!.op, 'add');
+  assert.ok('overlap' in state().pending! && (state().pending as { overlap: boolean }).overlap);
+  answer('allow');
+  await other;
+  assert.equal(state().activity![0].automatic, false);
+  assert.throws(() => act({ kind: 'undoAutomatic', id: 4 }), /no longer/);
+  act({ kind: 'undoAutomatic', id: 3 });
+  assert.equal(db.snapshot().entries.length, 1);
+  await assert.rejects(call(code, add), /already added/);
+  const ask = call(code, { ...add, requestId: 'new' });
+  act({ kind: 'permission', id: 1, access: 'read' });
+  await assert.rejects(ask, /changed/);
+  assert.equal(db.snapshot().entries.length, 1);
+});
+test('concurrent timers, edits, deletes and file transfers require a separate decision even for routine access', async (t) => {
+  const { routine, call, state, act, db, answer } = fixture(t);
+  const code = routine();
+  for (const name of ['A', 'B']) await call(code, { op: 'create', name });
+  await call(code, { op: 'start', id: 1 });
+  const next = call(code, { op: 'start', id: 2 });
+  assert.equal(state().pending?.op, 'start');
+  answer('parallel');
+  await next;
+  for (const op of ['import', 'export'] as const) {
+    const p = call(code, { op });
+    assert.equal(state().pending!.op, op);
+    answer('allow');
+    assert.deepEqual(await p, { op, id: 1 });
+  }
+  await assert.rejects(call(code, { op: 'delete', entryId: 1 }), /completed/);
+  const { entryId } = (await call(code, add)) as { entryId: number };
+  const e = db.entry(entryId)!;
+  act({ kind: 'save', ...e, note: 'Do not expose this' });
+  const edit = call(code, { op: 'edit', entryId, minutes: 30 });
+  assert.equal(state().pending?.op, 'edit');
+  assert(!JSON.stringify(state().pending).includes('Do not expose'));
+  answer('allow');
+  assert(!JSON.stringify(await edit).includes('Do not expose'));
+  assert.equal(db.entry(entryId)!.end, e.start + 1800000);
+  assert.equal(db.entry(entryId)!.note, 'Do not expose this');
+  const denied = call(code, { op: 'delete', entryId });
+  answer('deny');
+  await assert.rejects(denied, /denied/);
+  assert.ok(db.entry(entryId));
+  const remove = call(code, { op: 'delete', entryId });
+  answer('allow');
+  await remove;
+  assert.equal(db.entry(entryId), undefined);
+});
+test('connections and history survive restart, stay out of backups and clear on restore', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-connect-'));
+  const path = join(dir, 'test.sqlite');
+  const { svc, routine, call, db } = fixture(t, path);
+  const code = routine();
+  await call(code, { op: 'create', name: 'Studio' });
+  await call(code, add);
+  const backups = new Backups(dir, db);
+  const file = join(backups.folder, backups.create('manual').file);
+  assert(!readFileSync(file).includes(code));
+  assert(!readFileSync(file).includes('retro-1'));
+  const backup = readBackup(file);
+  const next = new Tracker(path);
+  try {
+    assert.equal(next.connections.identify(code).access, 'routine');
+    assert.equal(next.connections.recent().length, 2);
+    await svc.restoreWith(async () => {
+      next.replace(backup.data, backup.created, false);
+    });
+    assert.equal(svc.snapshot().settings.connector, false);
+    assert.equal(svc.snapshot().activity, undefined);
+    assert.throws(() => next.connections.identify(code), /revoked/);
+  } finally {
+    next.close();
+  }
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+});

@@ -1,3 +1,142 @@
+#root .td .assistants {
+  container: connections / inline-size;
+  button {
+    /* Switch foreground and background together when the theme changes. */
+    transition-property: transform, box-shadow;
+  }
+  .connector {
+    border-color: var(--line);
+    background: var(--panel);
+    padding: 16px 18px;
+  }
+  .connector .tile {
+    background: var(--paper);
+  }
+  .assistant-tools {
+    margin: 23px 0 10px;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .assistant-row {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    padding: 18px 0;
+    border-bottom: 1px solid var(--line);
+    overflow-wrap: anywhere;
+  }
+  .assistant-row .on {
+    color: var(--good);
+  }
+  .assistant-mark {
+    background: var(--tint);
+    color: var(--brand);
+    width: 38px;
+    height: 38px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
+    font: 640 16px var(--display);
+  }
+  .assistant-mark svg {
+    width: 18px;
+    height: 18px;
+  }
+  .assistant-item:nth-child(even) .assistant-mark {
+    background: color-mix(in srgb, var(--good) 10%, var(--paper));
+    color: var(--good);
+  }
+  .assistant-item:nth-child(3n + 2) .assistant-mark {
+    background: var(--panel);
+    color: var(--dim);
+  }
+  .assistant-new,
+  .assistant-help {
+    padding: 22px;
+    display: grid;
+    gap: 12px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    margin: 16px 0;
+    overflow-wrap: anywhere;
+  }
+  .assistant-new label,
+  .assistant-help summary,
+  .assistant-more summary {
+    font-weight: 720;
+    font-size: 13px;
+  }
+  .assistant-help h2 {
+    font-size: 17px;
+  }
+  .assistant-help summary,
+  .assistant-more summary {
+    color: var(--brand);
+  }
+  .assistant-help details p,
+  .assistant-help details .row,
+  .assistant-more .row {
+    margin-top: 12px;
+  }
+  .assistant-help .row,
+  .assistant-new .row {
+    flex-wrap: wrap;
+  }
+  .assistant-help button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .assistant-help button.primary {
+    scroll-margin-block: 110px;
+  }
+  .assistant-more {
+    display: block;
+    margin-top: 20px;
+    padding-bottom: 14px;
+  }
+  .assistant-new input,
+  select {
+    min-width: 0;
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--edge);
+    border-radius: 9px;
+    font-size: 13px;
+    padding: 0 10px;
+    height: 36px;
+  }
+  .assistant-new input {
+    flex: 1;
+    min-width: min(170px, 100%);
+  }
+  .assistant-note {
+    margin-top: 18px;
+  }
+  @container connections (max-width:570px) {
+    .assistant-row {
+      display: grid;
+      grid-template-columns: 38px minmax(0, 1fr) auto;
+      gap: 10px;
+    }
+    .assistant-row select {
+      grid-row: 2;
+      grid-column: 1/3;
+      width: 100%;
+      max-width: 250px;
+    }
+    .assistant-row .iconbutton {
+      grid-column: 3;
+      grid-row: 2;
+      justify-self: end;
+    }
+    .assistant-new,
+    .assistant-help {
+      padding: 15px;
+    }
+  }
+}
+
 #root .td {
   user-select: none;
   :is(input, textarea, code, pre, .note, .entry small, .setting p, .loc, .dialogcopy) {
