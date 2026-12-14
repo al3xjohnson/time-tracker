@@ -1,4 +1,5 @@
 import { _electron as electron } from 'playwright';
+import { desktopWindows } from './desktop-fixture.mjs';
 import { copyFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -23,24 +24,17 @@ async function open() {
   app.on('console', (msg) => {
     if (msg.type() === 'error') console.error(msg.text().slice(0, 240));
   });
-  await app.firstWindow();
-  await app.evaluate(async ({ BrowserWindow }) => {
-    for (const win of BrowserWindow.getAllWindows())
-      if (win.webContents.isLoading())
-        await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
-  });
-  const windows = app.windows();
-  page = windows.find((w) => w.url().endsWith('#main'));
-  tray = windows.find((w) => w.url().endsWith('#tray'));
-  assert(page && tray, windows.map((w) => w.url()).join(','));
+  ({ main: page, tray } = await desktopWindows(app));
   for (const w of [page, tray]) {
     w.on('pageerror', (e) => errors.push(e));
+    w.on('crash', () => console.error('Renderer crashed', w.url()));
     w.setDefaultTimeout(4800);
     await w
       .locator('.td')
       .waitFor({ state: 'attached' })
-      .catch(async (e) => {
-        console.error(await w.locator('body').innerText());
+      .catch((e) => {
+        // Do not issue another page command that can mask the original failure.
+        console.error('Renderer did not become ready', w.url(), errors);
         throw e;
       });
   }

@@ -5,6 +5,19 @@ import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 
 export const tempHome = () => mkdtemp(join(tmpdir(), 'tandem-test-'));
+export async function desktopWindows(app) {
+  await app.firstWindow({ timeout: 18000 });
+  // Electron's load event and Playwright's document state can arrive in
+  // different orders. Wait for both actual navigations in Playwright.
+  if (app.windows().length < 2) await app.waitForEvent('window', { timeout: 12000 });
+  const pages = app.windows();
+  await Promise.all(pages.map((page) => page.waitForURL(/#(main|tray)$/, { timeout: 12000 })));
+  const get = (hash) => pages.find((w) => w.url().endsWith('#' + hash));
+  const main = get('main'),
+    tray = get('tray');
+  assert.ok(main && tray, pages.map((p) => p.url()).join(','));
+  return { main, tray };
+}
 export async function openDesktop(home, exe = process.argv[2], { useProfile = false } = {}) {
   const env = { ...process.env, TANDEM_DATA_DIR: home };
   if (useProfile) delete env.TANDEM_DATA_DIR;
@@ -16,16 +29,7 @@ export async function openDesktop(home, exe = process.argv[2], { useProfile = fa
     timeout: 20000,
   });
   try {
-    await app.firstWindow({ timeout: 18000 });
-    // Wait for the actual documents. A one-shot did-finish-load subscription
-    // can miss a navigation that finished as the inspector connected.
-    if (app.windows().length < 2) await app.waitForEvent('window', { timeout: 12000 });
-    const pages = app.windows();
-    await Promise.all(pages.map((page) => page.waitForURL(/#(main|tray)$/, { timeout: 12000 })));
-    const get = (hash) => app.windows().find((w) => w.url().endsWith('#' + hash));
-    const main = get('main'),
-      tray = get('tray');
-    assert.ok(main && tray);
+    const { main, tray } = await desktopWindows(app);
     await main.locator('.td').waitFor({ state: 'attached', timeout: 12000 });
     assert.equal(await main.evaluate(async () => (await window.tandem.setup()).path), resolve(home));
     return { app, main, tray };

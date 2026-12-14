@@ -123,6 +123,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run check
       - name: Verify the disk image and install Tandem
+        id: install
         run: |
           bash tests/mount-dmg.sh
           app="$(cat .cache/installed-mac-path)"
@@ -130,10 +131,15 @@ jobs:
           echo "APP_EXE=$app/Contents/MacOS/Tandem" >> "$GITHUB_ENV"
       - name: Exercise timers, backups, restore and MCP
         run: node tests/desktop.mjs "$APP_EXE"
+      # Each suite uses a fresh profile. Keep diagnostic results from the other
+      # suites if one fails, while still failing the job on any test error.
       - name: Recover after forced shutdown
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: node tests/desktop-crash.mjs "$APP_EXE"
       - name: Measure the installed app against 100,000 sessions
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: node --import tsx tests/performance.mjs "$APP_EXE"
       - name: Replace and reinstall the app
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         timeout-minutes: 4
         run: node tests/mac-upgrade.mjs "$APP_BUNDLE" "$APP_BUNDLE"
