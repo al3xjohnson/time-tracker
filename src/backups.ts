@@ -262,7 +262,8 @@ class BackupCopies {
   // Copy failures must not turn a successful local backup, restore or import into a failure.
   flush(newCopy?: CopyRecord) {
     const settings = this.settings;
-    if (!settings || (!newCopy && !settings.pending.length && !this.warning)) return false;
+    // A cleanup warning alone is retried with the next backup, not on every idle check.
+    if (!settings || (!newCopy && !settings.pending.length)) return false;
     if (newCopy) settings.pending.push(newCopy);
     try {
       if (newCopy) this.save(settings);
