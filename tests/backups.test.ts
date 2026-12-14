@@ -643,6 +643,53 @@ test('Offline destination retries after restart even without new changes, leavin
   assert.equal(restarted.automatic(state()), false);
 });
 
+test('An idle check retries a copy after a temporary queue write failure', (t) => {
+  const { b, dir, external, auto, project, advance } = fixture(t);
+  project('Original');
+  assert.ok(auto());
+  b.setDestination(external);
+  const config = join(dir, 'backup-destination.json');
+  // Block atomic replacement without relying on platform-specific permissions.
+  renameSync(config, config + '.old');
+  mkdirSync(config);
+  advance(1);
+  project('New data');
+  assert.ok(auto());
+  const file = b.status().items.find((item) => item.kind === 'auto')!.file;
+  const local = join(b.folder, file);
+  assert.equal(readBackup(local).data.projects.length, 2);
+  assert.match(b.status().destination!.warning, /retry/);
+  assert.ok(!readdirSync(external).includes(file));
+
+  rmSync(config, { recursive: true });
+  renameSync(config + '.old', config);
+  advance(30_000);
+  assert.ok(auto());
+  assert.deepEqual(readFileSync(join(external, file)), readFileSync(local));
+  assert.equal(b.status().destination?.warning, '');
+  assert.equal(auto(), false);
+});
+
+test('A recovered queue is saved before retrying an offline destination', (t) => {
+  const { b, dir, external, auto, store, state } = fixture(t);
+  const drive = join(external, 'Drive');
+  mkdirSync(drive);
+  b.setDestination(drive);
+  const config = join(dir, 'backup-destination.json');
+  renameSync(config, config + '.old');
+  mkdirSync(config);
+  const { file } = b.create('manual');
+  assert.match(b.status().destination!.warning, /retry/);
+  rmSync(config, { recursive: true });
+  renameSync(config + '.old', config);
+  renameSync(drive, drive + '.offline');
+  auto();
+  renameSync(drive + '.offline', drive);
+  const restarted = new Backups(dir, store);
+  assert.ok(restarted.automatic(state()));
+  assert.deepEqual(readFileSync(join(drive, file)), readFileSync(join(b.folder, file)));
+});
+
 test('A damaged destination configuration cannot redirect copies or prevent local backups', (t) => {
   const { dir, external, store } = fixture(t);
   writeFileSync(join(dir, 'backup-destination.json'), JSON.stringify({ folder: '../relative', pending: [] }));
@@ -654,7 +701,15 @@ test('A damaged destination configuration cannot redirect copies or prevent loca
   assert.equal(b.status().destination, undefined);
   const linked = join(external, 'linked.json');
   writeFileSync(linked, JSON.stringify({ folder: external, pending: [], cleanup: true, managed: [] }));
-  symlinkSync(linked, join(dir, 'backup-destination.json'));
+  const config = join(dir, 'backup-destination.json');
+  try {
+    symlinkSync(linked, config);
+  } catch (error) {
+    if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+    // Windows can create a directory junction without the file symlink privilege.
+    symlinkSync(external, config, 'junction');
+    t.diagnostic('Used a directory junction because Windows denied file symlink creation.');
+  }
   const withLink = new Backups(dir, store);
   assert.match(withLink.status().destination!.warning, /Choose a folder/);
 });

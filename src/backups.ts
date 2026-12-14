@@ -166,6 +166,7 @@ function canonicalPath(path: string) {
 class BackupCopies {
   private settings?: z.infer<typeof copySettings>;
   private warning = '';
+  private queueDirty = false;
   private readonly config: string;
   constructor(
     private local: string,
@@ -199,6 +200,7 @@ class BackupCopies {
         renameSync(temp, this.config);
       } else rmSync(this.config, { force: true });
       this.settings = next;
+      this.queueDirty = false;
     } finally {
       rmSync(temp, { force: true });
     }
@@ -294,9 +296,15 @@ class BackupCopies {
     if (!settings || (!newCopy && !settings.pending.length)) return false;
     const previousJson = JSON.stringify(settings);
     const previousWarning = this.warning;
-    let next = newCopy ? { ...settings, pending: [...settings.pending, newCopy] } : settings;
+    // Keep the job in memory if the configuration file is temporarily locked.
+    // Persist it before touching the destination, even on an idle retry.
+    if (newCopy) {
+      settings.pending.push(newCopy);
+      this.queueDirty = true;
+    }
+    let next = settings;
     try {
-      if (newCopy) this.save(next);
+      if (this.queueDirty) this.save(settings);
       const pending = next.pending.filter(({ file }) =>
         lstatSync(join(this.local, file), { throwIfNoEntry: false })?.isFile(),
       );
