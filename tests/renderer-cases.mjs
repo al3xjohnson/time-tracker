@@ -5,8 +5,15 @@ import { cp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
-import { _electron as electron } from 'playwright';
-import { captureFailure, clean, click, getState, saveWindowCoverage, tempHome } from './desktop-fixture.mjs';
+import {
+  launchElectron,
+  captureFailure,
+  clean,
+  click,
+  getState,
+  saveWindowCoverage,
+  tempHome,
+} from './desktop-fixture.mjs';
 
 const home = await tempHome();
 const now = new Date(2026, 6, 15, 14, 32, 15).getTime();
@@ -29,7 +36,7 @@ try {
     outfile: join(view, 'ui.js'),
     define: { 'process.env.NODE_ENV': '"production"' },
   });
-  app = await electron.launch({ args: [resolve('tests/visual-app.cjs')], env });
+  app = await launchElectron({ args: [resolve('tests/visual-app.cjs')], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(5000);
   await page.clock.setFixedTime(now);

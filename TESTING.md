@@ -1,6 +1,10 @@
 # Clockstitch test guide
 
-Run `npm run test:all` after the [development setup](README.md#development). The tests use synthetic projects, temporary application profiles and real SQLite files. No bot account, server or personal database is needed. The command launches several desktop windows and deliberately stops a dedicated test process.
+Run `npm run test:all` after the [development setup](README.md#development). The tests use synthetic projects, temporary application profiles and real SQLite files. No bot account, server or personal database is needed. The crash check deliberately stops a dedicated test process.
+
+On a Mac, local tests of a development build run in the background by default. Electron still needs a graphical session. Its test windows are transparent, ignore mouse input and cannot take keyboard focus. Playwright can still use keyboard shortcuts, capture screenshots and check the native show and hide events. The test app can appear in the menu bar.
+
+To watch a run for debugging, use `CLOCKSTITCH_TEST_HEADED=1 npm run desktop:test`. The same setting works with `npm run test:all`, `npm run test:coverage:app` and individual test scripts. CI, tests of packaged executables and Windows runs keep their usual window behavior.
 
 [Local checks](#what-the-checks-cover) · [Performance limits](#measuring-responsiveness) · [Release test results](#release-test-results) · [Visual changes](#visual-changes) · [Direct upgrades](#direct-upgrades) · [CI and native installation](#ci-and-native-installation)
 
@@ -123,7 +127,7 @@ Dependabot security updates are enabled in repository settings. The seven-day co
 
 [Clockstitch desktop](.github/workflows/desktop.yml) runs quality checks, direct upgrade tests, unit tests across time zones and Windows and Mac screenshot comparisons on pull requests, pushes to `main` and manual runs. A new push cancels an older run on the same PR or on `main`. Manual runs are separate.
 
-The Mac visual job also runs the desktop audit. The [visual comparisons](tests/visual.mjs) use renderer fixtures. Native installer jobs can capture failures in the installed app with a temporary test profile. During the automatic backup wait, the desktop test temporarily disables input to its own window on local interactive desktops. CI keeps it enabled.
+The Mac visual job also runs the desktop audit. The [visual comparisons](tests/visual.mjs) use renderer fixtures. Native installer jobs can capture failures in the installed app with a temporary test profile. During the automatic backup wait, the desktop test temporarily disables input to its own window on local interactive runs. Background runs already ignore desktop input. CI keeps the window enabled.
 
 Every PR and manual run also builds both installers on macOS and tests them on the four native runners below. On `main`, this work runs when the package version is newer than every stable `vX.Y.Z` tag, including when there are no stable tags. An unreadable tag list fails the check. PRs and manual desktop runs keep installers for one day. Release builds on `main` and runs of **Publish Clockstitch** attest both installers and retain them for seven days. The publisher always runs its own full checks on the proposed version before [release approval](RELEASING.md#publish-a-tested-update).
 
