@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve, join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -21,24 +22,64 @@ export async function runtime(platform, arch) {
   await mkdir(cache, { recursive: true });
   if (existsSync(file) && (await digest(file)) === checksums[name]) return file;
   const temp = file + '.' + process.pid + '.partial';
+  const url = 'https://github.com/electron/electron/releases/download/v' + version + '/' + name;
   console.log('Getting', name);
-  try {
-    const response = await fetch(
-      'https://github.com/electron/electron/releases/download/v' + version + '/' + name,
-      {
+  const attempts = 3;
+  const idleMs = 30000;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const controller = new AbortController();
+    let timer;
+    const reset = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const err = new Error('Electron download stalled after ' + idleMs + 'ms');
+        err.retryable = true;
+        controller.abort(err);
+      }, idleMs);
+    };
+    try {
+      await rm(temp, { force: true });
+      reset();
+      const response = await fetch(url, {
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
         },
-      },
-    );
-    if (!response.ok) throw new Error('Electron download failed: HTTP ' + response.status);
-    await pipeline(response.body, createWriteStream(temp, { flags: 'wx' }));
-    if ((await digest(temp)) !== checksums[name]) throw new Error('Electron verification failed: ' + name);
-    await rename(temp, file);
-    console.log('Verified', name);
-  } finally {
-    await rm(temp, { force: true });
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) {
+        const err = new Error('Electron download failed: HTTP ' + response.status);
+        err.retryable = response.status === 429 || response.status >= 500;
+        throw err;
+      }
+      reset();
+      await pipeline(
+        (async function* () {
+          for await (const chunk of response.body) {
+            reset();
+            yield chunk;
+          }
+        })(),
+        createWriteStream(temp, { flags: 'wx' }),
+      );
+      clearTimeout(timer);
+      if ((await digest(temp)) !== checksums[name]) {
+        const err = new Error('Electron verification failed: ' + name);
+        err.retryable = false;
+        throw err;
+      }
+      await rename(temp, file);
+      console.log('Verified', name);
+      return file;
+    } catch (err) {
+      clearTimeout(timer);
+      await rm(temp, { force: true });
+      const retryable = err?.retryable !== false;
+      if (!retryable || attempt === attempts) throw err;
+      const delay = 2000 * attempt;
+      console.warn(`Download attempt ${attempt} failed for ${name} (${err.message}); retrying in ${delay}ms`);
+      await wait(delay);
+    }
   }
   return file;
 }

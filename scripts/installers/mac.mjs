@@ -14,6 +14,8 @@ const root = resolve('.cache/installers/mac'),
 const app = join(root, 'Clockstitch-darwin-universal/Clockstitch.app'),
   image = join(root, 'Clockstitch.dmg');
 const identity = process.env.CLOCKSTITCH_MAC_IDENTITY;
+const notaryProfile = process.env.CLOCKSTITCH_MAC_NOTARY_PROFILE;
+const skipChecksums = process.argv.includes('--no-checksums');
 const run = (bin, ...args) => execFileSync(bin, args, { stdio: 'inherit' });
 const verify = (path) => run('codesign', '--verify', '--verbose=1', '--strict', '--deep', path);
 await mkdir(root, { recursive: true });
@@ -46,10 +48,16 @@ execFileSync(process.env.PYTHON || 'python3', ['scripts/installers/disk-image.py
 run('hdiutil', 'verify', '-quiet', image);
 run('codesign', '--force', '--sign', identity || '-', ...(identity ? ['--timestamp'] : []), image);
 run('codesign', '--verify', '--strict', image);
+const notarized = Boolean(identity && notaryProfile);
+if (notarized) {
+  run('xcrun', 'notarytool', 'submit', image, '--keychain-profile', notaryProfile, '--wait');
+  run('xcrun', 'stapler', 'staple', image);
+  run('xcrun', 'stapler', 'validate', image);
+}
 await rename(image, join(release, 'Clockstitch.dmg'));
-await updateChecksums(release);
+if (!skipChecksums) await updateChecksums(release);
 console.log(
   'Created release/Clockstitch.dmg',
   identity ? 'with Developer ID' : 'with an ad hoc signature',
-  '(no notarization submission).',
+  notarized ? '(notarized and stapled).' : '(no notarization submission).',
 );

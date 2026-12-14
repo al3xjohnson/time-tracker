@@ -1,12 +1,15 @@
 import { bundleApp } from './bundle.mjs';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { mkdir, writeFile, rename, rm } from 'node:fs/promises';
+import { mkdir, rename, rm } from 'node:fs/promises';
 import { digest } from './runtime.mjs';
 import { updateChecksums } from './installers/checksums.mjs';
 const out = resolve('release');
 await mkdir(out, { recursive: true });
-const targets = process.argv.slice(2);
+const args = process.argv.slice(2);
+const skipChecksums = args.includes('--no-checksums');
+const targets = args.filter((a) => !a.startsWith('--'));
+const hashes = new Map();
 for (const target of targets.length ? targets : [process.platform + '-' + process.arch]) {
   const [platform, arch] = target.split('-'),
     mac = platform === 'darwin';
@@ -28,8 +31,12 @@ for (const target of targets.length ? targets : [process.platform + '-' + proces
     execFileSync('zip', ['-q', '-r', '-1', tmp, 'Clockstitch-' + target], { cwd: out });
   }
   await rename(tmp, path);
-  const hash = await digest(path);
-  await writeFile(path + '.sha256', hash + '  ' + name + '.zip\n');
-  console.log('Created', path, hash);
+  if (!skipChecksums) {
+    const hash = await digest(path);
+    hashes.set(name + '.zip', hash);
+    console.log('Created', path, hash);
+  } else {
+    console.log('Created', path);
+  }
 }
-await updateChecksums(out);
+if (!skipChecksums) await updateChecksums(out, hashes);

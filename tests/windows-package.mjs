@@ -10,8 +10,10 @@ import { tmpdir } from 'node:os';
 import { digest } from '../scripts/runtime.mjs';
 const tool = (name) =>
   existsSync(resolve('.cache/tools/bin', name)) ? resolve('.cache/tools/bin', name) : name;
-if (!process.argv[2]) throw Error('Pass the verification directory printed by the Windows installer build.');
-const stage = resolve(process.argv[2]),
+const marker = resolve('.cache/installers/latest-windows-stage');
+const stageArg = process.argv[2] || (existsSync(marker) ? (await readFile(marker, 'utf8')).trim() : '');
+if (!stageArg) throw Error('Pass the verification directory printed by the Windows installer build.');
+const stage = resolve(stageArg),
   installer = resolve('release/Clockstitch-Setup.exe');
 const check = await mkdtemp(join(tmpdir(), 'clockstitch-setup-'));
 const cert = join(stage, 'test-public.pem');
