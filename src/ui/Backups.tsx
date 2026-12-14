@@ -19,6 +19,7 @@ const labels: Record<BackupKind, string> = {
   manual: 'Manual',
   safety: 'Before restore',
   import: 'Before import',
+  upgrade: 'Before update',
 };
 const when = (ms: number) =>
   new Date(ms).toLocaleString(undefined, {
@@ -233,8 +234,10 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
             </p>
           )}
           <small>
-            Clockstitch keeps the latest 10 automatic backups plus one per day for 30 active days. Manual and
-            pre-restore copies stay until you remove them.
+            Clockstitch keeps the latest 10 automatic backups plus one per day for 30 active days.{' '}
+            {status.items.some((item) => item.kind === 'upgrade')
+              ? 'Manual copies and copies made before updates, imports and restores stay until you remove them.'
+              : 'Manual and pre-restore copies stay until you remove them.'}
           </small>
         </div>
       )}
@@ -271,7 +274,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
         const Icon =
           item.kind === 'auto'
             ? History
-            : item.kind === 'safety' || item.kind === 'import'
+            : item.kind === 'safety' || item.kind === 'import' || item.kind === 'upgrade'
               ? ShieldCheck
               : DatabaseBackup;
         return (

@@ -24,7 +24,7 @@ This creates the ZIPs and both installers under `release/`. Use `npm run install
 
 For local builds, the Windows script creates a one-time test key and discards it when the build finishes. The public certificate stays in the build verification directory. For a publisher build, set `CLOCKSTITCH_WINDOWS_SIGNER` to an absolute path to a trusted signing program that signs its single file argument in place. Set `CLOCKSTITCH_MAC_IDENTITY` to the appropriate Developer ID Application identity in the Mac keychain, and optionally set `CLOCKSTITCH_MAC_NOTARY_PROFILE` to a `notarytool` keychain profile to submit, staple and validate the disk image with Apple. Without `CLOCKSTITCH_MAC_NOTARY_PROFILE`, no files are submitted to Apple. See [Electron's signing guide](https://www.electronjs.org/docs/latest/tutorial/code-signing).
 
-Run `node tests/windows-package.mjs` (or pass an explicit verification directory path) after the Windows build. To test a Mac replacement, run `node tests/mac-upgrade.mjs <previous.app> <new.app>` with paths to two app bundles. Both tests use temporary directories. Before 0.5.1, use the actual published 0.5.0 bundle as the previous app and the candidate as the new app. The same-version replacement in first-release CI only proves reinstall behavior.
+Run `node tests/windows-package.mjs` (or pass an explicit verification directory path) after the Windows build. To test a Mac replacement, run `node tests/mac-upgrade.mjs <previous.app> <new.app>` with paths to two app bundles. Both tests use temporary directories. Use a previously published bundle and the candidate for a cross-version install. CI tests database compatibility separately with profiles from every supported stable tag.
 
 Check the [workflow runs](https://github.com/clockstitch/clockstitch/actions/workflows/desktop.yml) for results on Windows x64 and ARM64, Apple silicon and Intel Macs. CI exercises a local MCP client. Live assistant access needs separate verification. See the [test guide and measurements](TESTING.md).
 
@@ -74,9 +74,9 @@ The macOS 15 ARM build verifies the tool bottles listed in [ci-tools.mjs](script
 
 An encrypted PKCS#8 Ed25519 PEM is supported. Supply its passphrase only to the publishing process using `CLOCKSTITCH_PUBLISH_PASSPHRASE` from your local secret manager. Keep both outside the repository. Never include a passphrase in the shell command or logs. Preserve a verified recovery copy before changing keys.
 
-1. Add the successor public key to `publicKeys`. Ship that version using the old signer.
-2. Allow existing installations to receive the new key. Check that the successor verifies in a rehearsal with `--prepare`.
-3. Switch signers only after distributing the bridge version. Clients that missed it need a verified manual upgrade. Retire the old public key in a subsequent version.
+The publisher requires a successful **Test direct upgrades** step in the same desktop run and checks the tagged public keys against the candidate. A missing tag, a changed tag commit or an empty set of shared signers stops the release. For a local run, fetch all release tags first. See [direct upgrade tests](TESTING.md#direct-upgrades).
+
+Existing clients accept a single signature. You can distribute a successor public key alongside the current key. Keep signing with a key trusted by **every** supported stable release, including users who missed the transition. **Verify only** checks public compatibility. The approved publish step also verifies the actual signature against that shared set before creating a tag. If no safe common signer remains, stop publishing and plan a separate recovery or trust transition. Never restore a compromised key to pass the check.
 
 The first signature covers the numeric version and platform hashes. A second signature covers those exact payload bytes, issuance and expiration in milliseconds. Clockstitch verifies both signatures for every release. Publish a fresh tested release before the 90-day deadline to keep automatic discovery available. Expiry never stops local tracking. Do not reuse tags.
 

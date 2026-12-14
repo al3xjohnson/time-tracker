@@ -33,8 +33,10 @@ const state = {
   revision: 0,
   pending: null,
 };
+// The documentation gallery uses the same renderer with additional sample states.
+const gallery = process.argv.includes('--gallery');
 const status = {
-  items: ['manual', 'auto', 'safety'].map((kind, i) => ({
+  items: ['manual', 'auto', gallery ? 'upgrade' : 'safety'].map((kind, i) => ({
     kind,
     file: 'fixture-' + i,
     created: now - (i + 1) * 3600000,
@@ -42,8 +44,6 @@ const status = {
   })),
   warning: '',
 };
-// The documentation gallery uses the same renderer with additional sample states.
-const gallery = process.argv.includes('--gallery');
 function exampleState(state, now, variant) {
   const data = structuredClone(state);
   const notes = [

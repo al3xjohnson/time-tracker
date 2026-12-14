@@ -4,6 +4,7 @@
 
 ### Added
 
+- Skip releases and keep your time entries. Clockstitch saves a verified **Before update** backup before upgrading the database and rolls back the changes if an upgrade fails.
 - See your installed version in Settings. Choose **Install update** to update and restart Clockstitch on Windows or Mac. Active timers keep counting. (#7)
 - Save a second copy of verified backups in a OneDrive or Google Drive folder. (#3)
 - Connect multiple assistants on Windows or Mac with guided setup and an optional Clockstitch skill. Set permissions for each assistant, review recent activity and undo automatic time entries. See the [Windows walkthrough](https://github.com/clockstitch/clockstitch/blob/main/docs/grok-bot-windows.md). (#19)

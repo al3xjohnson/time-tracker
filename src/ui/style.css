@@ -2133,6 +2133,7 @@ select {
     background: var(--tint);
     color: var(--brand);
   }
+  .backup-entry .tile.upgrade,
   .backup-entry .tile.import,
   .backup-entry .tile.safety {
     background: color-mix(in srgb, var(--good) 10%, var(--paper));

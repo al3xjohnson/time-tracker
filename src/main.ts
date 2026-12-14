@@ -501,7 +501,12 @@ async function handleBackup(task: BackupTask): Promise<BackupReply> {
           if (error) return { error };
           const item = status?.items.find((row) => row.file === task.file);
           if (!item || item.kind === 'auto') throw Error('Choose a manual or safety backup.');
-          const labels = { manual: 'Manual', safety: 'Before restore', import: 'Before import' };
+          const labels = {
+            manual: 'Manual',
+            safety: 'Before restore',
+            import: 'Before import',
+            upgrade: 'Before update',
+          };
           const { response } = await dialog.showMessageBox(main, {
             type: 'warning',
             message: 'Delete this backup?',
