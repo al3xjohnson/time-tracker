@@ -1,0 +1,63 @@
+name: Publish Clockstitch
+
+on:
+  workflow_run:
+    workflows: [Clockstitch desktop]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  candidate:
+    if: >-
+      github.repository == 'clockstitch/clockstitch' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: check
+        name: Check the tested commit, version and release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: node scripts/publish-update.mjs "$RUN_ID" --check >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: candidate
+    if: needs.candidate.outputs.version != ''
+    name: Publish Clockstitch ${{ needs.candidate.outputs.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency: clockstitch-publish
+    environment:
+      name: release
+      url: https://github.com/clockstitch/clockstitch/releases/tag/v${{ needs.candidate.outputs.version }}
+    permissions:
+      actions: read
+      attestations: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify installers, sign the update and publish the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          CLOCKSTITCH_UPDATE_PRIVATE_KEY: ${{ secrets.CLOCKSTITCH_UPDATE_PRIVATE_KEY }}
+          CLOCKSTITCH_PUBLISH_PASSPHRASE: ${{ secrets.CLOCKSTITCH_PUBLISH_PASSPHRASE }}
+        run: node scripts/publish-update.mjs "$RUN_ID" --publish
