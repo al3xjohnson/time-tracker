@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en" id="top">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Clockstitch | Free project time tracker for Mac and Windows</title>
+    <meta
+      name="description"
+      content="Clockstitch is a free time tracker for Mac and Windows. Track projects offline, review your hours by day or week and export your time entries to CSV."
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f9f9f6" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#10111a" />
+    <link rel="canonical" href="https://clockstitch.com/" />
+    <link rel="sitemap" type="application/xml" href="sitemap.xml" />
+    <meta name="robots" content="max-image-preview:large" />
+    <link rel="icon" type="image/svg+xml" href="assets/mark.svg" />
+    <link rel="preload" href="assets/dm-sans.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="assets/instrument-serif.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Clockstitch" />
+    <meta property="og:title" content="Clockstitch | Free project time tracker for Mac and Windows" />
+    <meta
+      property="og:description"
+      content="Clockstitch is a free time tracker for Mac and Windows. Track projects offline, review your hours by day or week and export your time entries to CSV."
+    />
+    <meta property="og:url" content="https://clockstitch.com/" />
+    <meta property="og:image" content="https://clockstitch.com/assets/social.png" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta property="og:image:alt" content="Clockstitch project timers for Mac and Windows" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "@id": "https://clockstitch.com/#app",
+        "name": "Clockstitch",
+        "url": "https://clockstitch.com/",
+        "description": "Clockstitch is a free time tracker for Mac and Windows. Track projects offline, review your hours by day or week and export your time entries to CSV.",
+        "applicationCategory": "BusinessApplication",
+        "operatingSystem": ["macOS 13 or later", "Windows 10", "Windows 11"],
+        "image": "https://clockstitch.com/assets/social.png",
+        "screenshot": [
+          "https://clockstitch.com/assets/day.webp",
+          "https://clockstitch.com/assets/day-dark.webp"
+        ],
+        "downloadUrl": [
+          "https://github.com/clockstitch/clockstitch/releases/latest/download/Clockstitch.dmg",
+          "https://github.com/clockstitch/clockstitch/releases/latest/download/Clockstitch-Setup.exe"
+        ],
+        "license": "https://github.com/clockstitch/clockstitch/blob/main/LICENSE",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "featureList": [
+          "Concurrent project timers",
+          "Elapsed time without double counting",
+          "Offline tracking",
+          "CSV export",
+          "Local backups"
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="wrap">
+      <a class="wordmark" href="#top"
+        ><img src="assets/mark.svg" alt="" width="40" height="40" />Clockstitch</a
+      >
+      <nav aria-label="Main">
+        <a href="#tour">How it works</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/clockstitch/clockstitch"
+          ><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24">
+            <path
+              fill="currentColor"
+              stroke="none"
+              d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.1.79-.25.79-.56v-2.16c-3.23.7-3.91-1.37-3.91-1.37-.52-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.03 1.78 2.71 1.27 3.37.97.1-.75.4-1.27.73-1.56-2.58-.29-5.29-1.29-5.29-5.72 0-1.26.45-2.3 1.19-3.11-.12-.3-.51-1.48.12-3.07 0 0 .97-.31 3.2 1.18a11 11 0 0 1 5.83 0c2.22-1.49 3.19-1.18 3.19-1.18.64 1.59.24 2.77.12 3.07.74.81 1.19 1.85 1.19 3.11 0 4.44-2.72 5.42-5.3 5.71.42.36.78 1.06.78 2.15v3.19c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z"
+            />
+          </svg>
+          GitHub
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
+            <path d="M6 18 18 6M7 6h11v11" /></svg
+        ></a>
+        <a hidden data-desktop class="download-link" href="#download"
+          ><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+            <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+          </svg>
+          Download</a
+        >
+      </nav>
+    </header>
+    <main id="main" tabindex="-1">
+      <section class="hero wrap" aria-labelledby="headline">
+        <div class="intro">
+          <p class="kicker">
+            <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24">
+              <path d="M2 10v4m5-9v14m5-17v20m5-16v12m5-8v4" stroke-width="2.5" />
+            </svg>
+            Desktop time tracker
+          </p>
+          <h1 id="headline">Your timers,<br /><em>one click away.</em></h1>
+          <p class="lead">
+            Start a timer from your Mac menu bar or Windows system tray. See how much time you spent on each
+            project today or this week.
+          </p>
+          <p class="device-note">
+            Open this page on your Mac or Windows PC to download Clockstitch.<noscript>
+              Enable JavaScript on that computer to see the download links.</noscript
+            >
+          </p>
+          <div class="actions" data-desktop hidden>
+            <a class="primary" id="primary" href="#download">
+              <span data-os="other"
+                ><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24">
+                  <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+                </svg>
+                Download for Mac or Windows</span
+              >
+              <span data-os="mac" hidden
+                ><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24">
+                  <path
+                    fill="currentColor"
+                    stroke="none"
+                    d="M17.2 1c.14 1.35-.46 2.74-1.27 3.66-.83.98-2.25 1.71-3.59 1.57-.16-1.33.51-2.72 1.3-3.58C14.5 1.7 16.03 1.05 17.2 1Zm3.75 16.23c-.4 1.11-.61 1.61-1.16 2.58-.78 1.36-1.89 3.07-3.25 3.08-1.22.02-1.54-.8-3.2-.8-1.67 0-2.07.82-3.28.81-1.36-.02-2.41-1.55-3.19-2.91C4.66 16.15 4.42 11.64 5.79 9.4a5.27 5.27 0 0 1 4.29-2.67c1.41 0 2.3.82 3.44.82 1.1 0 1.78-.83 3.43-.83 1.29 0 2.66.71 3.61 1.93-3.16 1.76-2.64 6.99.39 8.58Z"
+                  />
+                </svg>
+                Download for Mac</span
+              >
+              <span data-os="windows" hidden
+                ><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">
+                  <path
+                    fill="currentColor"
+                    stroke="none"
+                    d="M2 2h9.3v9.3H2zm10.7 0H22v9.3h-9.3zM2 12.7h9.3V22H2zm10.7 0H22V22h-9.3z"
+                  />
+                </svg>
+                Download for Windows</span
+              >
+            </a>
+            <a class="other" href="https://github.com/clockstitch/clockstitch/releases/latest" hidden
+              >All downloads
+              <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24">
+                <path d="M5 12h14m-6-6 6 6-6 6" /></svg
+            ></a>
+          </div>
+          <p class="release" data-desktop hidden>
+            Free test build <span aria-hidden="true">·</span> <a href="#build">Installation notes</a>
+          </p>
+        </div>
+        <figure class="dial">
+          <img src="assets/dial.svg" width="600" height="600" fetchpriority="high" alt="" />
+          <div class="tag design" aria-hidden="true">
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24">
+              <path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5" /></svg
+            ><span>Design<b>45 min</b></span>
+          </div>
+          <div class="tag research" aria-hidden="true">
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9.75" />
+              <path d="m16.2 7.8-2.5 5.9-5.9 2.5 2.5-5.9z" /></svg
+            ><span>Research<b>30 min</b></span>
+          </div>
+          <figcaption>The design timer ran for 45 minutes. Research took 30 of those minutes.</figcaption>
+        </figure>
+      </section>
+      <div class="benefits wrap">
+        <div>
+          <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24">
+            <path
+              d="m2 2 20 20M2 8a16 16 0 0 1 3-1.9M9 5a16 16 0 0 1 13 3M5.2 12a10.5 10.5 0 0 1 3.7-2M14 9.7a10.4 10.4 0 0 1 4.8 2.3M8.5 16a5.6 5.6 0 0 1 6-1M12 20h.01"
+            />
+          </svg>
+          <p><strong>Works offline</strong>No account needed.</p>
+        </div>
+        <div>
+          <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24">
+            <rect x="4" y="10" width="16" height="12" rx="3" />
+            <path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2" />
+          </svg>
+          <p><strong>Automatic backups</strong>Stored on your computer.</p>
+        </div>
+        <div>
+          <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24">
+            <path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 3l-4 18" />
+          </svg>
+          <p>
+            <strong>Open source</strong
+            ><a href="https://github.com/clockstitch/clockstitch">View the code on GitHub</a>
+          </p>
+        </div>
+      </div>
+      <section class="tour wrap" id="tour" tabindex="-1" aria-labelledby="tour-title">
+        <div>
+          <p class="kicker">How it works</p>
+          <h2 id="tour-title">Review your day</h2>
+          <p>
+            Click a block on the timeline to correct an entry. If you forgot to start a timer, choose
+            <strong>Add time</strong>.
+          </p>
+          <p>
+            In this example, the four projects add up to <strong>4h&nbsp;03m</strong>. Studio and Research
+            overlap for 21 minutes, so the day’s total comes to <strong>3h&nbsp;42m</strong>.
+          </p>
+          <a class="more" href="https://github.com/clockstitch/clockstitch/blob/main/screenshots/README.md"
+            >See more screenshots
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+              <path d="M6 18 18 6M7 6h11v11" /></svg
+          ></a>
+        </div>
+        <div class="screen">
+          <picture>
+            <source
+              media="(prefers-color-scheme: dark)"
+              srcset="assets/day-dark.webp"
+              width="1056"
+              height="720"
+            />
+            <img
+              src="assets/day.webp"
+              width="1024"
+              height="710"
+              alt="The Studio and Research timers overlap for 21 minutes on the Clockstitch timeline."
+              loading="lazy"
+              decoding="async"
+            />
+          </picture>
+          <a id="full-size" href="assets/day.webp" aria-label="View full size — Clockstitch timeline"
+            >View full size</a
+          >
+          <noscript
+            ><a
+              class="dark-link"
+              href="assets/day-dark.webp"
+              aria-label="View full size — Clockstitch timeline in dark mode"
+              >View full size</a
+            ></noscript
+          >
+        </div>
+      </section>
+      <section
+        class="downloads wrap"
+        data-desktop
+        hidden
+        id="download"
+        tabindex="-1"
+        aria-labelledby="download-title"
+      >
+        <h2 id="download-title">Download Clockstitch</h2>
+        <p id="build" tabindex="-1">
+          <strong id="test-build">Test build.</strong>
+          <span id="mac-note">Apple hasn’t notarized the Mac app.</span>
+          <span id="windows-note">The Windows installer uses a self-signed certificate.</span>
+          <span id="warning">Your computer may show a warning or block the installation.</span>
+          <a href="https://github.com/clockstitch/clockstitch#download"
+            >Check the SHA-256 checksum before opening the installer.</a
+          >
+        </p>
+        <fieldset class="platforms">
+          <legend>Which computer are you downloading for?</legend>
+          <label><input type="radio" name="platform" value="mac" /> Mac</label>
+          <label><input type="radio" name="platform" value="windows" /> Windows</label>
+        </fieldset>
+        <div class="installer mac">
+          <p id="mac-requirements">macOS 13 or later · Apple silicon or Intel</p>
+          <a
+            class="primary"
+            id="mac"
+            href="https://github.com/clockstitch/clockstitch/releases/latest/download/Clockstitch.dmg"
+            aria-describedby="mac-requirements test-build mac-note warning"
+          >
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24">
+              <path
+                fill="currentColor"
+                stroke="none"
+                d="M17.2 1c.14 1.35-.46 2.74-1.27 3.66-.83.98-2.25 1.71-3.59 1.57-.16-1.33.51-2.72 1.3-3.58C14.5 1.7 16.03 1.05 17.2 1Zm3.75 16.23c-.4 1.11-.61 1.61-1.16 2.58-.78 1.36-1.89 3.07-3.25 3.08-1.22.02-1.54-.8-3.2-.8-1.67 0-2.07.82-3.28.81-1.36-.02-2.41-1.55-3.19-2.91C4.66 16.15 4.42 11.64 5.79 9.4a5.27 5.27 0 0 1 4.29-2.67c1.41 0 2.3.82 3.44.82 1.1 0 1.78-.83 3.43-.83 1.29 0 2.66.71 3.61 1.93-3.16 1.76-2.64 6.99.39 8.58Z"
+              />
+            </svg>
+            Download for Mac
+          </a>
+          <small
+            >Clockstitch.dmg ·
+            <a
+              href="https://github.com/clockstitch/clockstitch/releases/latest/download/Clockstitch.dmg.sha256"
+              >Mac SHA-256</a
+            ></small
+          >
+        </div>
+        <div class="installer windows">
+          <p id="windows-requirements">Windows 10 or 11 · x64 or ARM64</p>
+          <a
+            class="primary"
+            id="windows"
+            href="https://github.com/clockstitch/clockstitch/releases/latest/download/Clockstitch-Setup.exe"
+            aria-describedby="windows-requirements test-build windows-note warning"
+          >
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">
+              <path
+                fill="currentColor"
+                stroke="none"
+                d="M2 2h9.3v9.3H2zm10.7 0H22v9.3h-9.3zM2 12.7h9.3V22H2zm10.7 0H22V22h-9.3z"
+              />
+            </svg>
+            Download for Windows
+          </a>
+          <small
+            >Clockstitch-Setup.exe ·
+            <a
+              href="https://github.com/clockstitch/clockstitch/releases/latest/download/Clockstitch-Setup.exe.sha256"
+              >Windows SHA-256</a
+            ></small
+          >
+        </div>
+        <a class="more" href="https://github.com/clockstitch/clockstitch/releases/latest"
+          >All downloads and release notes
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+            <path d="M6 18 18 6M7 6h11v11" /></svg
+        ></a>
+      </section>
+      <section class="faq wrap" id="faq" tabindex="-1" aria-labelledby="faq-title">
+        <h2 id="faq-title">Frequently asked questions</h2>
+        <div>
+          <details>
+            <summary>What is Clockstitch?</summary>
+            <p>
+              Clockstitch is a free, open-source time tracker for Mac and Windows. Each project has its own
+              timer. You can review your hours by day or week and export your entries to CSV.
+            </p>
+          </details>
+          <details>
+            <summary>Can I run two timers at once?</summary>
+            <p>
+              Yes. Start a second timer and choose <strong>Run both</strong>. If you’re done with the first
+              project, choose <strong>Switch projects</strong> to stop its timer as the next one starts.
+            </p>
+          </details>
+          <details>
+            <summary>Do I need an account or an internet connection?</summary>
+            <p>
+              No. Clockstitch saves your entries and notes on your computer. You can track time and read
+              reports offline. You’ll need internet access to download updates.
+            </p>
+          </details>
+          <details>
+            <summary>How do I open the mini timer?</summary>
+            <p>
+              Click the Clockstitch icon in the Mac menu bar or Windows system tray. You can also press
+              <strong>Command+Shift+T</strong> on Mac or <strong>Ctrl+Shift+T</strong> on Windows while
+              Clockstitch has focus.
+            </p>
+          </details>
+          <details>
+            <summary>What if I forget to stop a timer?</summary>
+            <p>
+              Stop the timer, then open <strong>Time entries</strong>. Click the session on the timeline and
+              change its duration. If you know when you finished, choose <strong>Adjust times</strong> and
+              enter the end time.
+            </p>
+          </details>
+          <details>
+            <summary>Can I use Clockstitch with an AI assistant?</summary>
+            <p>
+              Yes. In Settings, open
+              <a
+                href="https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#connect-an-assistant"
+                >Integrations</a
+              >
+              to connect a supported assistant. Choose what it can read or change. Your assistant may send
+              results to its service.
+            </p>
+          </details>
+          <details>
+            <summary>Does Clockstitch sync between computers?</summary>
+            <p>
+              No. Each computer keeps its own entries. You can
+              <a
+                href="https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#local-backups-and-restore"
+                >restore a backup</a
+              >
+              to move your history and preferences or export a CSV to import entries elsewhere.
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="wordmark" href="#top"
+        ><img src="assets/mark.svg" alt="" width="40" height="40" />Clockstitch</a
+      >
+      <a href="https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md">User guide</a>
+      <a href="https://github.com/clockstitch/clockstitch/issues/new/choose">Report a bug</a>
+      <a href="https://github.com/clockstitch/clockstitch"
+        >GitHub
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
+          <path d="M6 18 18 6M7 6h11v11" /></svg
+      ></a>
+    </footer>
+    <script>
+      (() => {
+        // Keep focus on one link as the picture follows the system theme.
+        const fullSize = document.getElementById('full-size');
+        const source = document.querySelector('.screen source');
+        const lightImage = fullSize.href;
+        const theme = matchMedia(source.media);
+        const updateLink = () => {
+          fullSize.href = theme.matches ? source.srcset : lightImage;
+        };
+        updateLink();
+        theme.addEventListener('change', updateLink);
+
+        // A small window or a touchscreen alone doesn't tell us this is a phone.
+        const { userAgentData, userAgent, platform, maxTouchPoints } = navigator;
+        const system = userAgentData?.platform || platform || userAgent;
+        const mobile =
+          userAgentData?.mobile ||
+          /Android|iPhone|iPad|iPod|Mobile|Windows Phone|KaiOS/i.test(
+            [userAgent, platform, system].join(' '),
+          ) ||
+          // iPadOS can identify as a desktop Mac.
+          (/Mac/i.test(system) && maxTouchPoints > 1) ||
+          // Some Android browsers request a Linux desktop site.
+          (/Linux/i.test(system) && maxTouchPoints > 1 && matchMedia('(pointer: coarse)').matches);
+
+        const controls = document.querySelectorAll('[data-desktop]');
+        if (mobile) {
+          for (const control of controls) control.remove();
+          return;
+        }
+        document.querySelector('.device-note').remove();
+        for (const control of controls) control.hidden = false;
+
+        // Leave the manual choice in place for other desktop operating systems.
+        const windows = /^(Win32|Win64|Windows)$|Windows NT/i.test(system);
+        const mac = /Mac/i.test(system);
+        if (!windows && !mac) return;
+
+        const os = windows ? 'windows' : 'mac';
+        const picker = document.querySelector('.platforms');
+        picker.querySelector('input[value="' + os + '"]').checked = true;
+        picker.hidden = true;
+        const primary = document.getElementById('primary');
+        const installer = document.getElementById(os);
+        primary.setAttribute('aria-describedby', installer.getAttribute('aria-describedby'));
+        document.querySelector('.other').hidden = false;
+        primary.href = installer.href;
+        for (const label of primary.children) label.hidden = label.dataset.os !== os;
+      })();
+    </script>
+  </body>
+</html>

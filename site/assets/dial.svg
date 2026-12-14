@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="-300 -300 600 600">
+<style>
+  @media (prefers-color-scheme: dark) {
+    #rim stop:first-child { stop-color: #51546b; }
+    #rim stop:nth-child(2) { stop-color: #2d3045; }
+    #rim stop:last-child { stop-color: #1b1d2c; }
+    #face stop:first-child { stop-color: #292b3f; }
+    #face stop:nth-child(2) { stop-color: #202234; }
+    #face stop:last-child { stop-color: #191b29; }
+    #violet stop:first-child { stop-color: #b1a5ff; }
+    #violet stop:nth-child(2) { stop-color: #9a8dff; }
+    #violet stop:last-child { stop-color: #7966ff; }
+    .edge { fill: #11121b; }
+    .bezel { stroke: #4e5067; }
+    .face { stroke: #181b2c; }
+    .minor { stroke: #51556e; }
+    .minute { stroke: #8b8daa; }
+    .major { stroke: #e1e1f3; }
+    .numbers, .caption { fill: #bfc2da; }
+    .outer { stroke: #36364f; }
+    .violet-edge { stroke: #a398ff; }
+    .peach-edge { stroke: #ffb572; }
+    .inner { stroke: #3f333a; }
+    .pulse { stroke: #aaa2ff; }
+    .elapsed { fill: #f4f4fc; }
+  }
+</style>
+<defs>
+ <linearGradient id="rim" x1=".25" x2=".55" y2="1"><stop stop-color="#fff"/><stop offset=".48" stop-color="#f2f1ed"/><stop offset="1" stop-color="#dededb"/></linearGradient>
+ <linearGradient id="face" x1=".15" x2=".69" y2="1"><stop stop-color="#f6f6f5"/><stop offset=".55" stop-color="#fff"/><stop offset="1" stop-color="#fbfbfa"/></linearGradient>
+ <linearGradient id="violet" x1="0" y1=".2" x2="1" y2=".9"><stop stop-color="#938bff"/><stop offset=".5" stop-color="#7667fa"/><stop offset="1" stop-color="#5345ed"/></linearGradient>
+ <linearGradient id="peach" x1=".3" x2=".9" y2="1"><stop stop-color="#ff914b"/><stop offset="1" stop-color="#ffb572"/></linearGradient>
+ <filter id="pin" x="-50%" y="-50%" width="200%" height="220%"><feDropShadow dx="0" dy="2" stdDeviation="2" flood-opacity=".22"/></filter>
+</defs>
+<circle class="edge" r="256" fill="#dcdcd8" cy="4"/>
+<circle class="bezel" r="256" fill="url(#rim)" stroke="#fff" stroke-width="2"/>
+<circle class="face" r="248" fill="url(#face)" stroke="#dfdedb" stroke-width="1.2"/>
+<path class="minor" stroke="#b9b9bf" stroke-width="1" d="M0 -237L0 -230M12.4 -236.7L12 -229.7M24.8 -235.7L24 -228.7M37.1 -234.1L36 -227.2M49.3 -231.8L47.8 -225M61.3 -228.9L59.5 -222.2M73.2 -225.4L71.1 -218.7M84.9 -221.3L82.4 -214.7M96.4 -216.5L93.5 -210.1M107.6 -211.2L104.4 -204.9M118.5 -205.2L115 -199.2M129.1 -198.8L125.3 -192.9M139.3 -191.7L135.2 -186.1M149.1 -184.2L144.7 -178.7M158.6 -176.1L153.9 -170.9M167.6 -167.6L162.6 -162.6M176.1 -158.6L170.9 -153.9M184.2 -149.1L178.7 -144.7M191.7 -139.3L186.1 -135.2M198.8 -129.1L192.9 -125.3M205.2 -118.5L199.2 -115M211.2 -107.6L204.9 -104.4M216.5 -96.4L210.1 -93.5M221.3 -84.9L214.7 -82.4M225.4 -73.2L218.7 -71.1M228.9 -61.3L222.2 -59.5M231.8 -49.3L225 -47.8M234.1 -37.1L227.2 -36M235.7 -24.8L228.7 -24M236.7 -12.4L229.7 -12M237 0L230 0M236.7 12.4L229.7 12M235.7 24.8L228.7 24M234.1 37.1L227.2 36M231.8 49.3L225 47.8M228.9 61.3L222.2 59.5M225.4 73.2L218.7 71.1M221.3 84.9L214.7 82.4M216.5 96.4L210.1 93.5M211.2 107.6L204.9 104.4M205.2 118.5L199.2 115M198.8 129.1L192.9 125.3M191.7 139.3L186.1 135.2M184.2 149.1L178.7 144.7M176.1 158.6L170.9 153.9M167.6 167.6L162.6 162.6M158.6 176.1L153.9 170.9M149.1 184.2L144.7 178.7M139.3 191.7L135.2 186.1M129.1 198.8L125.3 192.9M118.5 205.2L115 199.2M107.6 211.2L104.4 204.9M96.4 216.5L93.5 210.1M84.9 221.3L82.4 214.7M73.2 225.4L71.1 218.7M61.3 228.9L59.5 222.2M49.3 231.8L47.8 225M37.1 234.1L36 227.2M24.8 235.7L24 228.7M12.4 236.7L12 229.7M0 237L0 230M-12.4 236.7L-12 229.7M-24.8 235.7L-24 228.7M-37.1 234.1L-36 227.2M-49.3 231.8L-47.8 225M-61.3 228.9L-59.5 222.2M-73.2 225.4L-71.1 218.7M-84.9 221.3L-82.4 214.7M-96.4 216.5L-93.5 210.1M-107.6 211.2L-104.4 204.9M-118.5 205.2L-115 199.2M-129.1 198.8L-125.3 192.9M-139.3 191.7L-135.2 186.1M-149.1 184.2L-144.7 178.7M-158.6 176.1L-153.9 170.9M-167.6 167.6L-162.6 162.6M-176.1 158.6L-170.9 153.9M-184.2 149.1L-178.7 144.7M-191.7 139.3L-186.1 135.2M-198.8 129.1L-192.9 125.3M-205.2 118.5L-199.2 115M-211.2 107.6L-204.9 104.4M-216.5 96.4L-210.1 93.5M-221.3 84.9L-214.7 82.4M-225.4 73.2L-218.7 71.1M-228.9 61.3L-222.2 59.5M-231.8 49.3L-225 47.8M-234.1 37.1L-227.2 36M-235.7 24.8L-228.7 24M-236.7 12.4L-229.7 12M-237 0L-230 0M-236.7 -12.4L-229.7 -12M-235.7 -24.8L-228.7 -24M-234.1 -37.1L-227.2 -36M-231.8 -49.3L-225 -47.8M-228.9 -61.3L-222.2 -59.5M-225.4 -73.2L-218.7 -71.1M-221.3 -84.9L-214.7 -82.4M-216.5 -96.4L-210.1 -93.5M-211.2 -107.6L-204.9 -104.4M-205.2 -118.5L-199.2 -115M-198.8 -129.1L-192.9 -125.3M-191.7 -139.3L-186.1 -135.2M-184.2 -149.1L-178.7 -144.7M-176.1 -158.6L-170.9 -153.9M-167.6 -167.6L-162.6 -162.6M-158.6 -176.1L-153.9 -170.9M-149.1 -184.2L-144.7 -178.7M-139.3 -191.7L-135.2 -186.1M-129.1 -198.8L-125.3 -192.9M-118.5 -205.2L-115 -199.2M-107.6 -211.2L-104.4 -204.9M-96.4 -216.5L-93.5 -210.1M-84.9 -221.3L-82.4 -214.7M-73.2 -225.4L-71.1 -218.7M-61.3 -228.9L-59.5 -222.2M-49.3 -231.8L-47.8 -225M-37.1 -234.1L-36 -227.2M-24.8 -235.7L-24 -228.7M-12.4 -236.7L-12 -229.7"/>
+<path class="minute" stroke="#686773" stroke-width="1.6" d="M0 -237L0 -226M24.8 -235.7L23.6 -224.8M49.3 -231.8L47 -221.1M73.2 -225.4L69.8 -214.9M96.4 -216.5L91.9 -206.5M118.5 -205.2L113 -195.7M139.3 -191.7L132.8 -182.8M158.6 -176.1L151.2 -168M176.1 -158.6L168 -151.2M191.7 -139.3L182.8 -132.8M205.2 -118.5L195.7 -113M216.5 -96.4L206.5 -91.9M225.4 -73.2L214.9 -69.8M231.8 -49.3L221.1 -47M235.7 -24.8L224.8 -23.6M237 0L226 0M235.7 24.8L224.8 23.6M231.8 49.3L221.1 47M225.4 73.2L214.9 69.8M216.5 96.4L206.5 91.9M205.2 118.5L195.7 113M191.7 139.3L182.8 132.8M176.1 158.6L168 151.2M158.6 176.1L151.2 168M139.3 191.7L132.8 182.8M118.5 205.2L113 195.7M96.4 216.5L91.9 206.5M73.2 225.4L69.8 214.9M49.3 231.8L47 221.1M24.8 235.7L23.6 224.8M0 237L0 226M-24.8 235.7L-23.6 224.8M-49.3 231.8L-47 221.1M-73.2 225.4L-69.8 214.9M-96.4 216.5L-91.9 206.5M-118.5 205.2L-113 195.7M-139.3 191.7L-132.8 182.8M-158.6 176.1L-151.2 168M-176.1 158.6L-168 151.2M-191.7 139.3L-182.8 132.8M-205.2 118.5L-195.7 113M-216.5 96.4L-206.5 91.9M-225.4 73.2L-214.9 69.8M-231.8 49.3L-221.1 47M-235.7 24.8L-224.8 23.6M-237 0L-226 0M-235.7 -24.8L-224.8 -23.6M-231.8 -49.3L-221.1 -47M-225.4 -73.2L-214.9 -69.8M-216.5 -96.4L-206.5 -91.9M-205.2 -118.5L-195.7 -113M-191.7 -139.3L-182.8 -132.8M-176.1 -158.6L-168 -151.2M-158.6 -176.1L-151.2 -168M-139.3 -191.7L-132.8 -182.8M-118.5 -205.2L-113 -195.7M-96.4 -216.5L-91.9 -206.5M-73.2 -225.4L-69.8 -214.9M-49.3 -231.8L-47 -221.1M-24.8 -235.7L-23.6 -224.8"/>
+<path class="major" stroke="#222130" stroke-width="2.8" d="M0 -237L0 -222M118.5 -205.2L111 -192.3M205.2 -118.5L192.3 -111M237 0L222 0M205.2 118.5L192.3 111M118.5 205.2L111 192.3M0 237L0 222M-118.5 205.2L-111 192.3M-205.2 118.5L-192.3 111M-237 0L-222 0M-205.2 -118.5L-192.3 -111M-118.5 -205.2L-111 -192.3"/>
+<g class="numbers" text-anchor="middle" fill="#555464" font-weight="500" font-family="Helvetica,Arial,sans-serif" font-size="14"><text x="0" y="-201">00</text><text x="103" y="-173">05</text><text x="178" y="-98">10</text><text x="206" y="5">15</text><text x="178" y="108">20</text><text x="103" y="183">25</text><text x="0" y="211">30</text><text x="-103" y="183">35</text><text x="-178" y="108">40</text><text x="-206" y="5">45</text><text x="-178" y="-98">50</text><text x="-103" y="-173">55</text></g>
+
+<circle class="outer" r="167" stroke="#ecebf7" stroke-width="32" fill="none"/>
+<circle r="167" fill="none" class="violet-edge" stroke="#594ed5" stroke-width="35" stroke-linecap="round" transform="rotate(-90)" pathLength="60" stroke-dasharray="45 60" />
+<circle r="167" fill="none" stroke="url(#violet)" stroke-width="32" stroke-linecap="round" transform="rotate(-90)" pathLength="60" stroke-dasharray="45 60" />
+<circle r="156" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round" transform="rotate(-90)" pathLength="60" stroke-dasharray="45 60" opacity=".25"/>
+<g transform="rotate(270) translate(0 -167)">
+ <circle r="9" fill="#fff" filter="url(#pin)"/><circle r="4.5" fill="url(#violet)"/>
+</g>
+
+<circle class="inner" r="127" stroke="#f5eee9" stroke-width="32" fill="none"/>
+<circle r="127" fill="none" class="peach-edge" stroke="#b6531b" stroke-width="35" stroke-linecap="round" transform="rotate(-60)" pathLength="60" stroke-dasharray="30 60" />
+<circle r="127" fill="none" stroke="url(#peach)" stroke-width="32" stroke-linecap="round" transform="rotate(-60)" pathLength="60" stroke-dasharray="30 60" />
+<circle r="116" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round" transform="rotate(-60)" pathLength="60" stroke-dasharray="30 60" opacity=".25"/>
+<g transform="rotate(210) translate(0 -127)">
+ <circle r="9" fill="#fff" filter="url(#pin)"/><circle r="4.5" fill="url(#peach)"/>
+</g>
+<g class="pulse" stroke="#5b4dec" stroke-width="4.2" stroke-linecap="round"><path d="M-12 -39v9m6 -14v19m6 -24v29m6 -23v17m6 -13v9"/></g>
+<text class="elapsed" x="0" y="21" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="600" font-size="44" letter-spacing="-2" fill="#1c1c2b">45 min</text>
+<text class="caption" x="1" y="49" fill="#646371" font-family="Helvetica, Arial, sans-serif" font-size="11.5" letter-spacing="2.5" font-weight="600" text-anchor="middle">ELAPSED</text>
+</svg>
