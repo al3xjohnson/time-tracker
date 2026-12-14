@@ -2,7 +2,7 @@
   "name": "clockstitch",
   "type": "module",
   "productName": "Clockstitch",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "Independent project timers for your desktop",
   "main": "build/main.cjs",

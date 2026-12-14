@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 ### Added
 
@@ -15,6 +15,8 @@
 
 - Deleting a time entry from another screen now shows a confirmation. (#6)
 - Keyboard navigation and high-contrast controls are easier to use. (#2)
+
+[View all changes on GitHub](https://github.com/clockstitch/clockstitch/compare/f7a2b5fb47d75a047be39fcfdb44a4afd2708a21...1e98779ad3eaa77093170b50b8f4d5b0f0787018)
 
 ## 0.5.0
 
