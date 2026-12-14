@@ -10,9 +10,8 @@ const passphrase = process.env.CLOCKSTITCH_PUBLISH_PASSPHRASE;
 delete process.env.CLOCKSTITCH_PUBLISH_PASSPHRASE;
 const repo = 'clockstitch/clockstitch';
 const [id, flag, ...other] = process.argv.slice(2);
-const skipAttestation = other.length === 1 && other[0] === '--skip-attestation';
-if (!/^\d+$/.test(id) || (other.length && !skipAttestation) || !['--prepare', '--publish'].includes(flag)) {
-  throw Error('Usage: npm run release:publish -- RUN_ID --prepare | --publish [--skip-attestation]');
+if (!/^\d+$/.test(id) || other.length || !['--prepare', '--publish'].includes(flag)) {
+  throw Error('Usage: npm run release:publish -- RUN_ID --prepare | --publish');
 }
 const run = (tool, ...args) =>
   execFileSync(tool, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
@@ -58,18 +57,20 @@ async function artifact(name, file) {
   const digest = hash.digest('hex');
   if (readFileSync(path + '.sha256', 'utf8').trim() !== digest + '  ' + file)
     throw Error('Checksum mismatch for ' + file);
-  if (!skipAttestation) {
-    gh(
-      'attestation',
-      'verify',
-      path,
-      '--repo',
-      repo,
-      '--signer-workflow',
-      repo + '/.github/workflows/desktop.yml',
-      '--deny-self-hosted-runners',
-    );
-  }
+  gh(
+    'attestation',
+    'verify',
+    path,
+    '--repo',
+    repo,
+    '--signer-workflow',
+    repo + '/.github/workflows/desktop.yml',
+    '--source-digest',
+    head,
+    '--source-ref',
+    'refs/heads/main',
+    '--deny-self-hosted-runners',
+  );
   files.push(path, path + '.sha256');
   return digest;
 }
