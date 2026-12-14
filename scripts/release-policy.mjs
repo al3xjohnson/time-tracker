@@ -13,6 +13,26 @@ export function checkBuild(build, head) {
   }
 }
 
+// The attest job depends on the installer build and both native test matrices.
+export function requireAttestationJob(jobs) {
+  if (!jobs.some((job) => job.name === 'attest' && job.conclusion === 'success')) {
+    throw Error(
+      'This push has no successful installer attestation. Use a full main build with a new release version.',
+    );
+  }
+}
+
+// gh api --paginate --slurp returns one array per page, including [[]] for a repo without tags.
+export function releaseTagRefs(pages) {
+  if (!Array.isArray(pages) || !pages.length || !pages.every(Array.isArray)) {
+    throw Error('Expected tag pages from GitHub.');
+  }
+  return pages.flat().map((tag) => {
+    if (typeof tag?.name !== 'string' || !tag.name) throw Error('Invalid tag from GitHub.');
+    return { ref: 'refs/tags/' + tag.name };
+  });
+}
+
 // Compare components numerically so 0.10.0 follows 0.9.9. Ignore unrelated tags.
 export function isNewVersion(version, refs) {
   if (!numericVersion.test(version)) throw Error('Use a numeric release version.');
