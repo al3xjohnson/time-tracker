@@ -14,7 +14,8 @@ const publisher = readFileSync(new URL('../scripts/publish-update.mjs', import.m
 const robots = readFileSync(new URL('robots.txt', site), 'utf8');
 assert.match(robots, /^Allow: \/$/m);
 assert.ok(robots.split('\n').includes('Sitemap: ' + home + 'sitemap.xml'));
-assert.ok(readFileSync(new URL('sitemap.xml', site), 'utf8').includes('<loc>' + home + '</loc>'));
+const sitemap = readFileSync(new URL('sitemap.xml', site), 'utf8');
+assert.ok(sitemap.includes('<loc>' + home + '</loc>'));
 
 const llms = readFileSync(new URL('llms.txt', site), 'utf8');
 assert.ok(llms.split('\n').filter((line) => line.trim()).length >= 5);
@@ -53,8 +54,84 @@ const cases = [
   ]),
 ];
 
+// Read the original head as a link previewer would, before the page's script runs.
+async function checkShareCards(browser) {
+  const reader = await browser.newPage({ javaScriptEnabled: false });
+  const urls = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]);
+  await reader.route('**/*', (route) => route.abort());
+  for (const url of urls) {
+    assert.ok(url.startsWith(home));
+    const path = url.slice(home.length) || 'index.html';
+    const file = new URL(path, site);
+    assert.ok(file.href.startsWith(site.href));
+    const html = readFileSync(file, 'utf8');
+    const { tags, icon, canonical } = await reader.evaluate((html) => {
+      const head = new DOMParser().parseFromString(html, 'text/html').head;
+      const tags = {};
+      for (const meta of head.querySelectorAll('meta[property^="og:"],meta[name^="twitter:"]')) {
+        const key = meta.name || meta.getAttribute('property');
+        if (key in tags || !meta.content.trim()) throw new Error('Invalid share tag ' + key);
+        tags[key] = meta.content;
+      }
+      return {
+        tags,
+        icon: head.querySelector('link[rel="apple-touch-icon"]')?.getAttribute('href'),
+        canonical: head.querySelector('link[rel="canonical"]')?.href,
+      };
+    }, html);
+    assert.equal(canonical, url);
+    assert.equal(tags['og:url'], url);
+    assert.equal(tags['og:site_name'], 'Clockstitch');
+    assert.equal(tags['og:type'], 'website');
+    assert.equal(tags['twitter:card'], 'summary_large_image');
+    for (const key of ['title', 'description', 'image', 'image:alt']) {
+      assert.ok(tags['og:' + key], path + ' needs og:' + key);
+      assert.equal(tags['twitter:' + key], tags['og:' + key], path + ' ' + key);
+    }
+    assert.equal(tags['og:image'], home + 'assets/clockstitch-v1.jpg');
+    assert.equal(tags['og:image:secure_url'], tags['og:image']);
+    assert.equal(tags['og:image:type'], 'image/jpeg');
+    assert.equal(tags['og:image:width'], '1200');
+    assert.equal(tags['og:image:height'], '630');
+    assert.equal(new URL(icon, url).href, home + 'apple-touch-icon.png');
+    if (url === home) {
+      assert.equal(tags['og:video'], home + 'assets/clockstitch-v1.mp4');
+      assert.equal(tags['og:video:secure_url'], tags['og:video']);
+      assert.equal(tags['og:video:type'], 'video/mp4');
+      assert.equal(tags['og:video:width'], tags['og:image:width']);
+      assert.equal(tags['og:video:height'], tags['og:image:height']);
+    } else assert.equal(tags['og:video'], undefined);
+  }
+  for (const [file, type, w, h] of [
+    ['assets/clockstitch-v1.jpg', 'jpeg', 1200, 630],
+    ['apple-touch-icon.png', 'png', 180, 180],
+  ]) {
+    const bytes = readFileSync(new URL(file, site));
+    assert.equal(bytes.toString('hex', 0, 3), type === 'jpeg' ? 'ffd8ff' : '89504e');
+    assert.ok(bytes.length < 100 * 1024, file + ' exceeds the share image budget');
+    const dimensions = await reader.evaluate(
+      async (src) => {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        return [image.naturalWidth, image.naturalHeight];
+      },
+      'data:image/' + type + ';base64,' + bytes.toString('base64'),
+    );
+    assert.deepEqual(dimensions, [w, h]);
+  }
+  const video = readFileSync(new URL('assets/clockstitch-v1.mp4', site));
+  assert.ok(video.length < 1024 * 1024 && video.toString('ascii', 4, 8) === 'ftyp');
+  assert.ok(
+    video.includes('avc1') && video.indexOf('moov') > 0 && video.indexOf('moov') < video.indexOf('mdat'),
+    'Expected a fast-start H.264 preview',
+  );
+  await reader.close();
+}
+
 const browser = await chromium.launch();
 try {
+  await checkShareCards(browser);
   for (const {
     platform,
     width,
@@ -233,7 +310,7 @@ try {
     const app = node('SoftwareApplication');
     assert.equal(app.url, home);
     assert.equal(app['@id'], home + '#app');
-    assert.equal(app.image, home + 'assets/social.png');
+    assert.equal(app.image, home + 'assets/clockstitch-v1.jpg');
     assert.equal(await page.locator('meta[property="og:url"]').getAttribute('content'), home);
     assert.equal(await page.locator('meta[property="og:image"]').getAttribute('content'), app.image);
     assert.equal(await page.locator('link[rel=sitemap]').evaluate((el) => el.href), home + 'sitemap.xml');
@@ -353,6 +430,10 @@ try {
       }
       await audit404(page, home);
     }
+    assert.ok(
+      ![...files].some((file) => /\/clockstitch-v1\.(jpg|mp4)$/.test(file)),
+      'Share assets fetched while browsing',
+    );
     assert.deepEqual(errors, []);
     console.log(
       colorScheme,
