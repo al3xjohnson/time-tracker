@@ -13,6 +13,10 @@ The [Pages settings](https://github.com/clockstitch/clockstitch/settings/pages) 
 3. Wait for GitHub to validate DNS and issue a certificate, then enable **Enforce HTTPS**. Confirm HTTP and www redirect to [https://clockstitch.com/](https://clockstitch.com/). Check the nested 404 recovery link, installer redirects, [robots.txt](https://clockstitch.com/robots.txt) and [sitemap](https://clockstitch.com/sitemap.xml). Submit the sitemap in Search Console.
 4. If the canonical domain changes, update the metadata and structured data in `index.html`, the sitemap, robots file and test URL. The error page assumes hosting at the domain root.
 
+### Strict Transport Security
+
+GitHub Pages serves the HTTPS response. To enable HSTS, [request it from GitHub Support](https://github.com/orgs/community/discussions/113716#discussioncomment-12344699) for `clockstitch.com` on `clockstitch/clockstitch`. Ask for `Strict-Transport-Security: max-age=86400` or longer on the apex domain. Check the HTTPS response headers after activation. **Enforce HTTPS** redirects HTTP requests separately.
+
 ## Releases
 
 The installer and checksum links use [GitHub’s latest-release URLs](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases). No site deployment is needed for a new version with the same filenames. Keep the links, structured data and tests aligned with [the publisher](../scripts/publish-update.mjs). Update installation warnings and OS requirements when they change.

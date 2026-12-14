@@ -16,6 +16,10 @@ assert.match(robots, /^Allow: \/$/m);
 assert.ok(robots.split('\n').includes('Sitemap: ' + home + 'sitemap.xml'));
 assert.ok(readFileSync(new URL('sitemap.xml', site), 'utf8').includes('<loc>' + home + '</loc>'));
 
+const llms = readFileSync(new URL('llms.txt', site), 'utf8');
+assert.ok(llms.split('\n').filter((line) => line.trim()).length >= 5);
+assert.ok(llms.includes('](https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md)'));
+
 const cases = [
   { platform: 'MacIntel', width: 1440, target: mac },
   { platform: 'MacIntel', width: 1440, target: mac, colorScheme: 'dark' },
@@ -221,7 +225,9 @@ try {
       'Broken section link',
     );
     assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'), home);
-    const app = JSON.parse(await page.locator('script[type="application/ld+json"]').textContent());
+    const data = JSON.parse(await page.locator('script[type="application/ld+json"]').textContent());
+    const node = (type) => data['@graph'].find((entry) => entry['@type'] === type);
+    const app = node('SoftwareApplication');
     assert.equal(app.url, home);
     assert.equal(app['@id'], home + '#app');
     assert.equal(app.image, home + 'assets/social.png');
@@ -230,6 +236,29 @@ try {
     assert.equal(await page.locator('link[rel=sitemap]').evaluate((el) => el.href), home + 'sitemap.xml');
     assert.ok(app.screenshot.includes(screenshot));
     assert.deepEqual(app.downloadUrl, [mac, windows]);
+
+    const organization = node('Organization');
+    assert.equal(app.publisher['@id'], organization['@id']);
+    assert.equal(organization.logo, home + 'assets/mark.svg');
+    assert.equal(organization.contactPoint.url, await page.getByText('Report a bug').getAttribute('href'));
+    assert.equal(node('WebSite').url, home);
+    const questions = await page.locator('#faq details').evaluateAll((items) =>
+      items.map((item) => ({
+        name: item.querySelector('summary').textContent.trim(),
+        text: item.querySelector('p').textContent.trim().replace(/\s+/g, ' '),
+      })),
+    );
+    assert.deepEqual(
+      node('FAQPage').mainEntity.map(({ name, acceptedAnswer }) => ({ name, text: acceptedAnswer.text })),
+      questions,
+    );
+    assert.equal(await page.locator('main ul.benefits > li').count(), 3);
+    assert.deepEqual(await page.locator('img').evaluateAll((imgs) => imgs.map((img) => img.loading)), [
+      'eager',
+      'eager',
+      'eager',
+      'lazy',
+    ]);
 
     if (process.env.WEBSITE_PREVIEWS && (width === 1440 || width === 390)) {
       await page.evaluate(() => {
@@ -288,7 +317,20 @@ try {
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       'Horizontal overflow with 200% text at ' + width,
     );
-    if ((width === 320 && target) || width === 1440) await audit404(page, home);
+    if ((width === 320 && target) || width === 1440) {
+      const about = page.locator('footer').getByRole('link', { name: 'About' });
+      assert.equal(await about.evaluate((link) => link.href), home + 'about.html');
+      await about.click();
+      await page.waitForURL(home + 'about.html');
+      assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'), page.url());
+      assert.equal(await page.locator('h1').innerText(), 'About Clockstitch');
+      await scan(page, 'About');
+      await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.getByRole('link', { name: 'Back to Clockstitch' }).click();
+      await page.waitForURL(home);
+      await audit404(page, home);
+    }
     assert.deepEqual(errors, []);
     console.log(
       colorScheme,
