@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 mkdir -p .cache
 work="$(mktemp -d "$PWD/.cache/check-dmg-XXXXXX")"
 mkdir "$work/volume" "$work/Applications"
-hdiutil verify -quiet release/Clockstitch.dmg
+hdiutil verify release/Clockstitch.dmg
 codesign --verify --strict release/Clockstitch.dmg
 hdiutil attach -nobrowse -readonly -mountpoint "$work/volume" release/Clockstitch.dmg
 trap 'hdiutil detach "$work/volume" || hdiutil detach -force "$work/volume"' EXIT

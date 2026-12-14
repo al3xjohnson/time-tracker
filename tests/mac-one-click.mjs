@@ -120,16 +120,8 @@ try {
     candidate = await build(true);
   await mkdir('volume');
   await rename(candidate, resolve('volume/Clockstitch.app'));
-  run(
-    'hdiutil',
-    'create',
-    '-quiet',
-    '-format',
-    'UDZO',
-    '-srcfolder',
-    resolve('volume'),
-    resolve('Clockstitch.dmg'),
-  );
+  // Keep the native tool's diagnosis in the job log if image creation fails.
+  run('hdiutil', 'create', '-format', 'UDZO', '-srcfolder', resolve('volume'), resolve('Clockstitch.dmg'));
   const image = resolve('Clockstitch.dmg');
   const hash = createHash('sha256')
     .update(await readFile(image))
