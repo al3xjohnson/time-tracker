@@ -19,6 +19,7 @@ export async function checkHistoricalEdits(page) {
   await go('Integrations');
   await page.getByRole('switch', { name: 'Local access' }).click();
   await page.getByRole('switch', { name: 'Local access', checked: true }).waitFor();
+  await page.getByText('Other local apps and troubleshooting').click();
   await go('Test local helper');
   await page.getByText('Local helper responded with 1 running timer.').waitFor();
   await go('Timers');
@@ -98,6 +99,23 @@ export async function checkHistoricalEdits(page) {
 
   await page.getByText('Late', { exact: true }).click();
   await go('Adjust times');
+  assert.equal(await dialog.locator('textarea').inputValue(), 'Late');
+  await go('Cancel');
+  await go('Timers');
+  // An editor must not save over a time entry concurrently removed elsewhere.
+  await page.getByTitle('Edit Local time entry').click();
+  await dialog.getByLabel('Note (optional)').fill('Unsaved');
+  await act({ kind: 'stop', id: 1 });
+  await page.getByRole('dialog', { name: 'Timer stopped' }).waitFor();
+  await dialog.locator('textarea').fill('Edited after stop');
+  await go('Save note');
+  const saved = (await getState(page)).entries.find((row) => row.id === live.id);
+  assert.equal(saved.note, 'Edited after stop');
+  await go('Time entries');
+  // Use a recent entry for the DST check. Moving a historical Monday across
+  // midnight can load the previous week and legitimately replace its rows.
+  await page.getByText('Edited after stop').click();
+  await go('Adjust times');
   // Emulate travel, then try a wall time skipped by daylight saving time.
   const session = await page.context().newCDPSession(page);
   const timezone = async (timezoneId) => {
@@ -124,17 +142,7 @@ export async function checkHistoricalEdits(page) {
     await timezone('');
     await session.detach();
   }
-  await go('Timers');
-  // An editor must not save over a time entry concurrently removed elsewhere.
-  await page.getByTitle('Edit Local time entry').click();
-  await dialog.getByLabel('Note (optional)').fill('Unsaved');
-  await act({ kind: 'stop', id: 1 });
-  await page.getByRole('dialog', { name: 'Timer stopped' }).waitFor();
-  await dialog.locator('textarea').fill('Edited after stop');
-  await go('Save note');
-  const saved = (await getState(page)).entries.find((row) => row.id === live.id);
-  assert.equal(saved.note, 'Edited after stop');
-  await go('Time entries');
+
   await page.getByText('Edited after stop').click();
   await dialog.waitFor();
   await act({ ...saved, kind: 'save', end: saved.end - 1000 });
@@ -187,6 +195,7 @@ export async function checkUnavailableServices(app, page) {
   await go('Settings');
   await text('Could not load the backup destination.');
   await go('Integrations');
+  await page.getByText('Other local apps and troubleshooting').click();
   await go('Test local helper');
   await text('Could not reach the helper. Check local access and reopen Clockstitch.');
   await go('Back to settings');

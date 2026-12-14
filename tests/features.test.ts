@@ -16,7 +16,7 @@ import { InstallError, ManualInstallError, Updates } from '../src/updates';
 import type { Action, UpdateStatus } from '../src/model';
 
 const create = { kind: 'create', color: 2, icon: 3, pinned: true, start: false, name: 'Alpha' } as const;
-test('Grok and MCP need one approval for each project or transfer and cannot select file paths', async (t) => {
+test('Unpaired helper and MCP need one approval for each project or transfer and cannot select file paths', async (t) => {
   const db = new Tracker(':memory:');
   const operations: string[] = [];
   const svc = new Service(

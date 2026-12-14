@@ -452,8 +452,11 @@ export class Backups {
       this.store.writeSnapshot(temporary);
       const copy = new DatabaseSync(temporary);
       try {
-        copy.exec(`PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;
+        copy.exec(`PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;
           BEGIN;
+          DROP TABLE clients;
+          DROP TABLE activity;
+          DROP TABLE time_requests;
           DELETE FROM preferences WHERE key IN ('connector','control');
           CREATE TABLE clockstitch_backup(version INTEGER, created INTEGER, kind TEXT, checksum TEXT);
         `);

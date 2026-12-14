@@ -4,24 +4,11 @@ import {
   useLayoutEffect,
   useRef,
   useMemo,
-  useEffect,
   useState,
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import {
-  ArrowUpRight,
-  ChevronLeft,
-  Pin,
-  PinOff,
-  Pencil,
-  Plus,
-  ChevronRight,
-  Copy,
-  Check,
-  PlugZap,
-  Clock3,
-} from 'lucide-react';
+import { ArrowUpRight, Pin, PinOff, Pencil, Plus, ChevronRight, Clock3 } from 'lucide-react';
 import {
   type UI,
   pages,
@@ -609,8 +596,8 @@ export function Settings({ ui }: { ui: UI }) {
         <Appearance ui={ui} />
       </Setting>
       <Setting
-        label="Grok Bot & MCP"
-        sub="Manage local access and approval for projects, timers and CSV files."
+        label="Assistants and local apps"
+        sub="Connect assistants, manage permissions and review recent changes."
       >
         <button className="outline" onClick={() => ui.go('bot')}>
           Integrations
@@ -734,120 +721,6 @@ export function Settings({ ui }: { ui: UI }) {
           Quit Clockstitch
         </button>
       </Setting>
-    </>
-  );
-}
-function CopyButton({ k, children }: { k: 'helper' | 'prompt' | 'mcp'; children: ReactNode }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      className="outline"
-      aria-live="polite"
-      onClick={async () => {
-        await api.copy(k);
-        setDone(true);
-        setTimeout(() => setDone(false), 2000);
-      }}
-    >
-      {done ? (
-        <>
-          <Check />
-          Copied
-        </>
-      ) : (
-        <>
-          <Copy />
-          {children}
-        </>
-      )}
-    </button>
-  );
-}
-export function Bot({ ui }: { ui: UI }) {
-  const settings = ui.state.settings;
-  const [result, setResult] = useState('');
-  useEffect(() => {
-    setResult('');
-  }, [settings.connector]);
-  async function test() {
-    setResult('Testing…');
-    try {
-      const n = await api.checkHelper();
-      setResult('Local helper responded with ' + n + ' running ' + (n === 1 ? 'timer.' : 'timers.'));
-    } catch {
-      setResult('Could not reach the helper. Check local access and reopen Clockstitch.');
-    }
-  }
-  return (
-    <>
-      <button className="tlink back-settings" onClick={() => ui.go('settings')}>
-        <ChevronLeft />
-        Back to settings
-      </button>
-      <Heading title={pages.bot[0]} sub="Connect Grok Bot and MCP clients on this computer" />
-      <div className="connector">
-        <span className="tile">
-          <PlugZap />
-        </span>
-        <div className="stack expand">
-          <strong>Local access</strong>
-          <small className={settings.connector ? 'on' : ''}>
-            {settings.connector ? 'Enabled while Clockstitch is open' : 'Off'}
-          </small>
-        </div>
-        <Switch ui={ui} k="connector" label="Local access" />
-      </div>
-      <Setting
-        label="Read projects and time"
-        sub={
-          settings.connector
-            ? 'Local clients can read project names, running timers and totals. Notes stay private.'
-            : 'Local access is off. Clients cannot read your projects or timers.'
-        }
-      >
-        <small>{settings.connector ? 'Allowed' : 'Off'}</small>
-      </Setting>
-      <Setting
-        label="Allow requests"
-        sub={
-          settings.connector
-            ? 'Approve each new project, timer change or CSV transfer here within 45 seconds.'
-            : 'Turn on local access first to let tools request changes.'
-        }
-      >
-        <Switch ui={ui} k="control" label="Allow requests" disabled={!settings.connector} />
-      </Setting>
-      <div className="try">
-        <h2>Grok Bot</h2>
-        <p>
-          {!settings.connector && 'Turn on local access. '}Copy the instructions into Grok Bot and approve the
-          helper on this computer. Grok receives the results of the commands you approve.
-        </p>
-        <div className="row">
-          <CopyButton k="prompt">Copy Grok instructions</CopyButton>
-          <button className="outline" disabled={!settings.connector || result === 'Testing…'} onClick={test}>
-            Test local helper
-          </button>
-          <CopyButton k="helper">Copy test command</CopyButton>
-        </div>
-        <div role="status">{settings.connector && result}</div>
-        <details>
-          <summary>Preview instructions</summary>
-          <pre>{ui.setup.prompt}</pre>
-        </details>
-        <h2>Local MCP clients</h2>
-        <p>
-          Add this server to a desktop client that supports stdio. Restart the client and try{' '}
-          <b>running_timers</b>.
-        </p>
-        <div className="row">
-          <CopyButton k="mcp">Copy MCP config</CopyButton>
-        </div>
-        <details>
-          <summary>View configuration</summary>
-          <pre>{ui.setup.mcp}</pre>
-        </details>
-      </div>
     </>
   );
 }

@@ -24,10 +24,21 @@ function run(...args) {
 }
 try {
   await mkdir(raw);
-  for (const path of ['tests', 'src', 'scripts', 'assets', 'package.json', 'tsconfig.json', 'CHANGELOG.md'])
+  for (const path of [
+    'tests',
+    'src',
+    'scripts',
+    'skills',
+    'assets',
+    'package.json',
+    'tsconfig.json',
+    'CHANGELOG.md',
+  ])
     await cp(path, join(work, path), { recursive: true });
   await symlink(resolve('node_modules'), join(work, 'node_modules'), 'junction');
-  const sources = (await readdir('src', { recursive: true })).filter((name) => /\.tsx?$/.test(name));
+  const sources = (await readdir('src', { recursive: true })).filter(
+    (name) => /\.tsx?$/.test(name) && !name.endsWith('.d.ts'),
+  );
   const instrumenter = createInstrumenter({
     esModules: true,
     parserPlugins: ['typescript', 'jsx'],

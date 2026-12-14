@@ -256,8 +256,49 @@ try {
   await go('Settings');
   await go('Integrations');
   await audit('Integrations');
-  for (const name of ['Copy Grok instructions', 'Copy test command', 'Copy MCP config']) await go(name);
-  for (const summary of await p.locator('summary').all()) await summary.click();
+  await p.getByRole('switch', { name: 'Local access' }).press('Space');
+  await p.getByLabel('Assistant name').fill('Personal assistant');
+  await p.getByLabel('Assistant name').press('Enter');
+  await go('Copy setup instructions');
+  await p.getByText('Advanced setup with MCP').click();
+  for (const name of ['Copy test command', 'Copy MCP config'])
+    await p.locator('.assistant-help').getByRole('button', { name }).click();
+  await audit('Assistant setup');
+  await go('Add assistant');
+  await p.getByLabel('Assistant', { exact: true }).selectOption('grok');
+  await audit('Choose assistant');
+  await go('Continue');
+  await p.getByText('Local commands and permissions').click();
+  const originalSize = p.viewportSize();
+  for (const colorScheme of ['light', 'dark']) {
+    await p.emulateMedia({ colorScheme });
+    await p.waitForFunction(
+      (theme) => matchMedia('(prefers-color-scheme: ' + theme + ')').matches,
+      colorScheme,
+    );
+    for (const width of [680, 1056]) {
+      await p.setViewportSize({ width, height: 720 });
+      assert(
+        await p
+          .locator('.assistants,.assistant-row,.assistant-help,main')
+          .evaluateAll((nodes) => nodes.every((n) => n.scrollWidth <= n.clientWidth + 1)),
+        'Assistant controls must fit the available width',
+      );
+      await audit('Grok Bot setup ' + width + ' ' + colorScheme);
+      await go('Set up Personal assistant');
+      await p.getByText('Advanced setup with MCP').click();
+      await audit('Assistant setup ' + width + ' ' + colorScheme);
+      await go('Set up Grok Bot');
+      await p.getByText('Local commands and permissions').click();
+    }
+  }
+  if (originalSize) await p.setViewportSize(originalSize);
+  await p.emulateMedia({ colorScheme: null });
+  await p.getByLabel('Permissions for Personal assistant').selectOption('routine');
+  await audit('Routine permission');
+  await p.keyboard.press('Escape');
+  await p.getByRole('switch', { name: 'Local access' }).click();
+  await go('Turn off');
   await go('Back to settings');
   await p.getByRole('button', { name: 'Manage backups' }).press('Enter');
   await p.locator('main h1:focus').filter({ hasText: 'Local backups' }).waitFor();

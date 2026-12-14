@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { profileId, saveProfile } from '../src/helper-profiles';
 import { request } from '../src/connector-client';
 import { connectorRoot } from '../src/profile';
 import { bridgeAddress, validAddress } from '../src/commands';
@@ -48,8 +49,8 @@ test(
     const token = randomBytes(32).toString('hex');
     const args = ['--enable-source-maps', '--import', 'tsx', 'src/connector.ts'];
     const env = { CLOCKSTITCH_DATA_DIR: dir };
-    const cli = () =>
-      promisify(execFile)(process.execPath, [...args, 'status'], {
+    const cli = (...commands: string[]) =>
+      promisify(execFile)(process.execPath, [...args, ...(commands.length ? commands : ['status'])], {
         env: { ...process.env, ...env },
         timeout: 8000,
       });
@@ -86,12 +87,20 @@ test(
     assert.equal(connections.mock.callCount(), 1);
     assert.deepEqual(requests.pop(), { token, source: 'Desktop helper', input: { op: 'status' } });
 
+    const connection = randomBytes(32).toString('hex');
+    saveProfile(dir, connection);
+    const profile = profileId(connection);
+    await assert.rejects(cli('--connection=old', 'status'), /Remove the old connection/);
+    await assert.rejects(cli('--profile'), /Missing or revoked profile/);
+    await cli('--profile', profile, 'check');
+    assert.deepEqual(requests.pop(), { token, connection, source: 'Desktop helper', input: { op: 'check' } });
     await client.connect(
       new StdioClientTransport({
         command: process.execPath,
         args: [...args, 'mcp'],
         env: {
           ...env,
+          CLOCKSTITCH_PROFILE: profile,
           ...(process.env.NODE_V8_COVERAGE ? { NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE } : {}),
         },
       }),
@@ -103,6 +112,13 @@ test(
       ['create_project', { name: 'Test' }, { op: 'create', name: 'Test' }],
       ['start_timer', { projectId: 2 }, { op: 'start', id: 2 }],
       ['stop_timer', { projectId: 2 }, { op: 'stop', id: 2 }],
+      [
+        'add_time',
+        { projectId: 1, date: '2026-10-14', minutes: 20, requestId: 'example' },
+        { op: 'add', id: 1, date: '2026-10-14', minutes: 20, requestId: 'example' },
+      ],
+      ['edit_time', { entryId: 2, minutes: 15 }, { op: 'edit', entryId: 2, minutes: 15 }],
+      ['delete_time', { entryId: 2 }, { op: 'delete', entryId: 2 }],
       ['import_csv', {}, { op: 'import' }],
       ['export_csv', {}, { op: 'export' }],
     ] as const;
@@ -110,7 +126,7 @@ test(
       reply = JSON.stringify({ result: { name } }) + '\n';
       const result = await client.callTool({ name, arguments: params });
       assert.deepEqual(result.content, [{ type: 'text', text: JSON.stringify({ name }) }]);
-      assert.deepEqual(requests.pop(), { token, source: 'Local MCP', input });
+      assert.deepEqual(requests.pop(), { token, connection, source: 'Local MCP', input });
     }
     // The delimiter counts towards the response size limit, even across socket reads.
     const limit = 4 * 1024 * 1024;

@@ -126,6 +126,7 @@ export function ConfirmStart({
 export function RequestDialog({ ui }: { ui: UI }) {
   const r = ui.state.pending!;
   const name = 'projectId' in r ? ui.state.projects.find((x) => x.id === r.projectId)!.name : '';
+  const time = (ms: number) => new Date(ms).toLocaleString();
   const answer = (decision: Choice | 'allow' | 'deny') => ui.act({ kind: 'answer', request: r.id, decision });
   if (r.op === 'start' && running(ui.state).length)
     return (
@@ -133,7 +134,19 @@ export function RequestDialog({ ui }: { ui: UI }) {
     );
   return (
     <Dialog
-      title={r.op === 'create' ? 'Create project?' : name ? 'Timer request' : 'File request'}
+      title={
+        r.op === 'add'
+          ? 'Add time?'
+          : r.op === 'edit'
+            ? 'Edit time entry?'
+            : r.op === 'delete'
+              ? 'Delete time entry?'
+              : r.op === 'create'
+                ? 'Create project?'
+                : name
+                  ? 'Timer request'
+                  : 'File request'
+      }
       close={() => answer('deny')}
     >
       <p className="dialogcopy">
@@ -141,6 +154,29 @@ export function RequestDialog({ ui }: { ui: UI }) {
         {r.op === 'create' ? (
           <>
             the project <b>{r.name}</b>. Its timer will stay stopped.
+          </>
+        ) : r.op === 'add' || r.op === 'edit' || r.op === 'delete' ? (
+          <>
+            a time entry for <b>{name}</b>.<br />
+            {time(r.start)} – {time(r.end)} ({span(r.end - r.start)}).
+            {r.op === 'add' && r.overlap && (
+              <>
+                <br />
+                This overlaps another project. Both projects will count the shared time.
+              </>
+            )}
+            {r.op === 'edit' && (
+              <>
+                <br />
+                Current end time is {time(r.previousEnd)}. The note stays unchanged.
+              </>
+            )}
+            {r.op === 'delete' && (
+              <>
+                <br />
+                This also deletes the note. This action cannot be undone here.
+              </>
+            )}
           </>
         ) : name ? (
           <>
@@ -163,7 +199,7 @@ export function RequestDialog({ ui }: { ui: UI }) {
             Deny
           </button>
           <button className="primary" onClick={() => answer('allow')}>
-            Allow once
+            {r.op === 'delete' ? 'Delete entry' : 'Allow once'}
           </button>
         </div>
       </div>

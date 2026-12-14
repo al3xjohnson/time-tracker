@@ -76,8 +76,25 @@ async function checkRequests(page, tray) {
   );
   const status = await page.evaluate(() => window.clockstitch.updates('status'));
   assert.deepEqual(await page.evaluate(() => window.clockstitch.updates('install')), status);
-  await page.evaluate(() => window.clockstitch.copy('invalid'));
+  await assert.rejects(
+    page.evaluate(() => window.clockstitch.copy('invalid')),
+    /Unknown setup option/,
+  );
+  await assert.rejects(
+    tray.evaluate(() => window.clockstitch.copy('prompt')),
+    /main window/,
+  );
   assert.equal(await app.evaluate(() => globalThis.copied), undefined);
+  await page.evaluate(() => window.clockstitch.copy('skill'));
+  assert.equal(
+    await app.evaluate(() => globalThis.copied),
+    await readFile('skills/clockstitch/SKILL.md', 'utf8'),
+  );
+  await page.evaluate(() => window.clockstitch.copy('helper'));
+  assert.equal(
+    await app.evaluate(() => globalThis.copied),
+    await page.evaluate(async () => (await window.clockstitch.setup()).helper),
+  );
   const conflict = await page.evaluate(() => window.clockstitch.dispatch(-1, { kind: 'stopAll' }));
   assert.match(conflict.error, /changed/);
   const backup = (task) => page.evaluate((task) => window.clockstitch.backup(task), task);

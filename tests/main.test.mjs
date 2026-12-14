@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
 import { join, win32 } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
@@ -306,4 +306,17 @@ test('a synchronous worker failure during shutdown still completes quit', async 
   await flush();
   assert.match(calls.errors[0].message, /Worker not available/);
   assert.equal(calls.quits, 1);
+});
+
+test('profile cleanup retries on the next change if the profile was inaccessible', async (t) => {
+  const { act, calls, paths } = await desktop(t);
+  act(connector);
+  const stale = join(paths.userData, 'helper-' + 'a'.repeat(32) + '.key');
+  mkdirSync(stale);
+  act({ kind: 'connect', name: 'Work' });
+  assert.ok(calls.errors.includes('Could not clean up inactive helper profiles.'));
+  rmdirSync(stale);
+  writeFileSync(stale, 'stale');
+  act(control);
+  assert.equal(existsSync(stale), false);
 });

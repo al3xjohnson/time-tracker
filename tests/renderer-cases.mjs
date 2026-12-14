@@ -34,6 +34,8 @@ try {
   page.setDefaultTimeout(5000);
   await page.clock.setFixedTime(now);
   const initial = await getState(page);
+  initial.settings.connector = true;
+  initial.clients = [{ id: 1, name: 'Work', access: 'ask' }];
   const status = (await page.evaluate(() => window.clockstitch.backup({ kind: 'list' }))).status;
   const { projects, entries } = initial;
   entries.forEach((e) => (e.note = 'Session ' + e.id));
@@ -72,6 +74,7 @@ try {
     });
     ipcMain.handle('copy', (_, key) => {
       f.copies.push(key);
+      if (key === 'prompt') throw Error('Clipboard unavailable');
     });
   }, initial);
   const go = (name) => click(page, name);
@@ -163,6 +166,7 @@ try {
     preview: { created: now, revision: 0, projects: 4, sessions: 5, running: [], token: 'selected' },
   });
   await see('This replaces all 2 current running timers.');
+  await dialog.getByText(/All assistants will disconnect/).waitFor();
   const restore = dialog.getByRole('button', { name: 'Restore backup' });
   await restore.evaluate((button) => {
     button.click();
@@ -180,6 +184,7 @@ try {
   await see('Extra copies');
   assert.equal(await page.getByText(/Could not load the backup destination/).count(), 0);
   await go('Integrations');
+  await page.getByText('Other local apps and troubleshooting').click();
   await go('Copy test command');
   await see('Copied');
   assert.deepEqual(await app.evaluate(() => globalThis.fixture.copies), ['helper']);
@@ -404,6 +409,112 @@ try {
     'true',
   );
   console.log('Timeline, edit validation and archive failures passed');
+
+  await go('Settings');
+  await reply('backups', { status });
+  await go('Integrations');
+  await go('Recent activity');
+  await see('No assistant changes yet.');
+  await go('Assistants');
+  const grok = { id: 1, name: 'Grok Bot', assistant: 'grok', access: 'read', connected: true };
+  const cli = { id: 2, name: 'Work', assistant: 'codex', access: 'ask', connected: false };
+  await update({ clients: [grok, cli], projects, entries });
+  await go('Set up Grok Bot');
+  await page.getByText(/can only read data/).waitFor();
+  await update({ clients: [{ ...grok, access: 'ask' }, cli], projects: [], entries: [] });
+  await page.getByText(/Create a project called Studio/).waitFor();
+  await go('Close setup for Grok Bot');
+  await go('Set up Work');
+  await see('Connect with Codex');
+  await go('Copy install command');
+  await see('Copy failed. Try again.');
+  await update({ clients: [grok, { id: 2, name: 'Work', access: 'ask' }], projects, entries });
+  await see('Finish setup in your assistant');
+
+  await go('Add assistant');
+  const assistant = page.getByLabel('Assistant', { exact: true });
+  const nickname = page.getByLabel('Assistant name');
+  await assistant.selectOption('grok');
+  assert.equal(await nickname.inputValue(), 'Grok Bot 2');
+  await assistant.selectOption('other');
+  assert.equal(await nickname.inputValue(), '');
+  await nickname.fill('Personal');
+  await assistant.selectOption('codex');
+  assert.equal(await nickname.inputValue(), 'Personal');
+  await go('Continue');
+  const connect = await reply('actions', { error: 'Name already used' });
+  assert.deepEqual(connect.action, { kind: 'connect', name: 'Personal', assistant: 'codex' });
+  await see('Name already used');
+  await go('Cancel');
+  await page.getByRole('switch', { name: 'Local access' }).click();
+  await go('Turn off');
+  const disable = await reply('actions', { error: 'Access could not be disabled' });
+  assert.deepEqual(disable.action, { kind: 'settings', key: 'connector', value: false });
+  await dialog.getByText(/disconnects all assistants/).waitFor();
+  await go('Cancel');
+  assert.ok(await page.getByRole('switch', { name: 'Local access' }).isChecked());
+  console.log('Assistant naming, setup, clipboard and permission failures passed');
+
+  await go('Recent activity');
+  const started = {
+    id: 1,
+    source: 'Work',
+    project: 'Studio',
+    op: 'start',
+    start: now - 60000,
+    end: null,
+    automatic: true,
+    undone: false,
+    at: now,
+    canUndo: true,
+  };
+  await update({ activity: [started] });
+  await go('Undo Started timer for Studio');
+  await go('Cancel');
+  assert.deepEqual(await pending('actions'), []);
+  await go('Undo Started timer for Studio');
+  await go('Discard time');
+  assert.equal((await reply('actions', {})).action.id, 1);
+  await gone(dialog);
+  for (const [overlap, label] of [
+    [undefined, 'Resume timer'],
+    ['recorded', 'Count overlap and resume'],
+  ]) {
+    await update({ activity: [{ ...started, id: 2, op: 'stop', end: overlap ? now : null, overlap }] });
+    await go('Undo Stopped timer for Studio');
+    if (overlap) await dialog.getByText(/Another project already has time/).waitFor();
+    await go(label);
+    const undo = await reply('actions', {});
+    assert.equal(undo.action.kind, 'undoAutomatic');
+    assert.equal(undo.action.overlap, overlap);
+    await gone(dialog);
+  }
+  for (const [op, warning] of [
+    ['add', /This overlaps another project/],
+    ['edit', /The note stays unchanged/],
+    ['delete', /This also deletes the note/],
+  ]) {
+    const request = {
+      id: op,
+      source: 'Work',
+      expires: now + 30000,
+      op,
+      projectId: projects[0].id,
+      start: now - 60000,
+      end: now,
+    };
+    await update({
+      pending:
+        op === 'add' ? { ...request, overlap: true } : { ...request, entryId: 1, previousEnd: now - 10000 },
+    });
+    await dialog.getByText(warning).waitFor();
+    await go(op === 'delete' ? 'Delete entry' : 'Allow once');
+    const answer = await reply('actions', {});
+    assert.deepEqual(answer.action, { kind: 'answer', request: op, decision: 'allow' });
+    await update({ pending: null });
+    await gone(dialog);
+  }
+  console.log('Assistant undo and entry request confirmations passed');
 
   await page.evaluate(() => window.dispose());
   await gone(page.locator('.td'));

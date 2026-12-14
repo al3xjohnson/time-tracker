@@ -1,3 +1,6 @@
+import { pruneProfiles, saveProfile } from './helper-profiles';
+import { assistantSetup, skillRequest } from './assistant-setup';
+import skill from '../skills/clockstitch/SKILL.md';
 import { awayHandler } from './away';
 import { profileDir, databasePath } from './profile';
 import {
@@ -44,7 +47,16 @@ import { InstallError, ManualInstallError, Updates, releases } from './updates';
 import { macUpdate, windowsUpdate } from './install-update';
 import { publicKeys } from './update-key.json';
 import { isDamagedDatabase, recoverDatabase } from './recovery';
-import type { Entry, State, StateUpdate, Setup, BackupTask, BackupReply, TransferResult } from './model';
+import type {
+  Assistant,
+  Entry,
+  State,
+  StateUpdate,
+  Setup,
+  BackupTask,
+  BackupReply,
+  TransferResult,
+} from './model';
 
 const mac = process.platform === 'darwin';
 const override = process.env.CLOCKSTITCH_DATA_DIR;
@@ -179,34 +191,14 @@ function loginEnabled() {
   return app.isPackaged && app.getLoginItemSettings(loginOptions).openAtLogin;
 }
 
-function setup(): Setup {
+function setup(connection?: string, assistant?: Assistant): Setup {
   const base = app.isPackaged ? process.resourcesPath : __dirname;
-  const path = join(base, mac ? 'clockstitch' : 'clockstitch.cmd');
-  const helper = mac ? "'" + path.replaceAll("'", "'\\''") + "'" : "& '" + path.replaceAll("'", "''") + "'";
-  const mcp = JSON.stringify(
-    {
-      mcpServers: {
-        clockstitch: {
-          command: process.execPath,
-          args: [join(base, 'connector.cjs'), 'mcp'],
-          env: { ELECTRON_RUN_AS_NODE: '1', CLOCKSTITCH_DATA_DIR: dir },
-        },
-      },
-    },
-    null,
-    2,
-  );
-  const prompt = `Use Clockstitch on my local ${mac ? 'Mac (shell)' : 'Windows PC (PowerShell)'} with my approval. Run the following command on my computer to see running timers.
-${helper} status
-Replace status with projects, report today, or report week to read data. For explicit requests, use create "Project name" for one stopped project. Pass its name as one literal argument, never as code. Look up the project ID with projects, then use start ID or stop ID. If I ask to import or export CSV use import or export with no arguments. I will choose the file on this computer and approve each change in Clockstitch. Do not access files or the database yourself. If local execution is unavailable, tell me.`;
   return {
     login: loginEnabled(),
     installed: app.isPackaged,
     moveToApplications: mac && app.isPackaged && !app.isInApplicationsFolder(),
     theme: nativeTheme.themeSource,
-    helper: helper + ' status',
-    prompt,
-    mcp,
+    ...assistantSetup(mac, base, process.execPath, dir, connection, assistant, process.env.LOCALAPPDATA),
     path: dir,
   };
 }
@@ -422,8 +414,25 @@ function updateTray(count: number) {
     previousCount = n;
   }, 100);
 }
+let lastProfiles: string | undefined;
 function broadcast(state: State, changed?: Entry[]) {
-  const update: StateUpdate = changed ? { revision: state.revision, pending: state.pending, changed } : state;
+  const ids = (state.clients ?? []).map((c) => c.id);
+  const profiles = ids.join(',');
+  if (profiles !== lastProfiles) {
+    try {
+      pruneProfiles(
+        dir,
+        ids.map((id) => service.connectionCode(id)),
+      );
+      lastProfiles = profiles;
+    } catch {
+      // Authorization is revoked in SQLite first. Retry cleanup on the next change.
+      console.error('Could not clean up inactive helper profiles.');
+    }
+  }
+  const update: StateUpdate = changed
+    ? { revision: state.revision, pending: state.pending, activity: state.activity, changed }
+    : state;
   for (const w of [main, mini]) if (w && !w.isDestroyed()) w.webContents.send('state', update);
   bridge.sync(state.settings.connector);
   updateTray(state.entries.filter((e) => e.end === null).length);
@@ -555,10 +564,14 @@ async function handleBackup(task: BackupTask): Promise<BackupReply> {
   }
 }
 let transferring = false;
-async function transfer(op: 'import' | 'export', remote?: AbortSignal): Promise<TransferResult> {
+async function transfer(
+  op: 'import' | 'export',
+  remote?: AbortSignal,
+  clientId?: number,
+): Promise<TransferResult> {
   if (transferring || quitting || service.snapshot().pending)
     return { error: 'Finish the current request first.' };
-  const revoked = () => quitting || (!!remote && (remote.aborted || !service.snapshot().settings.control));
+  const revoked = () => quitting || (!!remote && (remote.aborted || !service.canRequest(clientId)));
   if (revoked()) return { canceled: true };
   transferring = true;
   const filters = [{ name: 'CSV', extensions: ['csv'] }];
@@ -614,8 +627,8 @@ async function transfer(op: 'import' | 'export', remote?: AbortSignal): Promise<
     if (op === 'import' && !quitting) await backups.run({ kind: 'csv-cancel' }).catch(() => {});
   }
 }
-async function requestedTransfer(op: 'import' | 'export', signal: AbortSignal) {
-  const result = await transfer(op, signal);
+async function requestedTransfer(op: 'import' | 'export', signal: AbortSignal, clientId?: number) {
+  const result = await transfer(op, signal, clientId);
   if (result.error) {
     void dialog.showMessageBox(main, { type: 'error', message: 'CSV transfer failed', detail: result.error });
     throw Error('CSV transfer failed. Check Clockstitch for details.');
@@ -878,9 +891,16 @@ function boot() {
     trusted(e);
     return checkHelper();
   });
-  ipcMain.handle('copy', (e, key: unknown) => {
+  ipcMain.handle('copy', (e, key: unknown, client?: number) => {
     trusted(e);
-    if (key === 'mcp' || key === 'prompt' || key === 'helper') clipboard.writeText(setup()[key]);
+    if (e.sender !== main.webContents) throw Error('Use the main window to copy setup instructions.');
+    const code = client === undefined ? undefined : service.connectionCode(client);
+    const assistant = service.snapshot().clients?.find((c) => c.id === client)?.assistant;
+    if (key === 'skill') clipboard.writeText(assistant === 'grok' ? skillRequest(skill) : skill);
+    else if (key === 'mcp' || key === 'prompt' || key === 'helper') {
+      if (code) saveProfile(dir, code);
+      clipboard.writeText(setup(code, assistant)[key]);
+    } else throw Error('Unknown setup option.');
   });
   ipcMain.handle('act', (e, rev, action) => {
     trusted(e);

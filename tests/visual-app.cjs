@@ -73,8 +73,67 @@ function exampleState(state, now, variant) {
   }
   if (variant === 'idle') for (const e of data.entries) e.end ??= now - 5 * 60000;
   if (variant === 'single') data.entries[1].end = now - 5 * 60000;
-  if (variant === 'connected' || variant === 'request')
-    data.settings.connector = data.settings.control = true;
+  if (['choose', 'grok', 'skill'].includes(variant)) {
+    data.settings.connector = true;
+    data.clients =
+      variant === 'choose'
+        ? []
+        : [{ id: 1, name: 'Grok Bot', assistant: 'grok', access: 'ask', connected: variant === 'skill' }];
+  }
+  if (['connected', 'setup', 'activity'].includes(variant)) {
+    data.settings.connector = true;
+    data.clients = [
+      {
+        id: 1,
+        name: 'Work assistant',
+        access: variant === 'setup' ? 'ask' : 'routine',
+        connected: variant !== 'setup',
+      },
+      { id: 2, name: 'Meeting notes', access: 'ask', connected: true },
+      { id: 3, name: 'Weekly recap', access: 'read', connected: true },
+    ].slice(0, variant === 'setup' ? 1 : 3);
+    if (variant !== 'setup')
+      data.activity = [
+        {
+          id: 4,
+          source: 'Work assistant',
+          op: 'add',
+          project: 'Studio',
+          start: new Date(2026, 11, 12, 9).getTime(),
+          end: new Date(2026, 11, 12, 11).getTime(),
+          at: now - 120000,
+          automatic: true,
+          canUndo: true,
+        },
+        {
+          id: 3,
+          source: 'Meeting notes',
+          op: 'edit',
+          project: 'Planning',
+          at: now - 1800000,
+          automatic: false,
+        },
+        {
+          id: 2,
+          source: 'Work assistant',
+          op: 'start',
+          project: 'Research',
+          at: now - 2700000,
+          automatic: true,
+          canUndo: true,
+        },
+        {
+          id: 1,
+          source: 'Work assistant',
+          op: 'create',
+          project: 'Operations',
+          at: now - 7200000,
+          automatic: true,
+          undone: true,
+        },
+      ];
+  }
+  if (variant === 'request') data.settings.connector = data.settings.control = true;
   if (variant === 'request')
     data.pending = {
       id: 'sample',

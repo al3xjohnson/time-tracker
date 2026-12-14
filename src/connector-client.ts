@@ -4,7 +4,12 @@ import { createConnection } from 'node:net';
 import { validAddress } from './commands';
 import type { Tool } from './model';
 
-export function request(dataDir: string, input: Tool, signal?: AbortSignal): Promise<unknown> {
+export function request(
+  dataDir: string,
+  input: Tool,
+  signal?: AbortSignal,
+  connection?: string,
+): Promise<unknown> {
   const unavailable = 'Open Clockstitch and turn on local access in Settings → Integrations.';
   return new Promise((resolve, reject) => {
     let descriptor;
@@ -27,7 +32,9 @@ export function request(dataDir: string, input: Tool, signal?: AbortSignal): Pro
     signal?.addEventListener('abort', abort, { once: true });
     socket.setEncoding('utf8');
     socket.on('connect', () =>
-      socket.write(JSON.stringify({ token, input, source: signal ? 'Local MCP' : 'Desktop helper' }) + '\n'),
+      socket.write(
+        JSON.stringify({ token, connection, input, source: signal ? 'Local MCP' : 'Desktop helper' }) + '\n',
+      ),
     );
     let buffer = '';
     socket.on('data', (chunk) => {

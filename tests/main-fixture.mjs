@@ -8,6 +8,8 @@ import { join, resolve } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import { compileFunction } from 'node:vm';
 import { transformSync } from 'esbuild';
+import * as profiles from '../src/helper-profiles.ts';
+import * as assistantSetup from '../src/assistant-setup.ts';
 import * as installation from '../src/install-update.ts';
 import { InstallError, ManualInstallError } from '../src/updates.ts';
 import * as profile from '../src/profile.ts';
@@ -282,6 +284,9 @@ export async function desktop(t, options = {}) {
   const modules = {
     electron,
     './profile': profile,
+    './helper-profiles': profiles,
+    './assistant-setup': assistantSetup,
+    '../skills/clockstitch/SKILL.md': readFileSync('skills/clockstitch/SKILL.md', 'utf8'),
     './recovery': recovery,
     './backup-client': { BackupClient },
     './bridge': { LocalBridge },
