@@ -164,7 +164,7 @@ test('CSV import rejects malformed, overlapping or future data and rolls back pa
         /Invalid CSV/,
         /Invalid CSV/,
         /Invalid CSV/,
-        /Overlapping/,
+        /Overlapping time entries in/,
         /Invalid CSV/,
       ][index],
     );

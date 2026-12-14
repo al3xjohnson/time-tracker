@@ -126,7 +126,9 @@ export function planImport(text: string, data: Data, now: number): ImportPlan {
         continue;
       }
       if (prev && item.start < prev.end)
-        throw Error('Overlapping sessions in ' + names.get(name) + '. Check running timers and CSV dates.');
+        throw Error(
+          'Overlapping time entries in ' + names.get(name) + '. Check running timers and CSV dates.',
+        );
       if (item.imported)
         plan.entries.push({ project: names.get(name)!, start: item.start, end: item.end, note: item.note });
       prev = item;

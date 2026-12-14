@@ -4,7 +4,7 @@
 
 Track several projects at once on Windows or Mac. Clockstitch keeps your time entries and backups on this computer. You can work offline without an account or a separate database installation.
 
-**First Clockstitch release.** Version 0.5.0 installs separately from 0.4.0. It starts with new local storage and an independent update feed. [Transfer projects and time entries using CSV](docs/guide.md#moving-from-040). Earlier settings, backups and connector configurations stay with the earlier installation.
+**First Clockstitch release.** Version 0.5.0 installs separately from 0.4.0. It starts with new local storage and an independent update feed. To move your projects and time entries, stop your timers and export a CSV in the earlier app. Install Clockstitch manually and choose **Settings → Import CSV**. Earlier settings, backups and connector configurations stay with the earlier installation.
 
 ### Tracking time
 
