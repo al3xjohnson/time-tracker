@@ -339,9 +339,9 @@ function windowFor(compact: boolean) {
   w.webContents.session.setPermissionRequestHandler((_wc, _p, reply) => reply(false));
   w.webContents.session.setPermissionCheckHandler(() => false);
   w.on('close', (e) => {
-    if (!quitting) {
+    if (!flushed) {
       e.preventDefault();
-      w.hide();
+      if (!quitting) w.hide();
     }
   });
   if (compact) {
@@ -701,21 +701,36 @@ function enableUpdates() {
       }
     },
     async install(file, version, expires) {
-      const restart = (options: { execPath: string; args: string[] }) => {
+      const restart = async (options: { execPath: string; args: string[] }) => {
         // Recheck after staging. A connector or a transfer may have started during the download.
         if (quitting || transferring || choosingDestination || confirmingDelete || service.snapshot().pending)
           throw new InstallError('Finish the pending request, then try the update again.');
-        if (Date.now() >= expires)
-          throw new InstallError('The update expired. Open releases in Settings to download it manually.');
-        // Electron runs the verified installer/helper only after the backup worker,
-        // local bridge and database have finished the normal shutdown sequence.
-        app.relaunch(options);
-        app.quit();
+        try {
+          await prepareToQuit();
+          if (Date.now() >= expires) throw new InstallError('The update expired.');
+          app.relaunch(options);
+        } catch (error) {
+          // No relaunch was armed. Resume normal operation and let the caller
+          // remove the staged update and report the failure in the banner.
+          quitting = false;
+          backupTimer = setInterval(checkBackups, 30_000);
+          bridge.sync(service.snapshot().settings.connector);
+          throw error;
+        }
+        // An armed relaunch cannot be cancelled. Run the will-quit cleanup
+        // explicitly, then exit even if a window would veto a normal quit.
+        try {
+          closeResources();
+        } catch (error) {
+          console.error(error);
+        } finally {
+          app.exit(0);
+        }
       };
       if (!app.isPackaged)
         throw new InstallError('Only installed copies of Clockstitch can restart to update.');
       if (mac) await macUpdate(file, process.execPath, version, restart);
-      else restart(windowsUpdate(file, process.execPath, process.env.LOCALAPPDATA ?? ''));
+      else await restart(windowsUpdate(file, process.execPath, process.env.LOCALAPPDATA ?? ''));
     },
   });
   ipcMain.handle('updates', async (e, op) => {
@@ -1005,31 +1020,40 @@ function boot() {
   main.on('session-end', shutdown);
   app.on('activate', () => showMain());
 }
+async function prepareToQuit() {
+  quitting = true;
+  clearInterval(backupTimer);
+  bridge?.stop();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      backups.run({ kind: 'close' }).catch((e) => console.error(e)),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          void backups.terminate();
+          resolve();
+        }, 8000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function closeResources() {
+  bridge?.stop();
+  service?.close();
+  tray?.destroy();
+}
 let flushed = false;
 app.on('before-quit', (event) => {
   if (flushed || !backupTimer) return;
   event.preventDefault();
   if (quitting) return;
-  quitting = true;
-  clearInterval(backupTimer);
-  bridge?.stop();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  void Promise.race([
-    backups.run({ kind: 'close' }).catch((e) => console.error(e)),
-    new Promise<void>((resolve) => {
-      timer = setTimeout(() => {
-        void backups.terminate();
-        resolve();
-      }, 8000);
-    }),
-  ]).finally(() => {
-    clearTimeout(timer);
-    flushed = true;
-    app.quit();
-  });
+  void prepareToQuit()
+    .catch((error) => console.error(error))
+    .finally(() => {
+      flushed = true;
+      app.quit();
+    });
 });
-app.on('will-quit', () => {
-  bridge?.stop();
-  service?.close();
-  tray?.destroy();
-});
+app.on('will-quit', closeResources);

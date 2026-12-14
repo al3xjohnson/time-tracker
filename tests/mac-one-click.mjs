@@ -45,6 +45,9 @@ function observe(app, fs, root, next, activateScript) {
     };
   }
   app.once('browser-window-created', (_, win) => {
+    // A normal window close can be vetoed. The update must still complete
+    // without leaving a relaunch registered for a later quit.
+    if (!next) win.on('close', (event) => event.preventDefault());
     win.webContents.once('did-finish-load', async () => {
       try {
         const state = await win.webContents.executeJavaScript(

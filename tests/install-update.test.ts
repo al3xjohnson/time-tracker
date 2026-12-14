@@ -75,7 +75,7 @@ test('Mac stages a verified bundle beside the app and detaches on copy failure',
         image,
         exe,
         '0.5.1',
-        () => {
+        async () => {
           assert.equal(fault, 'shutdown');
           throw Error('shutdown canceled');
         },
@@ -92,7 +92,7 @@ test('Mac stages a verified bundle beside the app and detaches on copy failure',
     image,
     exe,
     '0.5.1',
-    ({ execPath, args }) => {
+    async ({ execPath, args }) => {
       assert.equal(execPath, helper);
       assert.equal(args.length, 1);
       staged = args[0];

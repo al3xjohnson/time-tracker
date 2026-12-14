@@ -9,7 +9,7 @@ import { InstallError } from './updates';
 const runTool = async (tool: string, args: string[]) =>
   (await promisify(execFile)(tool, args, { timeout: 120000 })).stdout.trim();
 
-type Relaunch = (options: { execPath: string; args: string[] }) => void;
+type Relaunch = (options: { execPath: string; args: string[] }) => Promise<void>;
 
 export function windowsUpdate(file: string, executable: string, localAppData: string) {
   const installed = win32.join(
@@ -68,7 +68,7 @@ export async function macUpdate(
     )
       throw new InstallError('The Mac app does not match this update. Your installed version is unchanged.');
     await access(join(next, 'Contents/MacOS/Clockstitch'), constants.X_OK);
-    relaunch({ execPath: helper, args: [basename(staging)] });
+    await relaunch({ execPath: helper, args: [basename(staging)] });
   } catch (error) {
     await rm(staging, { recursive: true, force: true });
     throw error;
