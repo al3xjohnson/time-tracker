@@ -13,11 +13,11 @@ export type Settings = { seconds: boolean; shortcuts: boolean; connector: boolea
 export type Data = { projects: Project[]; entries: Entry[]; settings: Settings; since?: number };
 export type Proposal = {
   id: string;
-  projectId: number;
   source: 'Local MCP' | 'Desktop helper';
-  op: 'start' | 'stop';
   expires: number;
-};
+} & (
+  { op: 'start' | 'stop'; projectId: number } | { op: 'create'; name: string } | { op: 'import' | 'export' }
+);
 export type State = Data & { revision: number; pending: Proposal | null };
 export type StateUpdate = State | (Pick<State, 'revision' | 'pending'> & { changed: Entry[] });
 // The main process and both windows apply the same committed timer rows.
@@ -36,7 +36,7 @@ export function receiveUpdate(state: State, update: StateUpdate): State | undefi
   return { ...state, revision, pending, entries: mergeTimers(state.entries, changed) };
 }
 export type Setup = { mcp: string; helper: string; prompt: string; path: string };
-export type BackupKind = 'auto' | 'manual' | 'safety';
+export type BackupKind = 'auto' | 'manual' | 'safety' | 'import';
 export type BackupItem = { file: string; created: number; kind: BackupKind; size: number };
 export type BackupStatus = { items: BackupItem[]; warning: string };
 export type RestorePreview = {
@@ -52,12 +52,24 @@ export type BackupTask =
   | { kind: 'preview'; file: string }
   | { kind: 'restore'; token: string; resume: boolean };
 export type BackupReply = {
+  transfer?: TransferCounts;
   status?: BackupStatus;
   preview?: RestorePreview;
   error?: string;
   restored?: boolean;
 };
+export type TransferCounts = { projects: number; sessions: number; skipped: number };
+export type TransferResult = { counts?: TransferCounts; error?: string; canceled?: boolean };
+export type UpdateStatus = {
+  current: string;
+  latest?: string;
+  error?: string;
+  stage: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'opened' | 'error';
+};
 export type Bridge = {
+  updates: (op: 'status' | 'check' | 'install') => Promise<UpdateStatus>;
+  onUpdate: (listener: (status: UpdateStatus) => void) => () => void;
+  transfer: (op: 'import' | 'export') => Promise<TransferResult>;
   get: () => Promise<State>;
   history: (day: number, revision: number) => Promise<Entry[]>;
   setup: () => Promise<Setup>;
@@ -122,6 +134,9 @@ export const toolSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('report'), period: z.enum(['today', 'week']) }),
   z.strictObject({ op: z.literal('start'), id }),
   z.strictObject({ op: z.literal('stop'), id }),
+  z.strictObject({ op: z.literal('create'), name: projectFields.name }),
+  z.strictObject({ op: z.literal('import') }),
+  z.strictObject({ op: z.literal('export') }),
 ]);
 export type Tool = z.infer<typeof toolSchema>;
 export function ordered(projects: Project[]) {

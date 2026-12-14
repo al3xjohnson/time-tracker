@@ -19,7 +19,7 @@ export async function desktopWindows(app) {
   return { main, tray };
 }
 export async function openDesktop(home, exe = process.argv[2], { useProfile = false } = {}) {
-  const env = { ...process.env, TANDEM_DATA_DIR: home };
+  const env = { ...process.env, TANDEM_DATA_DIR: home, TANDEM_NO_UPDATE_CHECK: '1' };
   if (useProfile) delete env.TANDEM_DATA_DIR;
   delete env.ELECTRON_RUN_AS_NODE;
   const app = await electron.launch({

@@ -5,7 +5,8 @@ import { createConnection } from 'node:net';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import type { Tool } from './model';
+import { projectFields, type Tool } from './model';
+import { version } from '../package.json';
 
 const dataDir =
   process.env.TANDEM_DATA_DIR ||
@@ -35,7 +36,7 @@ function request(input: Tool, signal?: AbortSignal): Promise<unknown> {
       signal?.removeEventListener('abort', abort);
       reject(Error('Tandem closed the connection.'));
     });
-    socket.setTimeout(49000, abort);
+    socket.setTimeout(input.op === 'import' || input.op === 'export' ? 180000 : 49000, abort);
     if (signal?.aborted) {
       abort();
       return;
@@ -70,7 +71,7 @@ async function invoke(input: Tool, signal: AbortSignal) {
   }
 }
 async function mcp() {
-  const server = new McpServer({ name: 'tandem', version: '0.3.0' });
+  const server = new McpServer({ name: 'tandem', version });
   const read = { readOnlyHint: true, openWorldHint: false };
   server.registerTool(
     'list_projects',
@@ -91,6 +92,26 @@ async function mcp() {
     },
     ({ period }, ctx) => invoke({ op: 'report', period }, ctx.signal),
   );
+  server.registerTool(
+    'create_project',
+    {
+      description: 'Ask to create one stopped project. Start its timer separately after approval.',
+      inputSchema: { name: projectFields.name },
+      annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    ({ name }, ctx) => invoke({ op: 'create', name }, ctx.signal),
+  );
+  for (const op of ['import', 'export'] as const) {
+    server.registerTool(
+      op + '_csv',
+      {
+        description: `Ask to ${op} projects and time entries. The user selects the file locally. Returns counts only.`,
+        inputSchema: {},
+        annotations: { readOnlyHint: false, openWorldHint: false },
+      },
+      (_, ctx) => invoke({ op }, ctx.signal),
+    );
+  }
   for (const op of ['start', 'stop'] as const) {
     server.registerTool(
       op + '_timer',
@@ -108,12 +129,17 @@ async function main() {
   const [op, arg, ...extra] = process.argv.slice(2);
   if (op === 'mcp' && !arg) return mcp();
   let input: Tool;
-  if (!arg && (op === 'projects' || op === 'status')) input = { op };
+  if (arg === undefined && (op === 'projects' || op === 'status' || op === 'import' || op === 'export'))
+    input = { op };
+  else if (op === 'create' && arg) input = { op, name: projectFields.name.parse(arg) };
   else if (op === 'report' && ['today', 'week'].includes(arg))
     input = { op, period: arg as 'today' | 'week' };
   else if ((op === 'start' || op === 'stop') && /^[1-9]\d*$/.test(arg) && Number.isSafeInteger(Number(arg)))
     input = { op, id: Number(arg) };
-  else throw Error('Usage: tandem projects | status | report today | report week | start ID | stop ID | mcp');
+  else
+    throw Error(
+      'Usage: tandem projects | status | report today | report week | create "Name" | start ID | stop ID | import | export | mcp',
+    );
   if (extra.length) throw Error('Unexpected arguments.');
   console.log(JSON.stringify(await request(input)));
 }

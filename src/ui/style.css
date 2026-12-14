@@ -619,6 +619,9 @@
   .setting .stack {
     max-width: 430px;
   }
+  .setting > .row {
+    flex-shrink: 0;
+  }
   .setting strong {
     font-size: 14px;
   }
@@ -1794,6 +1797,7 @@ select {
     background: var(--tint);
     color: var(--brand);
   }
+  .backup-entry .tile.import,
   .backup-entry .tile.safety {
     background: color-mix(in srgb, var(--good) 10%, var(--paper));
     color: var(--good);

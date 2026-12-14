@@ -25,6 +25,7 @@ import {
   type Project,
   type Bridge,
   type State,
+  type UpdateStatus,
   type Action,
   type Setup,
   dayStart,
@@ -54,6 +55,7 @@ export type Editor =
   | { kind: 'stopAll' }
   | { kind: 'delete'; id: number };
 export type UI = {
+  update?: UpdateStatus;
   state: State;
   now: number;
   setup: Setup;

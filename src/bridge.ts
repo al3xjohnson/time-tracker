@@ -77,6 +77,8 @@ export class LocalBridge {
         const msg = JSON.parse(buffer);
         if (msg.token !== token || !['Local MCP', 'Desktop helper'].includes(msg.source))
           throw Error('Unauthorized.');
+        // After the 45-second request, the user may still be choosing a file in a native dialog.
+        if (msg.input?.op === 'import' || msg.input?.op === 'export') socket.setTimeout(181000);
         const result = await this.service.tool(msg.source, msg.input, controller.signal);
         finish({ result });
       } catch (e) {

@@ -2,12 +2,14 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { join } from 'node:path';
 import { Tracker } from './store';
 import { Backups } from './backups';
+import { TransferFiles } from './transfer-files';
 import type { BackupReply, Data } from './model';
 import type { BackupJob, Request } from './backup-client';
 
 const dir: string = workerData;
 const store = new Tracker(join(dir, 'tandem.sqlite'));
 const backups = new Backups(dir, store);
+const transfers = new TransferFiles(store, backups);
 try {
   backups.clearInterrupted();
 } catch {
@@ -23,6 +25,16 @@ function check() {
 }
 function execute(job: BackupJob): BackupReply {
   switch (job.kind) {
+    case 'csv-write':
+      return { transfer: transfers.write(job.file) };
+    case 'csv-read':
+      return { transfer: transfers.prepare(job.file) };
+    case 'csv-commit':
+      cache = undefined;
+      return { transfer: transfers.commit() };
+    case 'csv-cancel':
+      transfers.cancel();
+      return {};
     case 'list':
       return { status: backups.status() };
     case 'automatic':

@@ -6,15 +6,15 @@ Run `npm run test:all` after the [development setup](README.md#build-and-verify)
 
 | Command | Checks |
 | --- | --- |
-| `npm run check` | TypeScript and 26 tests. These exercise timer updates, overlap decisions, reports, time zones, persistence, permission checks, retention, restore, rollback and recovery. |
-| `npm run desktop:test` | Builds the app and drives it with Playwright. Includes timer and tray interactions, control layout, editing, a real local MCP stdio client, restarts, undo after restore and a real 30-second backup cycle. The file picker is simulated. |
+| `npm run check` | TypeScript and 31 tests. These exercise timer updates, overlap decisions, reports, time zones, persistence, permission checks, retention, restore, rollback, recovery, CSV merges, project approvals, update signatures, checksums and oversized or invalid downloads. |
+| `npm run desktop:test` | Builds the app and drives it with Playwright. Includes timer and tray interactions, control layout, editing, a real local MCP stdio client, restarts, undo after restore and a real 30-second backup cycle. Checks project creation and CSV transfers via MCP and the helper, including live UI updates. Native file dialogs and an invalid update response are simulated. |
 | `npm run test:crash` | Terminates the Electron test process after a committed change. Reopens the same profile and checks the running timer, new project and manual backup. |
 | `npm run test:visual` | Compares eight fixture screenshots of the built renderer. Includes the overlap decision, mini timer, timeline, reports, backups, restore and narrow dark mode. |
 | `npm run test:performance` | Creates 100,000 sessions over 2,000 days, exercises timer writes during backup, reads and edits old entries, and checks a historical weekly report against SQLite. |
 
 The individual renderer, crash and performance commands use existing build files. Run `npm run build` first when testing source edits. Each of `tests/desktop.mjs`, `tests/desktop-crash.mjs` and `tests/performance.mjs` also accepts a packaged executable as its first argument. Run the performance test with `node --import tsx`.
 
-Coverage gates require 95% lines, 85% branches and 95% functions across the core modules loaded by the Node tests. In the local 0.3.0 run, coverage was 98.05% lines, 91.39% branches and 99.23% functions for the model, storage, service, backup and recovery modules. Those percentages exclude the renderer, Electron entry points, worker messaging, native installers and connectors. Desktop tests exercise those paths separately.
+Coverage gates require 95% lines, 85% branches and 95% functions across the core modules loaded by the Node tests. In the local 0.4.0 run, coverage was 98.69% lines, 93.66% branches and 99.01% functions for the model, storage, service, backup, recovery, CSV and update modules. Those percentages exclude the renderer, Electron entry points, worker messaging, native installers and connectors. Desktop tests exercise those paths separately.
 
 [Forced shutdown tests](tests/reliability.test.ts) also interrupt dedicated child processes immediately after a timer commit, after writing an unfinished snapshot and inside an uncommitted restore. They check that committed data survives, the incomplete restore rolls back, unrelated files are untouched and the last verified copy is readable. These are process crashes. Physical media failure and power loss have different failure modes.
 
@@ -44,7 +44,7 @@ GitHub's macOS 15 runner renders some text and icon edges differently from the l
 
 ## CI and native installation
 
-[The GitHub Actions workflow](.github/workflows/desktop.yml) runs on pushes, pull requests and manual dispatches in the [private repository](https://github.com/al3xjohnson/time-tracker/actions/workflows/desktop.yml). It builds the installers once on macOS, runs the screenshot comparisons and verifies the Windows packages. It passes test installers to the native runners as one-day artifacts. Failure screenshots use only the renderer fixture. No release is published.
+[The GitHub Actions workflow](.github/workflows/desktop.yml) runs on pushes, pull requests and manual dispatches in the [public repository](https://github.com/al3xjohnson/time-tracker/actions/workflows/desktop.yml). It builds the installers once on macOS, runs the screenshot comparisons and verifies the Windows packages. It passes test installers to the native runners as one-day artifacts. Failure screenshots use only the renderer fixture. Publishing a signed update is a [separate step](README.md#publish-a-tested-update) after CI succeeds.
 
 - Apple silicon and Intel Mac jobs check the disk image, copy the app to a temporary Applications folder, verify the signatures and architectures and exercise it. CI tests same-version replacement. Pass two different app bundles to `node tests/mac-upgrade.mjs` for an upgrade across releases.
 - Windows x64 and ARM64 jobs use the real silent installer and test the installed executable. They check shortcuts, the uninstall registry entry, repair, removal, reinstall and retention of data and backups. They also run the desktop, crash and performance suites. The Windows test uses a disposable OS account and refuses an existing installation or profile. The default tests replace the current build. Set `TANDEM_PREVIOUS_SETUP` to a trusted older installer with backup support to test a cross-version upgrade.

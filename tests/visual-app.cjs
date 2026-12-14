@@ -43,6 +43,7 @@ const status = {
   warning: '',
 };
 ipcMain.handle('snapshot', () => state);
+ipcMain.handle('updates', () => ({ current: '0.4.0', stage: 'idle' }));
 // Reproduce the ordering seen on Windows. Hold the first acknowledgement
 // until the renderer sends its next action against the committed revision.
 let acknowledge;

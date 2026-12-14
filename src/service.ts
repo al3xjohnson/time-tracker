@@ -18,6 +18,7 @@ import {
 
 type Pending = {
   request: Proposal;
+  signal: AbortSignal;
   resolve: (result: unknown) => void;
   reject: (e: Error) => void;
   cleanup: () => void;
@@ -30,6 +31,7 @@ export class Service {
     private store: Tracker,
     private onChange: (s: State, changed?: Entry[]) => void,
     private timeout = 45000,
+    private transfer?: (op: 'import' | 'export', signal: AbortSignal) => Promise<unknown>,
   ) {
     this.data = store.current();
   }
@@ -90,17 +92,36 @@ export class Service {
         this.publish();
         return;
       }
-      const { op, projectId: id } = p.request;
+      const { op } = p.request;
       const needsChoice = op === 'start' && this.data.entries.some((e) => e.end === null);
       if (needsChoice !== (a.decision !== 'allow')) throw Error('Choose a timer action.');
-      changed = this.apply(
-        op === 'stop'
-          ? { kind: 'stop', id }
-          : { kind: 'start', id, mode: a.decision === 'allow' ? undefined : a.decision },
-      );
+      let result: unknown;
+      if (p.request.op === 'create') {
+        const count = this.data.projects.length;
+        changed = this.apply({
+          kind: 'create',
+          name: p.request.name,
+          color: count % 7,
+          icon: count % 8,
+          pinned: false,
+          start: false,
+        });
+        result = { projectId: this.data.projects.at(-1)!.id, created: true, running: false };
+      } else if ('projectId' in p.request) {
+        const id = p.request.projectId;
+        changed = this.apply(
+          op === 'stop'
+            ? { kind: 'stop', id }
+            : { kind: 'start', id, mode: a.decision === 'allow' ? undefined : a.decision },
+        );
+        result = { projectId: id, running: op === 'start', switched: a.decision === 'switch' };
+      } else {
+        const transfer = p.request.op;
+        result = Promise.resolve().then(() => this.transfer!(transfer, p.signal));
+      }
       this.pending = null;
       p.cleanup();
-      p.resolve({ projectId: id, running: op === 'start', switched: a.decision === 'switch' });
+      p.resolve(result);
     } else {
       changed = this.apply(a);
       this.cancel('Tandem changed while approval was pending. Request again.');
@@ -141,18 +162,22 @@ export class Service {
           .map((p) => ({ id: p.id, name: p.name, ms: s.totals.get(p.id) })),
       };
     }
-    if (!settings.control) throw Error('Timer changes are disabled in Tandem.');
-    const project = projectList.find((p) => p.id === a.id);
-    if (!project) throw Error('Unknown or archived project.');
-    if (project.running === (a.op === 'start'))
-      return { projectId: a.id, running: project.running, unchanged: true };
+    if (!settings.control) throw Error('Change requests are disabled in Tandem.');
+    if (a.op === 'start' || a.op === 'stop') {
+      const project = projectList.find((p) => p.id === a.id);
+      if (!project) throw Error('Unknown or archived project.');
+      if (project.running === (a.op === 'start'))
+        return { projectId: a.id, running: project.running, unchanged: true };
+    } else if (a.op === 'create') {
+      if (projects.some((p) => p.name.toLowerCase() === a.name.toLowerCase()))
+        throw Error('This project name is already in use. Check archived projects too.');
+    } else if (!this.transfer) throw Error('File transfer is unavailable.');
     if (this.pending) throw Error('Another request is waiting for approval.');
     if (signal.aborted) throw Error('Client disconnected.');
-    const request = {
+    const request: Proposal = {
       id: randomUUID(),
       source,
-      projectId: a.id,
-      op: a.op,
+      ...('id' in a ? { op: a.op, projectId: a.id } : a),
       expires: Date.now() + this.timeout,
     };
     return new Promise((resolve, reject) => {
@@ -165,6 +190,7 @@ export class Service {
       signal.addEventListener('abort', abort, { once: true });
       this.pending = {
         request,
+        signal,
         resolve,
         reject,
         cleanup: () => {

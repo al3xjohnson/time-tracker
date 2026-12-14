@@ -2,28 +2,34 @@
 
 Track several projects at once from a desktop window or the system tray. Each project has its own Start and Stop buttons. The app starts empty and saves changes on this computer. The screenshots below use test data.
 
-## Install Tandem 0.3.0
+## Install Tandem 0.4.0
 
 SQLite, the runtime, local backups and connector are included. Tracking works offline. You only need one file for your computer.
 
-Open a successful [Tandem desktop run](https://github.com/al3xjohnson/time-tracker/actions/workflows/desktop.yml) and download **setup** for Windows or **disk-image** for macOS under **Artifacts**. Extract the archive to get the installer and its SHA-256 checksum. These private artifacts expire after one day. [Local builds](#build-and-verify) write the installers and portable ZIPs to `release/`.
+Get the installer from [GitHub Releases](https://github.com/al3xjohnson/time-tracker/releases/latest). Anyone with the link can download it. The release also includes SHA-256 checksums and a signed update manifest.
 
 | Computer | Installer | Installation |
 | --- | --- | --- |
-| Windows x64 or ARM64 | `Tandem-Setup.exe` | Run Setup. It selects the processor architecture, installs for your Windows account and creates Start menu and desktop shortcuts. |
-| Mac with Apple silicon or Intel | `Tandem.dmg` | Open the disk image, drag Tandem to Applications, eject the image and launch Tandem from Applications. |
+| Windows x64 or ARM64 | [Download for Windows](https://github.com/al3xjohnson/time-tracker/releases/latest/download/Tandem-Setup.exe) | Run Setup. It selects the processor architecture, installs for your Windows account and creates Start menu and desktop shortcuts. |
+| Mac with Apple silicon or Intel | [Download for Mac](https://github.com/al3xjohnson/time-tracker/releases/latest/download/Tandem.dmg) | Open the disk image, drag Tandem to Applications, eject the image and launch Tandem from Applications. |
 
-**These are local test builds.** The Windows installer, uninstaller and both installed executables use a self-signed test certificate. The Mac app and disk image are ad hoc signed and have no Apple notarization. Windows or macOS may warn or block launch. No test certificate is added to the computer’s trust settings. For local builds, `release/SHA256SUMS.txt` lists the checksums of the installers and ZIPs.
+**These are test builds.** The Windows installer, uninstaller and both installed executables use a self-signed test certificate. The Mac app and disk image are ad hoc signed and have no Apple notarization. Windows or macOS may warn or block launch. No test certificate is added to the computer’s trust settings. For local builds, `release/SHA256SUMS.txt` lists the checksums of the installers and ZIPs.
 
 ### Upgrade or remove the app
+
+Starting with 0.4.0, the installed app checks GitHub Releases 30 seconds after launch and every six hours while open. **Settings → Check for updates** checks immediately. GitHub receives a download request. Tandem never includes projects, notes or time entries in update checks. If offline, you can keep tracking.
+
+When a signed update is available, look for the badge beside **Settings** or a desktop notification if your system allows it. Choose **Install update** and confirm. Tandem verifies the signed manifest and installer checksum, opens Setup or the disk image and quits. Finish Setup on Windows or drag Tandem into Applications and choose **Replace** on Mac. Running timers keep counting.
+
+If you have an earlier version or prefer a manual upgrade, follow these steps.
 
 1. Quit Tandem from its tray or menu bar icon and close any running connector clients. Closing the main window alone leaves the app running.
 2. Run the new Windows installer, or drag the new Mac app into Applications and choose **Replace**. If moving from a ZIP, start the installed copy from the Start menu or Applications. Keep using the same OS account to access your existing data.
 3. Projects, running timers, preferences and backups stay in the [local data directory](#storage-and-access). If the path to the app changed, copy fresh instructions or MCP configuration from **Grok Bot & MCP**.
 
-On Windows, open **Settings → Apps → Installed apps → Tandem → Uninstall**. On macOS, move Tandem from Applications to the Trash. Both leave your local data and backups in place. Updates are installed manually. Tandem has no hosted update service.
+On Windows, open **Settings → Apps → Installed apps → Tandem → Uninstall**. On macOS, move Tandem from Applications to the Trash. Both leave your local data and backups in place.
 
-### Portable ZIPs
+### Portable ZIPs for local builds
 
 | Computer | Package |
 | --- | --- |
@@ -66,11 +72,25 @@ Tandem verifies the backup again and saves a **Before restore** copy of your cur
 
 [Backup list](screenshots/backups.png) · [Restore preview](screenshots/restore.png)
 
+## Move projects and entries with CSV
+
+**Settings → Export CSV** saves all projects, including archived and empty ones, and their time entries. It includes notes. Running sessions export through the time of export. The file uses UTF-8, quoted fields and UTC timestamps. Protect it like a backup.
+
+**Settings → Import CSV** lets you pick a file up to 64 MB and review counts before merging. Tandem matches projects by name, preserves existing settings, skips duplicate entries and imports sessions as stopped. It rejects invalid dates, future entries and conflicts within a project. A failed import leaves the history intact. To undo a merge, open **Manage backups** and restore the **Before import** copy. Use a full backup to move preferences and active timers.
+
+For a project list, use only the `Project` column. For time entries include both `Start` and `End` in ISO 8601 with a time zone. Blank dates and notes add a project without any time. Optional columns are `Note`, `Color` (0–6), `Icon` (0–7), `Pinned`, `Archived` and `Running` (flags use 0 or 1). Example file
+
+```csv
+Project,Start,End,Note
+Planning,2026-01-08T09:00:00-06:00,2026-01-08T09:30:00-06:00,Review
+Research,,,
+```
+
 ## Connect Grok Bot
 
 1. Start Tandem on the computer you want to track. Open **Grok Bot & MCP** and turn on **Local access**. Select **Test local helper**. This runs the packaged command locally and displays the running timer count. It does not contact Grok.
 2. Choose **Copy Grok instructions** and paste the text into the Grok Bot desktop conversation you want to use. Review the local execution request on that machine. Grok Bot documents [per-command approval for local execution](https://docs.grok.com/grok-bot/approvals-security-and-privacy). Use **Ask every time** and review the command and destination. The instruction includes your app path. Results returned to Grok Bot leave your computer.
-3. Try “Which projects are running?” or “How much time did I spend on each project this week?” To allow timer requests, enable **Request timer changes** in Tandem, then ask Grok Bot to start or stop a named project. Tandem asks for approval. If another timer is running, the same overlap choices appear.
+3. Try “Which projects are running?” or “How much time did I spend on each project this week?” Enable **Allow requests** to ask Grok to create a project, start or stop its timer, or import or export CSV. Approve each request in Tandem. New projects start stopped. If another timer is running, the same overlap choices appear. Changes appear immediately in the main window and tray. You choose the CSV file locally. The helper receives counts only.
 4. If you move the app or switch computers, copy fresh instructions from the destination. To revoke access, switch off **Local access**. This also turns off change requests.
 
 Grok Bot runs [custom MCP command servers on its cloud computer](https://docs.grok.com/grok-bot/mcp). Tandem uses Grok Bot's separate local command capability. A bot restricted to its cloud computer cannot reach the desktop helper. If execution is unavailable, check the local computer policy. Tandem does not create a tunnel, web endpoint or remote account.
@@ -86,6 +106,9 @@ Enable **Local access** and click **Copy MCP config**. Add the `tandem` server t
 | `list_projects` | `projects` | Active project names, IDs and timer status |
 | `running_timers` | `status` | Running projects and UTC start times |
 | `time_report` with `period` set to `today` or `week` | `report today` or `report week` | Local period, elapsed milliseconds, project milliseconds and per-project totals |
+| `create_project` with `name` | `create "Project name"` | New project ID and stopped status after approval |
+| `export_csv` | `export` | Counts after you choose a destination or a cancellation result |
+| `import_csv` | `import` | Counts after local review or a cancellation result |
 | `start_timer` with numeric `projectId` | `start ID` | Result of the approved start or an unchanged status |
 | `stop_timer` with numeric `projectId` | `stop ID` | Result of the approved stop or an unchanged status |
 
@@ -128,4 +151,16 @@ For local builds, the Windows script creates a one-time test key and discards it
 
 Run `node tests/windows-package.mjs <verification-directory>` with the directory printed after the Windows build. To test a Mac replacement, run `node tests/mac-upgrade.mjs <previous.app> <new.app>` with paths to two app bundles. Both tests use temporary directories.
 
-The 0.3.0 app copied from the disk image passed desktop tests on Apple silicon, including the tray, backups, restore, local helper and an MCP stdio client. Upgrading from 0.2.0 and reinstalling preserved the test records and every backup byte. Windows payloads and test signatures were verified after extraction. For native Windows and Intel Mac results, check the [workflow runs](https://github.com/al3xjohnson/time-tracker/actions/workflows/desktop.yml) for your commit. CI exercises a local MCP client. Live Grok Bot access needs separate verification. See the [test guide and measurements](TESTING.md) for what runs locally and in CI.
+Check the [workflow runs](https://github.com/al3xjohnson/time-tracker/actions/workflows/desktop.yml) for results on Windows x64 and ARM64, Apple silicon and Intel Macs. CI exercises a local MCP client. Live Grok Bot access needs separate verification. See the [test guide and measurements](TESTING.md).
+
+### Publish a tested update
+
+Increment the numeric app version and commit the package files. A push runs CI. To make that version available to users, run the following from the trusted publishing checkout at the successful main commit, using GitHub CLI with release access. Replace `RUN_ID` with the Actions run number from the end of its URL. Use the run within one day while the installer artifacts are available.
+
+```sh
+npm run release:publish -- RUN_ID --publish
+```
+
+The publisher checks the run and commit, downloads the two CI artifacts into a new folder under `release/`, verifies their SHA-256 checksums, and signs the update manifest. It tags the tested commit and attaches only the installers, checksums and manifest to the main repository's release. Use `--prepare` in place of `--publish` for a local rehearsal.
+
+Keep the publisher's Ed25519 key at `.publisher/updates-private.pem` outside version control and save a secure offline copy. Only the public key from `src/update-key.json` ships with the app. Losing the private key prevents existing installations from verifying new updates. The update signature is independent of Windows publisher trust and Apple notarization.

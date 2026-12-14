@@ -13,7 +13,12 @@ import type { BackupKind, BackupStatus, BackupTask, RestorePreview } from '../mo
 import { api, Heading, running, type UI } from './shared';
 import { Dialog } from './Dialogs';
 
-const labels: Record<BackupKind, string> = { auto: 'Automatic', manual: 'Manual', safety: 'Before restore' };
+const labels: Record<BackupKind, string> = {
+  auto: 'Automatic',
+  manual: 'Manual',
+  safety: 'Before restore',
+  import: 'Before import',
+};
 const format = new Intl.DateTimeFormat(undefined, {
   year: 'numeric',
   month: 'short',
@@ -143,7 +148,12 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
         </div>
       )}
       {status.items.map((item) => {
-        const Icon = item.kind === 'auto' ? History : item.kind === 'safety' ? ShieldCheck : DatabaseBackup;
+        const Icon =
+          item.kind === 'auto'
+            ? History
+            : item.kind === 'safety' || item.kind === 'import'
+              ? ShieldCheck
+              : DatabaseBackup;
         return (
           <div className="entry backup-entry" key={item.file}>
             <span className={'tile ' + item.kind}>

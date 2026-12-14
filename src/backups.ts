@@ -24,7 +24,7 @@ import {
 } from './model';
 import { Tracker } from './store';
 
-const filePattern = /^Tandem-(\d{13})-(auto|manual|safety)-[a-f0-9]{8}\.sqlite$/;
+const filePattern = /^Tandem-(\d{13})-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite$/;
 const version = 1;
 const hour = 3600000;
 const id = z.number().int().positive();
@@ -95,7 +95,7 @@ export function readBackup(file: string) {
     const rows = db.prepare('SELECT version,created,kind,checksum FROM tandem_backup').all();
     if (rows.length !== 1 || rows[0].version !== version) throw Error(invalid);
     const created = instant.parse(rows[0].created);
-    const kind = z.enum(['auto', 'manual', 'safety']).parse(rows[0].kind);
+    const kind = z.enum(['auto', 'manual', 'safety', 'import']).parse(rows[0].kind);
     const data = Tracker.readData(db);
     if (rows[0].checksum !== fingerprint(data, created, kind)) throw Error(invalid);
     validateRows(data);
@@ -146,7 +146,7 @@ export class Backups {
     for (const file of readdirSync(this.folder)) {
       // Only a newly started single-instance backup worker calls this.
       if (
-        /^\.Tandem-\d{13}-(auto|manual|safety)-[a-f0-9]{8}\.sqlite\.partial(?:-journal|-wal|-shm)?$/.test(
+        /^\.Tandem-\d{13}-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite\.partial(?:-journal|-wal|-shm)?$/.test(
           file,
         )
       ) {

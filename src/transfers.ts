@@ -1,0 +1,127 @@
+import { parse } from 'csv-parse/sync';
+import { stringify } from 'csv-stringify/sync';
+import { z } from 'zod';
+import { projectFields, type Data, type Project, type Entry } from './model';
+
+type NewProject = Omit<Project, 'id'>;
+type Session = Pick<Entry, 'start' | 'note'> & { project: string; end: number };
+export type ImportPlan = { projects: NewProject[]; entries: Session[]; skipped: number };
+const fields = ['Project', 'Start', 'End', 'Note', 'Color', 'Icon', 'Pinned', 'Archived', 'Running'];
+const dangerous = /^(?:['\t\r\n]|\s*[=+@-])/;
+const safeCell = (text: string) => (dangerous.test(text) ? "'" + text : text);
+const readCell = (text: string) =>
+  text.startsWith("'") && dangerous.test(text.slice(1)) ? text.slice(1) : text;
+// Match SQLite NOCASE for existing project names.
+const key = (name: string) => name.replace(/[A-Z]/g, (c) => c.toLowerCase());
+const iso = (n: number) => new Date(n).toISOString();
+export function exportCSV(data: Data, now: number) {
+  const projects = new Map(data.projects.map((p) => [p.id, p]));
+  const seen = new Set<number>();
+  const row = (p: Project, e?: Entry) => [
+    safeCell(p.name),
+    e ? iso(e.start) : '',
+    e ? iso(e.end ?? Math.max(now, e.start)) : '',
+    safeCell(e?.note ?? ''),
+    p.color,
+    p.icon,
+    +p.pinned,
+    +p.archived,
+    +(e?.end === null),
+  ];
+  const rows = data.entries.map((e) => {
+    seen.add(e.projectId);
+    return row(projects.get(e.projectId)!, e);
+  });
+  for (const p of data.projects) if (!seen.has(p.id)) rows.push(row(p));
+  return stringify([fields, ...rows], { bom: true, record_delimiter: 'windows', quoted_string: true });
+}
+
+const timestamp = z.iso.datetime({ offset: true });
+export function planImport(text: string, data: Data, now: number): ImportPlan {
+  let rows: string[][];
+  try {
+    rows = parse(text, { bom: true, skip_empty_lines: true, max_record_size: 8192 });
+  } catch {
+    throw Error('Malformed CSV. Check quotes and column counts.');
+  }
+  const headers = rows.shift()?.map((s) => s.trim().toLowerCase()) ?? [];
+  if (
+    !headers.includes('project') ||
+    new Set(headers).size !== headers.length ||
+    headers.some((h) => !fields.some((f) => f.toLowerCase() === h)) ||
+    headers.includes('start') !== headers.includes('end')
+  )
+    throw Error('Use a Project column and, for time entries, both Start and End. See the Tandem CSV format.');
+  const plan: ImportPlan = { projects: [], entries: [], skipped: 0 };
+  const names = new Map(data.projects.map((p) => [key(p.name), p.name]));
+  const byId = new Map(data.projects.map((p) => [p.id, key(p.name)]));
+  const intervals = new Map<string, { start: number; end: number; note: string; imported: boolean }[]>();
+  const active = new Map<string, Entry>();
+  function add(name: string, start: number, end: number, note: string, imported: boolean) {
+    const list = intervals.get(name) ?? [];
+    list.push({ start, end, note, imported });
+    intervals.set(name, list);
+  }
+  for (const e of data.entries) {
+    const name = byId.get(e.projectId)!;
+    add(name, e.start, e.end ?? Infinity, e.note, false);
+    if (e.end === null) active.set(name, e);
+  }
+  for (const [i, row] of rows.entries()) {
+    const cell = (name: string) => row[headers.indexOf(name)] ?? '';
+    const bad = () =>
+      Error('Invalid CSV record ' + (i + 1) + '. Check the project, dates, note and project settings.');
+    const name = projectFields.name.safeParse(readCell(cell('project')));
+    if (!name.success) throw bad();
+    const k = key(name.data);
+    if (!names.has(k)) {
+      const options = z.object(projectFields).safeParse({
+        name: name.data,
+        color: Number(cell('color')),
+        icon: Number(cell('icon')),
+        pinned: cell('pinned') === '1',
+      });
+      if (!options.success || !/^[01]?$/.test(cell('pinned')) || !/^[01]?$/.test(cell('archived')))
+        throw bad();
+      plan.projects.push({ ...options.data, archived: cell('archived') === '1' });
+      names.set(k, name.data);
+    }
+    const from = cell('start'),
+      to = cell('end'),
+      note = readCell(cell('note'));
+    if (!from && !to && !note) continue;
+    if (!timestamp.safeParse(from).success || !timestamp.safeParse(to).success || note.length > 500)
+      throw bad();
+    const start = Date.parse(from),
+      end = Date.parse(to);
+    if (!(start >= 0 && start <= end && end <= now)) throw bad();
+    const live = active.get(k);
+    if (cell('running') === '1' && live?.start === start && live.note === note) {
+      plan.skipped++;
+      continue;
+    }
+    add(k, start, end, note, true);
+  }
+  for (const [name, list] of intervals) {
+    list.sort((a, b) => a.start - b.start || a.end - b.end || Number(a.imported) - Number(b.imported));
+    let prev: (typeof list)[number] | undefined;
+    for (const item of list) {
+      if (
+        item.imported &&
+        prev &&
+        prev.start === item.start &&
+        prev.end === item.end &&
+        prev.note === item.note
+      ) {
+        plan.skipped++;
+        continue;
+      }
+      if (prev && item.start < prev.end)
+        throw Error('Overlapping sessions in ' + names.get(name) + '. Check running timers and CSV dates.');
+      if (item.imported)
+        plan.entries.push({ project: names.get(name)!, start: item.start, end: item.end, note: item.note });
+      prev = item;
+    }
+  }
+  return plan;
+}

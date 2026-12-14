@@ -375,10 +375,60 @@ function Switch({
 }
 export function Settings({ ui }: { ui: UI }) {
   const [backups, setBackups] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  async function transfer(op: 'import' | 'export') {
+    setBusy(true);
+    setMessage('');
+    try {
+      const { counts, error } = await api.transfer(op);
+      if (error) setMessage(error);
+      else if (counts)
+        setMessage(
+          `${op === 'import' ? 'Imported' : 'Exported'} • ${counts.projects} projects, ${counts.sessions} sessions` +
+            (counts.skipped ? ' • ' + counts.skipped + ' duplicates skipped' : ''),
+        );
+    } catch {
+      setMessage('Could not complete CSV transfer.');
+    } finally {
+      setBusy(false);
+    }
+  }
   if (backups) return <BackupSettings ui={ui} back={() => setBackups(false)} />;
+  const update = ui.update;
+  const pending = update?.stage === 'checking' || update?.stage === 'downloading';
   return (
     <>
       <Heading title="Settings" />
+      {update && (
+        <Setting
+          label={'Tandem ' + update.current}
+          sub={
+            update.error ??
+            (update.stage === 'downloading'
+              ? 'Downloading and verifying the installer…'
+              : update.latest
+                ? 'Version ' + update.latest + ' is ready. Your projects and backups stay on this computer.'
+                : update.stage === 'current'
+                  ? 'You have the latest version.'
+                  : 'Checks GitHub for updates automatically. No time entries are sent.')
+          }
+        >
+          <button
+            className={update.latest ? 'primary' : 'outline'}
+            disabled={pending}
+            onClick={() => void api.updates(update.latest ? 'install' : 'check')}
+          >
+            {update.stage === 'checking'
+              ? 'Checking…'
+              : update.stage === 'downloading'
+                ? 'Downloading…'
+                : update.latest
+                  ? 'Install update'
+                  : 'Check for updates'}
+          </button>
+        </Setting>
+      )}
       <Setting label="Show seconds" sub="Show seconds on project timers and in history.">
         <Switch ui={ui} k="seconds" label="Show seconds" />
       </Setting>
@@ -388,7 +438,10 @@ export function Settings({ ui }: { ui: UI }) {
       >
         <Switch ui={ui} k="shortcuts" label="Number shortcuts" />
       </Setting>
-      <Setting label="Grok Bot & MCP" sub="Set up local access and approval for timer changes.">
+      <Setting
+        label="Grok Bot & MCP"
+        sub="Manage local access and approval for projects, timers and CSV files."
+      >
         <button className="outline" onClick={() => ui.go('bot')}>
           Open
           <ChevronRight />
@@ -403,6 +456,20 @@ export function Settings({ ui }: { ui: UI }) {
           <ChevronRight />
         </button>
       </Setting>
+      <Setting
+        label="Projects and time entries"
+        sub="CSV includes notes. Running sessions export up to now. Import adds stopped entries and skips duplicates."
+      >
+        <div className="row">
+          <button className="outline" disabled={busy} onClick={() => transfer('import')}>
+            Import CSV
+          </button>
+          <button className="outline" disabled={busy} onClick={() => transfer('export')}>
+            Export CSV
+          </button>
+        </div>
+      </Setting>
+      {message && <p role="status">{message}</p>}
       <Setting
         label="Local data"
         sub={'Sessions are saved on this computer in ' + ui.setup.path + '. Times follow your local clock.'}
@@ -482,10 +549,10 @@ export function Bot({ ui }: { ui: UI }) {
         <small>{settings.connector ? 'Allowed' : 'Off'}</small>
       </Setting>
       <Setting
-        label="Request timer changes"
-        sub="Review each start and stop in Tandem. Unanswered requests expire after 45 seconds."
+        label="Allow requests"
+        sub="Approve each project, timer change or CSV transfer in Tandem. Requests expire after 45 seconds."
       >
-        <Switch ui={ui} k="control" label="Request timer changes" disabled={!settings.connector} />
+        <Switch ui={ui} k="control" label="Allow requests" disabled={!settings.connector} />
       </Setting>
       <div className="try">
         <h3>Grok Bot</h3>

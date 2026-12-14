@@ -10,6 +10,7 @@ import {
   type Setup,
   type State,
   type StateUpdate,
+  type UpdateStatus,
   receiveUpdate,
   type Project,
   type StartAction,
@@ -59,6 +60,11 @@ function Sidebar({ ui }: { ui: UI }) {
               )}
               <span>{label}</span>
               {k === 'timers' && n > 0 && <b className="badge">{n}</b>}
+              {k === 'settings' && ui.update?.latest && (
+                <b className="badge" title="Update available">
+                  ↑
+                </b>
+              )}
             </button>
           );
         })}
@@ -89,6 +95,13 @@ const screens = {
 };
 function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [state, setState] = useState(initial);
+  const [update, setUpdate] = useState<UpdateStatus>();
+  useEffect(() => {
+    if (compact) return;
+    const off = api.onUpdate(setUpdate);
+    void api.updates('status').then(setUpdate);
+    return off;
+  }, []);
   const [page, setPage] = useState<Page>('timers');
   const [past, setPast] = useState<number | null>(null);
   const visibleClock =
@@ -166,7 +179,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       if (current?.kind === 'stopAll' || current?.kind === 'delete') return null;
       return current;
     });
-    setConflict(null);
+    setConflict((old) => (old?.revision === state.revision ? old : null));
     setError('');
   }, [state.revision, selected]);
   useEffect(() => {
@@ -263,6 +276,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     act({ kind: live(state, p) ? 'stop' : 'start', id: p.id });
   }
   const ui: UI = {
+    update,
     state: displayed,
     now,
     setup,
@@ -310,7 +324,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   });
   const Screen = screens[page];
   return (
-    <div className={'td ' + (compact ? 'tray' : 'list')}>
+    <div data-revision={state.revision} className={'td ' + (compact ? 'tray' : 'list')}>
       {compact ? (
         <Timers ui={ui} />
       ) : (

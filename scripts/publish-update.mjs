@@ -1,0 +1,95 @@
+// Invoke from the trusted publisher's checkout after a successful push build.
+import { execFileSync } from 'node:child_process';
+import { createHash, sign, verify } from 'node:crypto';
+import { createReadStream, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const repo = 'al3xjohnson/time-tracker';
+const [id, flag, ...other] = process.argv.slice(2);
+if (!/^\d+$/.test(id) || other.length || !['--prepare', '--publish'].includes(flag)) {
+  throw Error('Usage: npm run release:publish -- RUN_ID --prepare | --publish');
+}
+const run = (tool, ...args) =>
+  execFileSync(tool, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+const gh = (...args) => run('gh', ...args);
+const api = (path) => JSON.parse(gh('api', 'repos/' + repo + '/' + path));
+const head = run('git', 'rev-parse', 'HEAD');
+const fromCommit = (file) => JSON.parse(run('git', 'show', 'HEAD:' + file));
+const { version } = fromCommit('package.json');
+const { publicKey } = fromCommit('src/update-key.json');
+if (!/^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/.test(version))
+  throw Error('Use a numeric release version.');
+const build = api('actions/runs/' + id);
+if (
+  build.head_sha !== head ||
+  build.event !== 'push' ||
+  build.head_branch !== 'main' ||
+  build.path !== '.github/workflows/desktop.yml' ||
+  build.status !== 'completed' ||
+  build.conclusion !== 'success'
+) {
+  throw Error('Expected a passing Tandem desktop push run for this commit on main.');
+}
+function checkTarget() {
+  if (api('commits/main').sha !== head) throw Error('The checkout is no longer the head of main.');
+  if (api('git/matching-refs/tags/v' + version).some((ref) => ref.ref === 'refs/tags/v' + version))
+    throw Error('Version already tagged. Increase the version and run CI again.');
+}
+checkTarget();
+const key = readFileSync(resolve('.publisher', 'updates-private.pem'));
+mkdirSync('release', { recursive: true });
+const dir = mkdtempSync(join('release', 'CI-' + head.slice(0, 7) + '-'));
+console.log('Saving verified release files under', dir);
+const files = [];
+async function artifact(name, file) {
+  const path = join(dir, file);
+  gh('run', 'download', id, '--repo', repo, '--name', name, '--dir', dir);
+  const hash = createHash('sha256');
+  for await (const bytes of createReadStream(path)) hash.update(bytes);
+  const digest = hash.digest('hex');
+  if (readFileSync(path + '.sha256', 'utf8').trim() !== digest + '  ' + file)
+    throw Error('Checksum mismatch for ' + file);
+  files.push(path, path + '.sha256');
+  return digest;
+}
+const windows = await artifact('setup', 'Tandem-Setup.exe');
+const mac = await artifact('disk-image', 'Tandem.dmg');
+const payload = JSON.stringify({ version, windows, mac });
+const signature = sign(null, Buffer.from(payload), key).toString('base64');
+if (!verify(null, Buffer.from(payload), publicKey, Buffer.from(signature, 'base64')))
+  throw Error('Publisher key mismatch.');
+const manifest = join(dir, 'tandem-update.json');
+writeFileSync(manifest, JSON.stringify({ payload, signature }) + '\n', { flag: 'wx' });
+console.log(payload);
+if (flag === '--publish') {
+  checkTarget();
+  const notes = [
+    'Download **Tandem-Setup.exe** for Windows x64 or ARM64. On Intel and Apple silicon Macs, open **Tandem.dmg** and drag Tandem into Applications.',
+    'SQLite, local backups and the local connector are included. Quit Tandem before replacing an older version. Your profile stays on this computer.',
+    '**Test release.** Windows uses a self-signed test certificate. The Mac build is ad hoc signed and has no Apple notarization. Your operating system may warn or block installation.',
+    '[Instructions](https://github.com/' +
+      repo +
+      '/blob/' +
+      head +
+      '/README.md) · [Installer and performance tests](' +
+      build.html_url +
+      ')',
+  ].join('\n\n');
+  console.log(
+    gh(
+      'release',
+      'create',
+      'v' + version,
+      ...files,
+      manifest,
+      '--repo',
+      repo,
+      '--target',
+      head,
+      '--title',
+      'Tandem ' + version,
+      '--notes',
+      notes,
+    ),
+  );
+} else console.log('Prepared only. No release created.');

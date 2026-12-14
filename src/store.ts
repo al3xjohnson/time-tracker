@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import type { ImportPlan } from './transfers';
 import {
   type Action,
   type Choice,
@@ -94,6 +95,23 @@ export class Tracker {
   writeSnapshot(file: string) {
     // Include committed WAL pages without copying the live database or its sidecars.
     this.db.prepare('VACUUM INTO ?').run(file);
+  }
+  append(plan: ImportPlan) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const project = this.db.prepare(
+        'INSERT INTO projects(name,color,icon,pinned,archived) VALUES(?,?,?,?,?)',
+      );
+      for (const p of plan.projects) project.run(p.name, p.color, p.icon, +p.pinned, +p.archived);
+      const entry = this.db.prepare(
+        'INSERT INTO sessions(projectId,start,end,note) VALUES((SELECT id FROM projects WHERE name=?),?,?,?)',
+      );
+      for (const e of plan.entries) entry.run(e.project, e.start, e.end, e.note);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
   replace(data: Data, at: number, resume: boolean): Data {
     // Rebuild rows under our own schema. Never install schema, triggers or access grants from a backup.

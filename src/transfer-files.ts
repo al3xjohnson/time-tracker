@@ -1,0 +1,49 @@
+import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import type { Tracker } from './store';
+import type { Backups } from './backups';
+import { exportCSV, planImport, type ImportPlan } from './transfers';
+
+function counts(plan: ImportPlan) {
+  return { projects: plan.projects.length, sessions: plan.entries.length, skipped: plan.skipped };
+}
+export class TransferFiles {
+  private preview?: ImportPlan;
+  constructor(
+    private store: Tracker,
+    private backups: Backups,
+  ) {}
+  write(file: string) {
+    if (!/\.csv$/i.test(file)) throw Error('Choose a .csv file.');
+    const snapshot = this.store.snapshot();
+    const tmp = file + '.' + randomUUID() + '.partial';
+    try {
+      writeFileSync(tmp, exportCSV(snapshot, Date.now()), { flag: 'wx', mode: 0o600, flush: true });
+      renameSync(tmp, file);
+    } finally {
+      rmSync(tmp, { force: true });
+    }
+    return { projects: snapshot.projects.length, sessions: snapshot.entries.length, skipped: 0 };
+  }
+  prepare(file: string) {
+    this.cancel();
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.size > 64 * 1024 * 1024) throw Error('Choose a CSV file up to 64 MB.');
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file));
+    this.preview = planImport(text, this.store.snapshot(), Date.now());
+    return counts(this.preview);
+  }
+  cancel() {
+    this.preview = undefined;
+  }
+  commit() {
+    const preview = this.preview;
+    this.cancel();
+    if (!preview) throw Error('Choose the CSV again.');
+    if (preview.projects.length || preview.entries.length) {
+      this.backups.create('import');
+      this.store.append(preview);
+    }
+    return counts(preview);
+  }
+}

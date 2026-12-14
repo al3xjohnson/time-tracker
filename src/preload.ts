@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { BackupStatus, Bridge, StateUpdate } from './model';
+import type { BackupStatus, Bridge, StateUpdate, UpdateStatus } from './model';
 function subscribe<T>(channel: string, cb: (data: T) => void) {
   const listener = (_: unknown, data: T) => cb(data);
   ipcRenderer.on(channel, listener);
@@ -8,6 +8,9 @@ function subscribe<T>(channel: string, cb: (data: T) => void) {
   };
 }
 const api: Bridge = {
+  updates: (op) => ipcRenderer.invoke('updates', op),
+  onUpdate: (fn) => subscribe<UpdateStatus>('update-status', fn),
+  transfer: (op) => ipcRenderer.invoke('transfer', op),
   get: () => ipcRenderer.invoke('snapshot'),
   history: (day, revision) => ipcRenderer.invoke('history', day, revision),
   setup: () => ipcRenderer.invoke('setup'),

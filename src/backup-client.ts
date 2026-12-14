@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import type { BackupReply } from './model';
 
 export type BackupJob =
+  | { kind: 'csv-read' | 'csv-write'; file: string }
+  | { kind: 'csv-commit' | 'csv-cancel' }
   | { kind: 'automatic' | 'close' | 'list' | 'create' | 'folder' }
   | { kind: 'preview' | 'external'; file: string; revision: number }
   | { kind: 'restore'; token: string; resume: boolean; revision: number };

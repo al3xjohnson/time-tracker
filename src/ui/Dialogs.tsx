@@ -94,16 +94,36 @@ export function ConfirmStart({
 }
 export function RequestDialog({ ui }: { ui: UI }) {
   const r = ui.state.pending!;
-  const p = ui.state.projects.find((x) => x.id === r.projectId)!;
+  const name = 'projectId' in r ? ui.state.projects.find((x) => x.id === r.projectId)!.name : '';
   const answer = (decision: Choice | 'allow' | 'deny') => ui.act({ kind: 'answer', request: r.id, decision });
   if (r.op === 'start' && running(ui.state).length)
     return (
-      <ConfirmStart ui={ui} name={p.name} source={r.source} choose={answer} cancel={() => answer('deny')} />
+      <ConfirmStart ui={ui} name={name} source={r.source} choose={answer} cancel={() => answer('deny')} />
     );
   return (
-    <Dialog title="Timer request" close={() => answer('deny')}>
+    <Dialog
+      title={r.op === 'create' ? 'Create project?' : name ? 'Timer request' : 'File request'}
+      close={() => answer('deny')}
+    >
       <p className="dialogcopy">
-        {r.source} wants to {r.op} <b>{p.name}</b>.
+        {r.source} wants to {r.op}{' '}
+        {r.op === 'create' ? (
+          <>
+            the project <b>{r.name}</b>. Its timer will stay stopped.
+          </>
+        ) : name ? (
+          <>
+            <b>{name}</b>.
+          </>
+        ) : (
+          <>
+            projects and sessions as CSV. You choose the file.{' '}
+            {r.op === 'export'
+              ? 'Notes will be included in the file.'
+              : 'You can review the changes before importing.'}{' '}
+            The helper only receives a summary.
+          </>
+        )}
       </p>
       <div className="toolbar">
         <small>Expires in {Math.max(0, Math.ceil((r.expires - ui.now) / 1000))}s</small>

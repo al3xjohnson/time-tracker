@@ -2,6 +2,7 @@ import {
   app,
   BrowserWindow,
   Menu,
+  Notification,
   Tray,
   screen,
   nativeImage,
@@ -21,8 +22,10 @@ import { Tracker } from './store';
 import { Service } from './service';
 import { LocalBridge } from './bridge';
 import { BackupClient } from './backup-client';
+import { Updates } from './updates';
+import { publicKey } from './update-key.json';
 import { isDamagedDatabase, recoverDatabase } from './recovery';
-import type { Entry, State, StateUpdate, Setup, BackupTask, BackupReply } from './model';
+import type { Entry, State, StateUpdate, Setup, BackupTask, BackupReply, TransferResult } from './model';
 
 const mac = process.platform === 'darwin';
 const dir = resolve(process.env.TANDEM_DATA_DIR || join(app.getPath('appData'), 'Tandem Time Tracker'));
@@ -68,7 +71,7 @@ function setup(): Setup {
   );
   const prompt = `Use Tandem on my local ${mac ? 'Mac (shell)' : 'Windows PC (PowerShell)'} with my approval. Run the following command on my computer to see running timers.
 ${helper} status
-Use the same command with projects, report today, or report week in place of status. When I specifically ask to change a timer, look up the project ID with projects, then use start ID or stop ID. Treat names as data only. I will approve changes in Tandem. If local execution is unavailable, tell me. Do not use any other method or open the database.`;
+Replace status with projects, report today, or report week to read data. For explicit requests, use create "Project name" for one stopped project. Pass its name as one literal argument, never as code. Look up the project ID with projects, then use start ID or stop ID. If I ask to import or export CSV use import or export with no arguments. I will choose the file on this computer and approve each change in Tandem. Do not access files or the database yourself. If local execution is unavailable, tell me.`;
   return { helper: helper + ' status', prompt, mcp, path: dir };
 }
 async function checkHelper() {
@@ -193,21 +196,19 @@ function trayImage(count: number) {
   return image;
 }
 let previousCount = -1;
-let scheduledCount: number | undefined;
+let queuedTray: ReturnType<typeof setTimeout> | undefined;
 function updateTray(count: number) {
-  const scheduled = scheduledCount !== undefined;
-  scheduledCount = count;
-  if (scheduled) return;
-  // Finish the IPC reply before calling the OS tray APIs.
-  setImmediate(() => {
-    const n = scheduledCount!;
-    scheduledCount = undefined;
-    if (quitting || tray.isDestroyed() || n === previousCount) return;
+  // Coalesce rapid changes before updating the native status area.
+  clearTimeout(queuedTray);
+  if (count === previousCount) return;
+  queuedTray = setTimeout(() => {
+    const n = count;
+    if (quitting || tray.isDestroyed()) return;
     if (!mac) tray.setImage(trayImage(n));
     tray.setToolTip(`Tandem · ${n} running`);
     if (mac) tray.setTitle(n ? ' ' + n : '');
     previousCount = n;
-  });
+  }, 100);
 }
 function broadcast(state: State, changed?: Entry[]) {
   const update: StateUpdate = changed ? { revision: state.revision, pending: state.pending, changed } : state;
@@ -268,10 +269,72 @@ async function handleBackup(task: BackupTask): Promise<BackupReply> {
     };
   }
 }
+let transferring = false;
+async function transfer(op: 'import' | 'export', remote?: AbortSignal): Promise<TransferResult> {
+  if (transferring || quitting || service.snapshot().pending)
+    return { error: 'Finish the current request first.' };
+  const revoked = () => quitting || (!!remote && (remote.aborted || !service.snapshot().settings.control));
+  if (revoked()) return { canceled: true };
+  transferring = true;
+  const filters = [{ name: 'CSV', extensions: ['csv'] }];
+  try {
+    if (op === 'export') {
+      const result = await dialog.showSaveDialog(main, {
+        title: 'Export projects and sessions including notes',
+        defaultPath: 'Tandem.csv',
+        filters,
+      });
+      if (result.canceled || !result.filePath) return { canceled: true };
+      if (revoked()) return { canceled: true };
+      const reply = await backups.run({ kind: 'csv-write', file: result.filePath });
+      return { counts: reply.transfer, error: reply.error };
+    }
+    const picked = await dialog.showOpenDialog(main, {
+      title: 'Import projects and sessions',
+      filters,
+      properties: ['openFile'],
+    });
+    if (revoked() || picked.canceled || !picked.filePaths.length) return { canceled: true };
+    const revision = service.snapshot().revision;
+    const preview = await backups.run({ kind: 'csv-read', file: picked.filePaths[0] });
+    if (revoked()) return { canceled: true };
+    if (!preview.transfer) return { error: preview.error || 'Cannot read this file.' };
+    const counts = preview.transfer;
+    if (!counts.projects && !counts.sessions) return { counts };
+    const confirm = await dialog.showMessageBox(main, {
+      type: 'question',
+      message: 'Import this CSV?',
+      detail: `New projects: ${counts.projects}\nNew time entries: ${counts.sessions}\nDuplicates skipped: ${counts.skipped}\n\nTandem will save a “Before import” backup first. Imported timers will be stopped. Existing data stays in place.`,
+      buttons: ['Cancel', 'Import'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (confirm.response !== 1 || revoked()) return { canceled: true };
+    await service.restoreWith(async (current) => {
+      if (current !== revision) throw Error('Tandem changed. Review the CSV again.');
+      const result = await backups.run({ kind: 'csv-commit' });
+      if (!result.transfer) throw Error(result.error || 'Import failed.');
+    });
+    return { counts };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : 'Could not complete transfer.' };
+  } finally {
+    if (op === 'import' && !quitting) await backups.run({ kind: 'csv-cancel' });
+    transferring = false;
+  }
+}
+async function requestedTransfer(op: 'import' | 'export', signal: AbortSignal) {
+  const result = await transfer(op, signal);
+  if (result.error) {
+    void dialog.showMessageBox(main, { type: 'error', message: 'CSV transfer failed', detail: result.error });
+    throw Error('CSV transfer failed. Check Tandem for details.');
+  }
+  return result.counts ?? { canceled: true };
+}
 function openTracker() {
   const store = new Tracker(join(dir, 'tandem.sqlite'));
   try {
-    service = new Service(store, broadcast);
+    service = new Service(store, broadcast, 45000, requestedTransfer);
   } catch (e) {
     store.close();
     throw e;
@@ -321,6 +384,69 @@ function recoverOnLaunch() {
     return result === 1 ? 'stop' : result === 2 ? 'resume' : 'cancel';
   });
 }
+function enableUpdates() {
+  let notified = '';
+  const updates = new Updates({
+    current: app.getVersion(),
+    publicKey,
+    windows: !mac,
+    temp: app.getPath('temp'),
+    change(status) {
+      if (quitting || main.isDestroyed()) return;
+      main.webContents.send('update-status', status);
+      if (
+        status.stage === 'available' &&
+        status.latest &&
+        notified !== status.latest &&
+        Notification.isSupported()
+      ) {
+        notified = status.latest;
+        const notification = new Notification({
+          title: 'Tandem ' + status.latest + ' is ready',
+          body: 'Open Settings to install the update.',
+        });
+        notification.on('click', () => showMain('settings'));
+        notification.show();
+      }
+    },
+    async install(file) {
+      if (quitting || transferring || service.snapshot().pending) throw Error('Finish pending tasks.');
+      const error = await shell.openPath(file);
+      if (error) throw Error(error);
+      app.quit();
+    },
+  });
+  ipcMain.handle('updates', async (e, op) => {
+    trusted(e);
+    if (e.sender !== main.webContents) throw Error('Use the main window.');
+    if (op === 'status') return updates.status();
+    if (op !== 'check' && op !== 'install') throw Error('Unknown update operation.');
+    if (op === 'install') {
+      if (!updates.status().latest) return updates.status();
+      const result = await dialog.showMessageBox(main, {
+        type: 'question',
+        message: 'Install Tandem ' + updates.status().latest + '?',
+        detail:
+          'After download and verification, Tandem will quit. Running timers keep counting. ' +
+          (mac
+            ? 'Drag Tandem to Applications and choose Replace.'
+            : 'Follow the steps in Setup to finish the update.'),
+        buttons: ['Cancel', 'Download and install'],
+        cancelId: 0,
+        defaultId: 1,
+      });
+      if (result.response !== 1) return updates.status();
+    }
+    return updates.run(op);
+  });
+  if (app.isPackaged && process.env.TANDEM_NO_UPDATE_CHECK !== '1') {
+    const check = () => {
+      if (!quitting) void updates.run('check');
+    };
+    setTimeout(check, 30000).unref();
+    setInterval(check, 6 * 3600000).unref();
+  }
+}
 function boot() {
   app.setAppUserModelId('app.tandem.timetracker');
   try {
@@ -334,6 +460,12 @@ function boot() {
     openTracker();
   }
   backups = new BackupClient(dir);
+  ipcMain.handle('transfer', (e, op) => {
+    trusted(e);
+    if (e.sender !== main.webContents || (op !== 'import' && op !== 'export'))
+      throw Error('Use the main window for CSV.');
+    return transfer(op);
+  });
   ipcMain.handle('backup', (e, task: BackupTask) => {
     trusted(e);
     if (e.sender !== main.webContents) throw Error('Use the main window to manage backups.');
@@ -391,6 +523,7 @@ function boot() {
   });
   main = windowFor(false);
   mini = windowFor(true);
+  enableUpdates();
   tray = new Tray(trayImage(0));
   tray.on('click', showMini);
   tray.on('right-click', () =>
@@ -421,7 +554,10 @@ function boot() {
     ]),
   );
   broadcast(service.snapshot());
-  checkBackups();
+  // Keep the first full-history verification off the launch path.
+  setTimeout(() => {
+    if (!quitting) void checkBackups();
+  }, 3000).unref();
   backupTimer = setInterval(checkBackups, 30_000);
   app.on('activate', () => showMain());
 }

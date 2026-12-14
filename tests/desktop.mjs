@@ -1,6 +1,6 @@
 import { _electron as electron } from 'playwright';
 import { desktopWindows } from './desktop-fixture.mjs';
-import { copyFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -10,7 +10,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import assert from 'node:assert/strict';
 
 const home = await mkdtemp(join(tmpdir(), 'tandem-desktop-'));
-const env = { ...process.env, TANDEM_DATA_DIR: home };
+const env = { ...process.env, TANDEM_DATA_DIR: home, TANDEM_NO_UPDATE_CHECK: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
 const executablePath = process.argv[2] ? resolve(process.argv[2]) : undefined;
 const launch = () =>
@@ -133,6 +133,10 @@ try {
       if (result.error) throw Error(result.error);
     }
   });
+  // Seeding bypasses the UI. Wait until React has applied the last committed
+  // revision before invoking the keyboard shortcut against the new state.
+  await page.locator(`.td[data-revision="${(await data()).revision}"]`).waitFor();
+  await page.bringToFront();
   await page.keyboard.press('3');
   await wait('Time is still running');
   await click('Run all together');
@@ -194,7 +198,16 @@ try {
   client = new Client({ name: 'tandem-desktop-test', version: '1.0.0' });
   const transport = new StdioClientTransport({ ...config, env: { ...env, ...config.env }, stderr: 'pipe' });
   await client.connect(transport);
-  assert.equal((await client.listTools()).tools.length, 5);
+  assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), [
+    'create_project',
+    'export_csv',
+    'import_csv',
+    'list_projects',
+    'running_timers',
+    'start_timer',
+    'stop_timer',
+    'time_report',
+  ]);
   const call = (name, args = {}) => client.callTool({ name, arguments: args });
   const read = await call('running_timers');
   assert.equal(JSON.parse(read.content[0].text).running.length, 2);
@@ -202,7 +215,7 @@ try {
   assert(!report.includes('Private details'));
   assert(JSON.parse(report).projectMs >= JSON.parse(report).elapsedMs);
   assert.equal((await call('start_timer', { projectId: 1 })).isError, true);
-  await page.getByRole('switch', { name: 'Request timer changes' }).click();
+  await page.getByRole('switch', { name: 'Allow requests' }).click();
   await waitForState((s) => s.settings.control, true);
   await click('Projects');
   await click('New project');
@@ -380,6 +393,79 @@ try {
   assert.deepEqual((await data()).entries, stopped.entries);
   assert.deepEqual((await data()).projects, stopped.projects);
   console.log('Live 30-second automatic backup, preview and restore OK');
+  await click('Grok Bot & MCP');
+  await page.getByRole('switch', { name: 'Local access' }).click();
+  await page.getByRole('switch', { name: 'Allow requests' }).click();
+  await waitForState((s) => s.settings.control, true);
+  client = new Client({ name: 'tandem-transfer-test', version: '1.0.0' });
+  await client.connect(
+    new StdioClientTransport({ ...config, env: { ...env, ...config.env }, stderr: 'pipe' }),
+  );
+  await click('Timers');
+  const create = call('create_project', { name: 'MCP Project' });
+  await wait('Create project?');
+  await click('Allow once');
+  assert.equal(JSON.parse((await create).content[0].text).created, true);
+  await button('Start MCP Project').waitFor();
+  await button('Start MCP Project', tray).waitFor({ state: 'attached' });
+  const localCreate = helper('create', 'Grok Project');
+  await wait('Create project?');
+  await click('Allow once');
+  assert.equal((await localCreate).running, false);
+  await button('Start Grok Project').waitFor();
+  await count(0);
+  // Only substitute OS interactions. Exercise the actual worker, DB and live renderers.
+  const input = join(home, 'input.csv'),
+    output = join(home, 'output.csv');
+  await writeFile(
+    input,
+    'Project,Start,End,Note\nCSV Project,2025-01-01T12:00:00Z,2025-01-01T12:30:00Z,CSV note\n',
+  );
+  await app.evaluate(
+    ({ dialog }, { input, output }) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [input] });
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: output });
+      dialog.showMessageBox = async () => ({ response: 1 });
+    },
+    { input, output },
+  );
+  const csv = call('export_csv');
+  await wait('File request');
+  await click('Allow once');
+  const exported = JSON.parse((await csv).content[0].text);
+  assert.deepEqual(Object.keys(exported).sort(), ['projects', 'sessions', 'skipped']);
+  assert.equal(exported.projects, 7);
+  assert.match(await readFile(output, 'utf8'), /Private details/);
+  const imported = helper('import');
+  await wait('File request');
+  await click('Allow once');
+  assert.deepEqual(await imported, { projects: 1, sessions: 1, skipped: 0 });
+  await button('Start CSV Project').waitFor();
+  await button('Start CSV Project', tray).waitFor({ state: 'attached' });
+  await click('Settings');
+  await snap('settings');
+  assert.ok((await backupItems()).some((item) => item.kind === 'import'));
+  const csvFits = await button('Export CSV').evaluate(
+    (el) => el.getBoundingClientRect().right <= el.closest('.setting').getBoundingClientRect().right + 1,
+  );
+  assert.ok(csvFits, 'CSV controls exceed the Settings column');
+  await click('Import CSV');
+  await page
+    .getByRole('status')
+    .filter({ hasText: /1 duplicate/ })
+    .waitFor();
+  await click('Export CSV');
+  await page
+    .getByRole('status')
+    .filter({ hasText: /Exported/ })
+    .waitFor();
+  assert.match(await readFile(output, 'utf8'), /CSV note/);
+  await app.evaluate(() => {
+    globalThis.fetch = async () => new Response('{}');
+  });
+  await click('Check for updates');
+  await page.getByText(/Could not verify the latest version/).waitFor();
+  console.log('MCP and desktop project creation, live UI, CSV merge, export and invalid update rejection OK');
   assert.deepEqual(errors, []);
 } finally {
   await client?.close();
