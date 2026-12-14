@@ -697,3 +697,35 @@ test('Cleanup can be disabled and never deletes replaced backups', (t) => {
   assert.equal(readdirSync(folder).length, before + 8);
   assert.equal(b.status().destination?.cleanup, false);
 });
+
+test('Failed cleanup waits for the next backup instead of retrying on idle checks', (t) => {
+  const { b, dir, advance, auto, project } = fixture(t);
+  const folder = join(dir, 'Drive');
+  mkdirSync(folder);
+  project('Example');
+  assert.equal(auto(), true);
+  b.setDestination(folder);
+
+  // Make the oldest copy fail verification when it leaves the five most recent copies.
+  advance(1);
+  const file = b.create('auto').file;
+  const path = join(folder, file);
+  const original = readFileSync(path);
+  writeFileSync(path, 'unavailable');
+  for (let i = 0; i < 5; i++) {
+    advance(1);
+    b.create('auto');
+  }
+  assert.match(b.status().destination!.warning, /clean up/);
+
+  // Even after the file becomes readable, an idle check should leave it alone.
+  writeFileSync(path, original);
+  advance(30_000);
+  assert.equal(auto(), false);
+  assert.deepEqual(readFileSync(path), original);
+  assert.match(b.status().destination!.warning, /clean up/);
+
+  b.create('manual');
+  assert.equal(b.status().destination!.warning, '');
+  assert.ok(!readdirSync(folder).includes(file));
+});
