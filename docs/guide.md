@@ -56,7 +56,7 @@ Research,,,
 3. Follow the instructions shown for your app. See the [Grok Bot walkthrough for Windows](grok-bot-windows.md). For another assistant that can run commands on this computer, paste **Copy setup instructions** into a private chat. For a local MCP client, use the [installation options below](#connect-a-local-mcp-client). Your assistant may send command results to its service.
 4. Look for **Connected this session** beside its name. This means Clockstitch received a request since launch. If you see no result, keep Clockstitch open and check the assistant’s local execution permissions.
 
-Keep the setup for each connection private. Its profile selects a credential stored on this computer. Anyone who runs the copied command as you can use that connection’s permissions. If you move the app, choose **Set up** next to the assistant and copy fresh instructions.
+Keep the setup for each connection private. Its profile selects a credential stored on this computer. Anyone who runs the copied command as you can use that connection’s permissions. If you move the app, choose **Set up** next to the assistant and copy fresh instructions. If you see a warning about an old connection code, remove `--connection` and its value or the `CLOCKSTITCH_CONNECTION` environment variable from your assistant’s setup and use the fresh instructions.
 
 [Setup](../screenshots/assistant-setup.png) · [Multiple assistants](../screenshots/connector.png) · [Recent activity](../screenshots/assistant-activity.png)
 
@@ -70,9 +70,9 @@ Keep the setup for each connection private. Its profile selects a credential sto
 
 Try “Add two hours to Studio for yesterday.” Clockstitch finds a free interval for that project, using the same rules as **Add time**. It asks before counting time that overlaps another project. Two entries on the same project cannot overlap. Your assistant may also ask for its own permissions.
 
-**Recent activity** shows the last 30 project and time changes from local clients. Use **Undo** for an automatic change while the affected records are still unchanged. Undoing a start removes the running session. Undoing a stop resumes the timer from its original start if no later entry conflicts. A new project must be empty to undo its creation.
+**Recent activity** shows the last 30 project and time changes from local clients. Use **Undo** for an automatic change while the affected records are still unchanged. Undoing a start removes the running session. Undoing a stop counts all time since the stop. If that would count time for two projects at once, Clockstitch asks you to confirm. Undo is unavailable if the same project has a later entry or a timer started since the stop is still running. A new project must be empty to undo its creation.
 
-**Disconnect** revokes one setup code. Turning **Local access** off revokes all codes and disables change requests. Restoring a backup also clears the local activity log. For older setups without a code, use **Other local apps and troubleshooting**. Those apps can read data and can only request changes when **Allow requests from other local apps** is on. They always need approval.
+**Disconnect** revokes one setup code. Turning **Local access** off revokes all codes and disables change requests. If an assistant retries an add-time request with the same ID on the same connection, Clockstitch prevents a duplicate even after you undo it or it leaves Recent activity. Restoring a backup clears local activity and the record of previous requests. For older setups without a code, use **Other local apps and troubleshooting**. Those apps can read data and can only request changes when **Allow requests from other local apps** is on. They always need approval.
 
 ## Connect a local MCP client
 

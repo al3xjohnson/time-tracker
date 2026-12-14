@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,8 +48,8 @@ function fixture(t: test.TestContext, path = ':memory:') {
     answer,
     connect,
     routine,
-    tick: () => {
-      now += 60000;
+    tick: (minutes = 1) => {
+      now += minutes * 60000;
     },
   };
 }
@@ -241,18 +243,28 @@ test('connections and history survive restart, stay out of backups and clear on 
   await call(code, add);
   const backups = new Backups(dir, db);
   const file = join(backups.folder, backups.create('manual').file);
-  assert(!readFileSync(file).includes(code));
-  assert(!readFileSync(file).includes('retro-1'));
+  const bytes = readFileSync(file);
+  assert(!bytes.includes(code));
+  assert(!bytes.includes(add.requestId));
+  assert(
+    !bytes.includes(
+      createHash('sha256')
+        .update('1/' + add.requestId)
+        .digest(),
+    ),
+  );
   const backup = readBackup(file);
   const next = new Tracker(path);
   try {
     assert.equal(next.connections.identify(code).access, 'routine');
     assert.equal(next.connections.recent().length, 2);
+    assert.throws(() => next.connections.checkRequest('1/' + add.requestId), /already added/);
     await svc.restoreWith(async () => {
       next.replace(backup.data, backup.created, false);
     });
     assert.equal(svc.snapshot().settings.connector, false);
     assert.equal(svc.snapshot().activity, undefined);
+    assert.doesNotThrow(() => next.connections.checkRequest('1/' + add.requestId));
     assert.throws(() => next.connections.identify(code), /revoked/);
   } finally {
     next.close();
@@ -274,10 +286,80 @@ test('undoing a stop respects newer timers and old activity is pruned without fo
   act({ kind: 'start', id: 2 });
   assert.equal(state().activity![0].canUndo, false);
   assert.throws(() => undo(5), /no longer/);
+  assert.throws(() => act({ kind: 'undoAutomatic', id: 5, overlap: 'running' }), /no longer/);
   act({ kind: 'stop', id: 2 });
   for (let i = 0; i < 40; i++) await call(code, { op: i % 2 ? 'stop' : 'start', id: 2 });
   assert.equal(state().activity!.length, 30);
   const rows = db.connections.recent();
   assert.equal(rows.length, 30);
   await assert.rejects(call(code, add), /already added/);
+  tick(31 * 24 * 60);
+  await call(code, { op: 'start', id: 2 });
+  const beforeRetry = db.snapshot().entries;
+  await assert.rejects(call(code, add), /already added/);
+  assert.deepEqual(db.snapshot().entries, beforeRetry);
+});
+
+test('old requests survive migration, pruning, undo and restart with only 30 activity rows', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-requests-'));
+  const path = join(dir, 'data.sqlite');
+  const old = new DatabaseSync(path);
+  old.exec(`CREATE TABLE activity(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, source TEXT NOT NULL,
+    op TEXT NOT NULL, projectId INTEGER NOT NULL, project TEXT NOT NULL,
+    entryId INTEGER, start INTEGER, end INTEGER, automatic INTEGER NOT NULL,
+    undone INTEGER NOT NULL DEFAULT 0, request TEXT UNIQUE, fingerprint TEXT
+  )`);
+  const insert = old.prepare(
+    "INSERT INTO activity(at,source,op,projectId,project,automatic,request) VALUES(1,'Work','add',1,'Studio',0,?)",
+  );
+  for (let n = 0; n < 35; n++) insert.run('1/previous-' + n);
+  old.close();
+  const { call, act, routine, connect, state } = fixture(t, path);
+  const code = routine();
+  await call(code, { op: 'create', name: 'Studio' });
+  await assert.rejects(call(code, { ...add, requestId: 'previous-0' }), /already added/);
+  await call(code, add);
+  act({ kind: 'undoAutomatic', id: state().activity![0].id });
+  for (let n = 0; n < 32; n++) await call(code, { op: n % 2 ? 'stop' : 'start', id: 1 });
+  const second = connect('Second');
+  act({ kind: 'permission', id: second.id, access: 'routine' });
+  await call(second.code, add);
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.equal(db.prepare('SELECT COUNT(*) AS total FROM activity').get()!.total, 30);
+  } finally {
+    db.close();
+  }
+  const restarted = fixture(t, path);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await assert.rejects(restarted.call(code, add), /already added/);
+  await assert.rejects(restarted.call(second.code, add), /already added/);
+  await assert.rejects(restarted.call(code, { ...add, requestId: 'previous-0' }), /already added/);
+});
+
+test('undoing sequential stops requires a separate decision for recorded and running overlaps', async (t) => {
+  const { call, act, routine, state, tick } = fixture(t);
+  const code = routine();
+  const stops: number[] = [];
+  for (const name of ['Studio', 'Review']) {
+    const { projectId: id } = (await call(code, { op: 'create', name })) as { projectId: number };
+    await call(code, { op: 'start', id });
+    tick(30);
+    await call(code, { op: 'stop', id });
+    stops.push(state().activity![0].id);
+    tick();
+  }
+  const [first, second] = stops;
+  const item = (id: number) => state().activity!.find((row) => row.id === id)!;
+  assert.throws(() => act({ kind: 'undoAutomatic', id: first }), /overlap/);
+  assert.equal(item(first).overlap, 'recorded');
+  assert.equal(state().entries.filter((e) => e.end === null).length, 0);
+  act({ kind: 'undoAutomatic', id: first, overlap: 'recorded' });
+  assert.equal(item(second).overlap, 'running');
+  assert.throws(() => act({ kind: 'undoAutomatic', id: second }), /overlap/);
+  assert.throws(() => act({ kind: 'undoAutomatic', id: second, overlap: 'recorded' }), /overlap/);
+  assert.equal(state().entries.filter((e) => e.end === null).length, 1);
+  act({ kind: 'undoAutomatic', id: second, overlap: 'running' });
+  assert.equal(state().entries.filter((e) => e.end === null).length, 2);
 });

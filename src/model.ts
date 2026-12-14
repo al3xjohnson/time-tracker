@@ -33,7 +33,9 @@ export type Client = {
   access: ClientAccess;
   connected?: boolean;
 };
+const resumeOverlap = z.enum(['recorded', 'running']);
 export type Activity = {
+  overlap?: z.infer<typeof resumeOverlap>;
   id: number;
   at: number;
   source: string;
@@ -182,7 +184,7 @@ export const schema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ kind: z.literal('permission'), id, access: z.enum(['read', 'ask', 'routine']) }),
   z.strictObject({ kind: z.literal('disconnect'), id }),
-  z.strictObject({ kind: z.literal('undoAutomatic'), id }),
+  z.strictObject({ kind: z.literal('undoAutomatic'), id, overlap: resumeOverlap.optional() }),
   z.strictObject({ kind: z.literal('create'), ...projectFields, start: z.boolean(), mode }),
   z.strictObject({ kind: z.literal('update'), id, ...projectFields }),
   z.strictObject({ kind: z.literal('archive'), id, archived: z.boolean() }),

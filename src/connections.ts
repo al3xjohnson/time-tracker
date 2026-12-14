@@ -9,6 +9,9 @@ export type Change = {
   request?: string;
 };
 
+const shown = 30;
+const requestDigest = (key: string) => createHash('sha256').update(key).digest();
+
 // These tables belong to this computer. They are stripped from portable backups.
 export class Connections {
   constructor(private db: DatabaseSync) {
@@ -22,12 +25,33 @@ export class Connections {
         id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, source TEXT NOT NULL,
         op TEXT NOT NULL, projectId INTEGER NOT NULL, project TEXT NOT NULL,
         entryId INTEGER, start INTEGER, end INTEGER, automatic INTEGER NOT NULL,
-        undone INTEGER NOT NULL DEFAULT 0, request TEXT UNIQUE, fingerprint TEXT
+        undone INTEGER NOT NULL DEFAULT 0, fingerprint TEXT
       );
+      CREATE TABLE IF NOT EXISTS time_requests(digest BLOB PRIMARY KEY) WITHOUT ROWID;
     `);
     // Profiles created by earlier builds of this feature lack the assistant column.
     if (!db.prepare("SELECT 1 FROM pragma_table_info('clients') WHERE name='assistant'").get())
       db.exec("ALTER TABLE clients ADD COLUMN assistant TEXT NOT NULL DEFAULT 'other'");
+    // Preserve every surviving request before trimming older builds' activity logs.
+    if (db.prepare("SELECT 1 FROM pragma_table_info('activity') WHERE name='request'").get()) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const save = db.prepare('INSERT OR IGNORE INTO time_requests(digest) VALUES(?)');
+        for (const row of db.prepare('SELECT request FROM activity WHERE request IS NOT NULL').iterate())
+          save.run(requestDigest(String(row.request)));
+        db.exec('UPDATE activity SET request=NULL WHERE request IS NOT NULL');
+        this.prune();
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    }
+  }
+  private prune() {
+    this.db
+      .prepare('DELETE FROM activity WHERE id <= (SELECT id FROM activity ORDER BY id DESC LIMIT 1 OFFSET ?)')
+      .run(shown);
   }
   list() {
     return this.db
@@ -75,10 +99,14 @@ export class Connections {
   record(change: Change, at: number, projectId: number, entry?: Entry) {
     const name = this.db.prepare('SELECT name FROM projects WHERE id=?').get(projectId)!.name;
     const entryId = entry?.id ?? null;
-    const added = this.db
+    // The receipt and time entry commit together. Undo keeps the receipt so a
+    // delayed retry cannot silently re-create an entry the user removed.
+    if (change.request)
+      this.db.prepare('INSERT INTO time_requests(digest) VALUES(?)').run(requestDigest(change.request));
+    this.db
       .prepare(
-        `INSERT INTO activity(at,source,op,projectId,project,entryId,start,end,automatic,request,fingerprint)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO activity(at,source,op,projectId,project,entryId,start,end,automatic,fingerprint)
+       VALUES(?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         at,
@@ -90,16 +118,12 @@ export class Connections {
         entry?.start ?? null,
         entry?.end ?? null,
         +change.automatic,
-        change.request ?? null,
         change.automatic ? this.fingerprint(projectId, entryId) : null,
       );
-    // Keep the rows shown in the app, plus request IDs long enough to catch a retry.
-    this.db
-      .prepare('DELETE FROM activity WHERE id<=? AND (request IS NULL OR at<?)')
-      .run(Number(added.lastInsertRowid) - shown, at - retention);
+    this.prune();
   }
   checkRequest(request: string) {
-    if (this.db.prepare('SELECT 1 FROM activity WHERE request=?').get(request))
+    if (this.db.prepare('SELECT 1 FROM time_requests WHERE digest=?').get(requestDigest(request)))
       throw Error('This request already added time. No additional time was recorded.');
   }
   private available(row: ActivityRow) {
@@ -118,36 +142,55 @@ export class Connections {
         .get(row.entryId, row.projectId, row.start, row.end);
     return row.op === 'add' || row.op === 'start';
   }
+  // Resuming retroactively fills the entire gap since the original stop.
+  // Check stored history too, including timers reopened by another undo.
+  private overlap(row: ActivityRow): Activity['overlap'] {
+    if (row.op !== 'stop') return;
+    if (
+      this.db.prepare('SELECT 1 FROM sessions WHERE projectId<>? AND end IS NULL LIMIT 1').get(row.projectId)
+    )
+      return 'running';
+    if (
+      this.db
+        .prepare('SELECT 1 FROM sessions WHERE end>? AND end>start AND projectId<>? LIMIT 1')
+        .get(row.end, row.projectId)
+    )
+      return 'recorded';
+  }
   recent(): Activity[] {
     const rows = this.db
       .prepare('SELECT * FROM activity ORDER BY id DESC LIMIT ?')
       .all(shown) as unknown as ActivityRow[];
-    return rows.map((row) => ({
-      id: row.id,
-      at: row.at,
-      source: row.source,
-      op: row.op,
-      project: row.project,
-      start: row.start,
-      end: row.end,
-      automatic: !!row.automatic,
-      undone: !!row.undone,
-      canUndo: this.available(row),
-    }));
+    return rows.map((row) => {
+      const canUndo = this.available(row);
+      const overlap = canUndo && this.overlap(row);
+      return {
+        ...(overlap ? { overlap } : {}),
+        id: row.id,
+        at: row.at,
+        source: row.source,
+        op: row.op,
+        project: row.project,
+        start: row.start,
+        end: row.end,
+        automatic: !!row.automatic,
+        undone: !!row.undone,
+        canUndo,
+      };
+    });
   }
   // Called inside the same write transaction as the checks above.
-  undo(id: number) {
+  undo(id: number, overlap?: Activity['overlap']) {
     const row = this.db.prepare('SELECT * FROM activity WHERE id=?').get(id) as unknown as
       ActivityRow | undefined;
     if (!row || !this.available(row)) throw Error('This change can no longer be undone.');
+    if (this.overlap(row) !== overlap) throw Error('Review the time overlap before resuming this timer.');
     if (row.op === 'create') this.db.prepare('DELETE FROM projects WHERE id=?').run(row.projectId);
     else if (row.op === 'stop') this.db.prepare('UPDATE sessions SET end=NULL WHERE id=?').run(row.entryId);
     else this.db.prepare('DELETE FROM sessions WHERE id=?').run(row.entryId);
     this.db.prepare('UPDATE activity SET undone=1 WHERE id=?').run(id);
   }
 }
-const shown = 30;
-const retention = 30 * 24 * 60 * 60 * 1000;
 type ActivityRow = Omit<Activity, 'canUndo' | 'automatic' | 'undone'> & {
   projectId: number;
   entryId: number | null;

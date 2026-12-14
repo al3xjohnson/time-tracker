@@ -387,6 +387,17 @@ try {
   assert.equal((await call('start_timer', { projectId: 1 })).isError, true);
   await page.getByRole('switch', { name: 'Allow requests' }).click();
   await waitForState((s) => s.settings.control, true);
+  // An obsolete setup must never inherit unnamed app access, even if enabled.
+  for (const args of [['check'], ['--connection', 'retired', 'check'], ['--connection=retired', 'check']]) {
+    const legacy = args.length === 1 ? { CLOCKSTITCH_CONNECTION: 'retired' } : {};
+    await assert.rejects(
+      promisify(execFile)(config.command, [config.args[0], ...args], {
+        env: { ...env, ...config.env, ...legacy },
+        timeout: 8000,
+      }),
+      (error) => /copy fresh setup instructions/i.test(error.stderr) && !error.stderr.includes('retired'),
+    );
+  }
   await click('Projects');
   await click('New project');
   await page.getByLabel('Project name').fill('Unsaved project');
@@ -516,6 +527,20 @@ try {
   await access.selectOption('routine');
   await click('Allow routine changes');
   await waitForState((s) => s.clients[0].access, 'routine');
+  const runningProject = status.running[0];
+  await paired('stop', String(runningProject.id));
+  await count(1);
+  await click('Recent activity');
+  const undoStop = 'Undo Stopped timer for ' + runningProject.name;
+  await click(undoStop);
+  await wait('Resume with overlap?');
+  assert.ok(await button('Cancel').evaluate((el) => el === document.activeElement));
+  await page.keyboard.press('Escape');
+  await count(1);
+  await click(undoStop);
+  await click('Run together');
+  await count(2);
+  await click('Assistants');
   await click('Add assistant');
   await page.getByLabel('Assistant name').fill('Review assistant');
   await click('Continue');

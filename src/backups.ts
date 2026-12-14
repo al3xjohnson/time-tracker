@@ -452,6 +452,7 @@ export class Backups {
           BEGIN;
           DROP TABLE clients;
           DROP TABLE activity;
+          DROP TABLE time_requests;
           DELETE FROM preferences WHERE key IN ('connector','control');
           CREATE TABLE clockstitch_backup(version INTEGER, created INTEGER, kind TEXT, checksum TEXT);
         `);

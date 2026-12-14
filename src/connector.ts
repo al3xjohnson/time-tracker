@@ -161,6 +161,15 @@ async function mcp() {
   await server.connect(new StdioServerTransport());
 }
 async function main() {
+  // An obsolete configuration must never fall through to unnamed app access.
+  if (
+    process.env.CLOCKSTITCH_CONNECTION !== undefined ||
+    args[0] === '--connection' ||
+    args[0]?.startsWith('--connection=')
+  )
+    throw Error(
+      'Remove the old connection code and copy fresh setup instructions from Clockstitch Settings → Integrations.',
+    );
   if (args[0] === '--profile') connection = readProfile(dataDir, args.splice(0, 2)[1] ?? '');
   else if (process.env.CLOCKSTITCH_PROFILE !== undefined)
     connection = readProfile(dataDir, process.env.CLOCKSTITCH_PROFILE);

@@ -154,7 +154,7 @@ export class Tracker {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db.exec(
-        'DELETE FROM sessions; DELETE FROM projects; DELETE FROM preferences; DELETE FROM clients; DELETE FROM activity;',
+        'DELETE FROM sessions; DELETE FROM projects; DELETE FROM preferences; DELETE FROM clients; DELETE FROM activity; DELETE FROM time_requests;',
       );
       const project = this.db.prepare(
         'INSERT INTO projects(id,name,color,icon,pinned,archived) VALUES(?,?,?,?,?,?)',
@@ -345,7 +345,7 @@ export class Tracker {
           this.connections.manage(a);
           break;
         case 'undoAutomatic':
-          this.connections.undo(a.id);
+          this.connections.undo(a.id, a.overlap);
           this.maxSpan = undefined;
           break;
         case 'settings':

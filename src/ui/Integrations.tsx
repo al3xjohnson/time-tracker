@@ -211,7 +211,11 @@ const stamp = (ms: number) =>
     minute: '2-digit',
   });
 function Changes({ ui, activity }: { ui: UI; activity: Activity[] }) {
-  const [timer, setTimer] = useState<Activity>();
+  const [selection, setSelection] = useState<{ id: number; revision: number }>();
+  const timer =
+    selection?.revision === ui.state.revision
+      ? activity.find((row) => row.id === selection.id && row.canUndo)
+      : undefined;
   return (
     <div>
       <p>
@@ -248,7 +252,7 @@ function Changes({ ui, activity }: { ui: UI; activity: Activity[] }) {
                   aria-label={'Undo ' + label + ' for ' + item.project}
                   onClick={() =>
                     item.op === 'start' || item.op === 'stop'
-                      ? setTimer(item)
+                      ? setSelection({ id: item.id, revision: ui.state.revision })
                       : ui.act({ kind: 'undoAutomatic', id: item.id })
                   }
                 >
@@ -262,8 +266,14 @@ function Changes({ ui, activity }: { ui: UI; activity: Activity[] }) {
       })}
       {timer && (
         <Dialog
-          title={timer.op === 'start' ? 'Discard running time?' : 'Resume timer?'}
-          close={() => setTimer(undefined)}
+          title={
+            timer.op === 'start'
+              ? 'Discard running time?'
+              : timer.overlap
+                ? 'Resume with overlap?'
+                : 'Resume timer?'
+          }
+          close={() => setSelection(undefined)}
         >
           <p className="dialogcopy">
             {timer.op === 'start' ? (
@@ -273,23 +283,32 @@ function Changes({ ui, activity }: { ui: UI; activity: Activity[] }) {
               </>
             ) : (
               <>
-                Undoing this stop will count time since {stamp(timer.at)} for <b>{timer.project}</b>. Any
-                other running timers will keep running.
+                Resuming <b>{timer.project}</b> will count all time since {stamp(timer.end ?? timer.at)}.
+                {timer.overlap === 'running' &&
+                  ' Other timers will keep running. Each project will count the shared time.'}
+                {timer.overlap === 'recorded' &&
+                  ' Another project already has time in this period. Both projects will count the shared time.'}
               </>
             )}
           </p>
           <div className="right">
-            <button className="ghost" data-initial onClick={() => setTimer(undefined)}>
+            <button className="ghost" data-initial onClick={() => setSelection(undefined)}>
               Cancel
             </button>
             <button
               className="primary"
               onClick={async () => {
-                await ui.act({ kind: 'undoAutomatic', id: timer.id });
-                setTimer(undefined);
+                await ui.act({ kind: 'undoAutomatic', id: timer.id, overlap: timer.overlap });
+                setSelection(undefined);
               }}
             >
-              {timer.op === 'start' ? 'Discard time' : 'Resume timer'}
+              {timer.op === 'start'
+                ? 'Discard time'
+                : timer.overlap === 'running'
+                  ? 'Run together'
+                  : timer.overlap === 'recorded'
+                    ? 'Count overlap and resume'
+                    : 'Resume timer'}
             </button>
           </div>
         </Dialog>
