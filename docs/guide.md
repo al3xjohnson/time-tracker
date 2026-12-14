@@ -24,6 +24,15 @@ Clockstitch verifies the backup again and saves a **Before restore** copy of you
 
 **Protect against drive failure.** The automatic files share the drive with the database. Use **Back up now → Open folder** and copy the new manual `.sqlite` file to a separate private drive periodically. The files include notes and have no separate encryption. Only restore files you trust.
 
+### Copy backups to OneDrive or Google Drive
+
+1. Set up your sync app and create a private folder on this computer. Use a separate folder for each computer. Backup files include notes and have no separate encryption.
+2. In **Settings → Backup destination → Choose folder**, select that folder. Review the path and cleanup choice, then select **Save copies**. Clockstitch makes a manual backup immediately and copies new verified snapshots there. Earlier backups stay local.
+3. Check **Last copied to folder** in Settings. This confirms a local file copy. Check OneDrive or Google Drive for upload progress. If the folder is unavailable, Clockstitch keeps working locally and retries on its regular checks while the source files are retained.
+4. To recover data, use **Settings → Manage backups → Restore from file**. The picker starts in the selected folder. Make the file available offline if needed. Check the preview before restoring.
+
+Recommended cleanup keeps the five newest automatic copies and the last copy from each of seven previous active days, up to 12 per configuration. Only verified automatic copies tracked by this computer are eligible. Manual, before-import and before-restore copies stay until you remove them. With cleanup off, copies accumulate. **Stop copying** or switching to another folder ends retries and cleanup for the previous folder without deleting its files. The live database and local backup schedule stay on this computer.
+
 [Backup list](../screenshots/backups.png) · [Restore preview](../screenshots/restore.png)
 
 ## Move projects and entries with CSV
@@ -70,7 +79,7 @@ Enable **Local access** and click **Copy MCP config**. Add the `clockstitch` ser
 
 ## Storage and access
 
-Each computer has its own SQLite database. There is no cloud sync. The system's local time zone determines day boundaries. Choose **Settings → Open data folder** to see the folder used by this installation.
+Each computer has its own SQLite database. Only backup copies can be synced through a folder. Live timers and edits do not sync between computers. The system's local time zone determines day boundaries. Choose **Settings → Open data folder** to see the folder used by this installation.
 
 - Windows uses `%LOCALAPPDATA%\Clockstitch Time Tracker\clockstitch.sqlite`.
 - macOS uses `~/Library/Application Support/Clockstitch Time Tracker/clockstitch.sqlite`.

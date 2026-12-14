@@ -1,6 +1,6 @@
 import { _electron as electron } from 'playwright';
 import { desktopWindows } from './desktop-fixture.mjs';
-import { copyFile, mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -589,13 +589,34 @@ try {
   await click('Start Coverling');
   await count(1);
   await click('Settings');
+  const synced = join(home, 'Test Drive');
+  await mkdir(synced);
+  await app.evaluate(({ dialog }, folder) => {
+    const open = dialog.showOpenDialog,
+      confirm = dialog.showMessageBox;
+    let tries = 0;
+    dialog.showOpenDialog = async (_owner, options) => {
+      if (!options.properties.includes('openDirectory')) throw Error('Expected folder picker');
+      if (++tries === 1) return { canceled: true, filePaths: [] };
+      dialog.showOpenDialog = open;
+      return { canceled: false, filePaths: [folder] };
+    };
+    dialog.showMessageBox = async (_owner, options) => {
+      if (!options.detail.includes(folder) || options.defaultId !== 0)
+        throw Error('Missing folder confirmation');
+      dialog.showMessageBox = confirm;
+      return { response: 1, checkboxChecked: options.checkboxChecked };
+    };
+  }, synced);
+  await click('Choose folder');
+  await button('Choose folder').waitFor();
+  await click('Choose folder');
+  await page.getByText(/Last copied to folder on/).waitFor();
   await click('Manage backups');
   await wait('Automatic backups are on');
   const backupItems = async () =>
     page.evaluate(async () => (await window.clockstitch.backup({ kind: 'list' })).status.items);
   assert.ok((await backupItems()).some((item) => item.kind === 'auto'));
-  await click('Back up now');
-  await wait('Backup saved on this computer.');
   const manual = (await backupItems()).find((item) => item.kind === 'manual');
   assert.ok(manual);
   await click('Back up now');
@@ -627,8 +648,8 @@ try {
   await wait('Backup deleted.');
   assert.equal((await backupItems()).filter((item) => item.kind === 'manual').length, 1);
   assert.equal(await page.getByRole('button', { name: /^Delete Automatic/ }).count(), 0);
-  const external = join(home, 'copy for another computer.sqlite');
-  await copyFile(join(home, 'Backups', manual.file), external);
+  const external = join(synced, manual.file);
+  assert.deepEqual(await readFile(external), await readFile(join(home, 'Backups', manual.file)));
   await click('Timers');
   await click('Stop Coverling');
   await count(0);
@@ -668,7 +689,10 @@ try {
   assert.equal((await data()).settings.connector, false);
   // Stub just the OS file chooser. The selected file goes through normal validation and restore.
   await app.evaluate(({ dialog }, path) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+    dialog.showOpenDialog = async (_owner, options) => {
+      if (!options.defaultPath.endsWith('Test Drive')) throw Error('Expected the selected folder');
+      return { canceled: false, filePaths: [path] };
+    };
   }, external);
   await click('Restore from file');
   await wait('Restore this backup?');
@@ -744,6 +768,11 @@ try {
   }
   const latest = (await backupItems()).find((item) => item.kind === 'auto');
   assert.notEqual(latest.file, previous);
+  assert.deepEqual(
+    await readFile(join(synced, latest.file)),
+    await readFile(join(home, 'Backups', latest.file)),
+  );
+  console.log('Folder selection, restore from a synced copy and automatic copies across restart OK');
   const latestRow = page
     .locator('.backup-entry')
     .filter({ has: page.getByTitle(latest.file, { exact: true }) });
@@ -757,6 +786,9 @@ try {
   assert.deepEqual((await data()).projects, stopped.projects);
   console.log('Live 30-second automatic backup, preview and restore OK');
   await click('Settings');
+  await click('Stop copying');
+  await button('Choose folder').waitFor();
+  assert.ok((await readFile(external)).length);
   await click('Integrations');
   await page.getByRole('switch', { name: 'Local access' }).click();
   await page.getByRole('switch', { name: 'Allow requests' }).click();

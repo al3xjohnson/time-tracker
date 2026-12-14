@@ -434,10 +434,47 @@ async function checkBackups() {
   if ((status || error) && !quitting && !main.isDestroyed())
     main.webContents.send('backups', error ? { items: status?.items ?? [], warning: error } : status);
 }
+let choosingDestination = false;
+async function changeDestination(stop: boolean): Promise<BackupReply> {
+  if (choosingDestination) throw Error('Finish choosing a backup folder first.');
+  choosingDestination = true;
+  try {
+    let folder: string | null = null;
+    let cleanup = false;
+    if (!stop) {
+      const picked = await dialog.showOpenDialog(main, {
+        title: 'Choose a private folder for backup copies',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (picked.canceled || !picked.filePaths.length || quitting) return {};
+      folder = picked.filePaths[0];
+      const { response, checkboxChecked } = await dialog.showMessageBox(main, {
+        type: 'question',
+        message: 'Save backup copies in this folder?',
+        checkboxLabel: 'Clean up older automatic copies from this device (recommended)',
+        checkboxChecked: true,
+        detail:
+          folder +
+          '\n\nClockstitch will create a backup now and copy each new backup here. Files include notes and are not encrypted by Clockstitch. Anyone with folder access can read them. With cleanup on, Clockstitch keeps the five newest automatic copies and one per day for seven prior active days. It never removes manual or safety copies.',
+        buttons: ['Cancel', 'Save copies'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (response !== 1 || quitting) return {};
+      cleanup = checkboxChecked;
+    }
+    return await backups.run({ kind: 'destination', folder, cleanup });
+  } finally {
+    choosingDestination = false;
+  }
+}
 let confirmingDelete = false;
 async function handleBackup(task: BackupTask): Promise<BackupReply> {
   try {
     switch (task.kind) {
+      case 'chooseDestination':
+      case 'stopCopies':
+        return await changeDestination(task.kind === 'stopCopies');
       case 'list':
       case 'create':
         return await backups.run({ kind: task.kind });
@@ -481,7 +518,7 @@ async function handleBackup(task: BackupTask): Promise<BackupReply> {
       case 'browse': {
         const result = await dialog.showOpenDialog(main, {
           title: 'Choose a Clockstitch backup',
-          defaultPath: backups.folder,
+          defaultPath: (await backups.run({ kind: 'list' })).status?.destination?.folder || backups.folder,
           properties: ['openFile'],
           filters: [{ name: 'Clockstitch backups', extensions: ['sqlite'] }],
         });
@@ -777,7 +814,11 @@ function boot() {
     trusted(e);
     if (e.sender !== main.webContents) throw Error('Use the main window to manage backups.');
     if (quitting) return { error: 'Clockstitch is closing.' };
-    return handleBackup(task);
+    return handleBackup(task).then((reply) => {
+      if (reply.status && task.kind !== 'list' && !quitting && !main.isDestroyed())
+        main.webContents.send('backups', reply.status);
+      return reply;
+    });
   });
   bridge = new LocalBridge(dir, service, (error) => {
     const s = service.snapshot();

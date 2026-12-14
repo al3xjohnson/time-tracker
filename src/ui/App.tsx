@@ -39,12 +39,13 @@ function Navigation({ ui }: { ui: UI }) {
     let pending = true;
     const off = api.onBackup((status) => {
       pending = false;
-      setBackupWarning(status.warning);
+      setBackupWarning(status.warning || status.destination?.warning || '');
     });
     void api
       .backup({ kind: 'list' })
       .then((reply) => {
-        if (pending) setBackupWarning(reply.status?.warning ?? reply.error ?? '');
+        if (pending)
+          setBackupWarning(reply.status?.warning || reply.status?.destination?.warning || reply.error || '');
       })
       .catch(() => {
         if (pending) setBackupWarning('Check backups');

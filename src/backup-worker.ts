@@ -35,6 +35,9 @@ function execute(job: BackupJob): BackupReply {
     case 'csv-cancel':
       transfers.cancel();
       return {};
+    case 'destination':
+      backups.setDestination(job.folder, job.cleanup);
+      return { status: backups.status() };
     case 'list':
       return { status: backups.status() };
     case 'automatic':
