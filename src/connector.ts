@@ -18,7 +18,7 @@ const dataDir = profileDir(
   process.env.CLOCKSTITCH_DATA_DIR,
 );
 const args = process.argv.slice(2);
-let connection = process.env.CLOCKSTITCH_CONNECTION;
+let connection: string | undefined;
 function request(input: Tool, signal?: AbortSignal): Promise<unknown> {
   const unavailable = 'Open Clockstitch and turn on local access in Settings → Integrations.';
   return new Promise((resolve, reject) => {
@@ -162,11 +162,8 @@ async function mcp() {
 }
 async function main() {
   if (args[0] === '--profile') connection = readProfile(dataDir, args.splice(0, 2)[1] ?? '');
-  else if (args[0] === '--connection') connection = args.splice(0, 2)[1] ?? '';
   else if (process.env.CLOCKSTITCH_PROFILE !== undefined)
     connection = readProfile(dataDir, process.env.CLOCKSTITCH_PROFILE);
-  if (connection !== undefined && !/^[a-f0-9]{64}$/.test(connection))
-    throw Error('Invalid connection code. Copy fresh instructions in Clockstitch.');
   const input = parseCommand(args);
   if (input === 'mcp') return mcp();
   console.log(JSON.stringify(await request(input)));

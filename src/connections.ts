@@ -15,7 +15,8 @@ export class Connections {
     db.exec(`
       CREATE TABLE IF NOT EXISTS clients(
         id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE COLLATE NOCASE NOT NULL,
-        code TEXT UNIQUE NOT NULL, access TEXT NOT NULL CHECK(access IN ('read','ask','routine'))
+        code TEXT UNIQUE NOT NULL, access TEXT NOT NULL CHECK(access IN ('read','ask','routine')),
+        assistant TEXT NOT NULL DEFAULT 'other'
       );
       CREATE TABLE IF NOT EXISTS activity(
         id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, source TEXT NOT NULL,
@@ -24,6 +25,7 @@ export class Connections {
         undone INTEGER NOT NULL DEFAULT 0, request TEXT UNIQUE, fingerprint TEXT
       );
     `);
+    // Profiles created by earlier builds of this feature lack the assistant column.
     if (!db.prepare("SELECT 1 FROM pragma_table_info('clients') WHERE name='assistant'").get())
       db.exec("ALTER TABLE clients ADD COLUMN assistant TEXT NOT NULL DEFAULT 'other'");
   }
@@ -73,7 +75,7 @@ export class Connections {
   record(change: Change, at: number, projectId: number, entry?: Entry) {
     const name = this.db.prepare('SELECT name FROM projects WHERE id=?').get(projectId)!.name;
     const entryId = entry?.id ?? null;
-    this.db
+    const added = this.db
       .prepare(
         `INSERT INTO activity(at,source,op,projectId,project,entryId,start,end,automatic,request,fingerprint)
        VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
@@ -91,6 +93,10 @@ export class Connections {
         change.request ?? null,
         change.automatic ? this.fingerprint(projectId, entryId) : null,
       );
+    // Keep the rows shown in the app, plus request IDs long enough to catch a retry.
+    this.db
+      .prepare('DELETE FROM activity WHERE id<=? AND (request IS NULL OR at<?)')
+      .run(Number(added.lastInsertRowid) - shown, at - retention);
   }
   checkRequest(request: string) {
     if (this.db.prepare('SELECT 1 FROM activity WHERE request=?').get(request))
@@ -101,16 +107,21 @@ export class Connections {
       return false;
     if (row.op === 'create')
       return !this.db.prepare('SELECT 1 FROM sessions WHERE projectId=? LIMIT 1').get(row.projectId);
+    // Reopening a timer must not overlap later time on its project, or run beside
+    // a timer started since the stop: the user never chose to run those together.
     if (row.op === 'stop')
       return !this.db
-        .prepare('SELECT 1 FROM sessions WHERE projectId=? AND id<>? AND (end IS NULL OR end>?) LIMIT 1')
-        .get(row.projectId, row.entryId, row.start);
+        .prepare(
+          `SELECT 1 FROM sessions WHERE id<>? AND
+           ((projectId=? AND (end IS NULL OR end>?)) OR (end IS NULL AND start>=?)) LIMIT 1`,
+        )
+        .get(row.entryId, row.projectId, row.start, row.end);
     return row.op === 'add' || row.op === 'start';
   }
   recent(): Activity[] {
     const rows = this.db
-      .prepare('SELECT * FROM activity ORDER BY id DESC LIMIT 30')
-      .all() as unknown as ActivityRow[];
+      .prepare('SELECT * FROM activity ORDER BY id DESC LIMIT ?')
+      .all(shown) as unknown as ActivityRow[];
     return rows.map((row) => ({
       id: row.id,
       at: row.at,
@@ -135,6 +146,8 @@ export class Connections {
     this.db.prepare('UPDATE activity SET undone=1 WHERE id=?').run(id);
   }
 }
+const shown = 30;
+const retention = 30 * 24 * 60 * 60 * 1000;
 type ActivityRow = Omit<Activity, 'canUndo' | 'automatic' | 'undone'> & {
   projectId: number;
   entryId: number | null;

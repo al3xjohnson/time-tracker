@@ -508,7 +508,7 @@ try {
   const code = await readFile(join(home, 'helper-' + workProfile + '.key'), 'utf8');
   assert.ok(/^[a-f0-9]{64}$/.test(code) && !instructions.includes(code));
   assert(!JSON.stringify(await data()).includes(code));
-  const paired = (...args) => helper('--connection', code, ...args);
+  const paired = (...args) => helper('--profile', workProfile, ...args);
   await paired('status');
   await wait('Connected this session');
   const access = page.getByLabel('Permissions for Work assistant');

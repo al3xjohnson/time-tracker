@@ -259,3 +259,25 @@ test('connections and history survive restart, stay out of backups and clear on 
   }
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 });
+test('undoing a stop respects newer timers and old activity is pruned without forgetting requests', async (t) => {
+  const { call, act, routine, tick, state, db } = fixture(t);
+  const code = routine();
+  const undo = (id: number) => act({ kind: 'undoAutomatic', id });
+  await call(code, { op: 'create', name: 'Research' });
+  await call(code, { op: 'create', name: 'Review' });
+  await call(code, add);
+  await assert.rejects(call(code, add), /already added/);
+  await call(code, { op: 'start', id: 1 });
+  tick();
+  await call(code, { op: 'stop', id: 1 });
+  tick();
+  act({ kind: 'start', id: 2 });
+  assert.equal(state().activity![0].canUndo, false);
+  assert.throws(() => undo(5), /no longer/);
+  act({ kind: 'stop', id: 2 });
+  for (let i = 0; i < 40; i++) await call(code, { op: i % 2 ? 'stop' : 'start', id: 2 });
+  assert.equal(state().activity!.length, 30);
+  const rows = db.connections.recent();
+  assert.equal(rows.length, 30);
+  await assert.rejects(call(code, add), /already added/);
+});

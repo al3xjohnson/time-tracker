@@ -123,10 +123,10 @@ export class Service {
     signal: AbortSignal,
     clientId?: number,
     requestKey?: string,
-  ): unknown {
+  ): { result: unknown; changed?: Entry[] } {
     const { op, source } = request;
     if (op === 'import' || op === 'export')
-      return Promise.resolve().then(() => this.transfer!(op, signal, clientId));
+      return { result: Promise.resolve().then(() => this.transfer!(op, signal, clientId)) };
     const change = { op, source, automatic, request: requestKey };
     if (request.op === 'create') {
       const count = this.data.projects.length;
@@ -141,7 +141,7 @@ export class Service {
         },
         change,
       );
-      return { projectId: this.data.projects.at(-1)!.id, created: true, running: false };
+      return { result: { projectId: this.data.projects.at(-1)!.id, created: true, running: false } };
     }
     if (!('projectId' in request)) throw Error('Unknown request.');
     const id = request.projectId;
@@ -151,10 +151,12 @@ export class Service {
         .entriesBetween(request.start, request.end)
         .find((e) => e.projectId === id && e.start === request.start && e.end === request.end)!;
       return {
-        projectId: id,
-        entryId: entry.id,
-        start: new Date(entry.start).toISOString(),
-        end: new Date(request.end).toISOString(),
+        result: {
+          projectId: id,
+          entryId: entry.id,
+          start: new Date(entry.start).toISOString(),
+          end: new Date(request.end).toISOString(),
+        },
       };
     }
     if (request.op === 'edit' || request.op === 'delete') {
@@ -172,15 +174,19 @@ export class Service {
             },
         change,
       );
-      return { entryId: entry.id, changed: true };
+      return { result: { entryId: entry.id, changed: true } };
     }
-    this.apply(
+    const changed = this.apply(
       op === 'stop'
         ? { kind: 'stop', id }
         : { kind: 'start', id, mode: decision === 'allow' ? undefined : decision },
       change,
     );
-    return { projectId: id, running: op === 'start', switched: decision === 'switch' };
+    // Timer updates carry no connection list, so a newly seen client needs a full update.
+    return {
+      result: { projectId: id, running: op === 'start', switched: decision === 'switch' },
+      changed: clientId === undefined || this.connected.has(clientId) ? changed : undefined,
+    };
   }
   dispatch(revision: number, input: Action) {
     if (this.restoring) throw Error('Restore in progress. Try again shortly.');
@@ -199,11 +205,12 @@ export class Service {
       const { op } = p.request;
       const needsChoice = op === 'start' && this.data.entries.some((e) => e.end === null);
       if (needsChoice !== (a.decision !== 'allow')) throw Error('Choose a timer action.');
-      const result = this.perform(p.request, false, a.decision, p.signal, p.clientId, p.requestKey);
+      const done = this.perform(p.request, false, a.decision, p.signal, p.clientId, p.requestKey);
+      changed = done.changed;
       if (p.clientId) this.connected.add(p.clientId);
       this.pending = null;
       p.cleanup();
-      p.resolve(result);
+      p.resolve(done.result);
     } else {
       changed = this.apply(a);
       this.cancel('Clockstitch changed while approval was pending. Request again.');
@@ -329,9 +336,9 @@ export class Service {
     }
     if (this.pending) throw Error('Another request is waiting for approval.');
     if (routine && client?.access === 'routine') {
-      const result = this.perform(request, true, 'allow', signal, client.id, requestKey);
+      const { result, changed } = this.perform(request, true, 'allow', signal, client.id, requestKey);
       this.connected.add(client.id);
-      this.publish();
+      this.publish(changed);
       return result;
     }
     return new Promise((resolve, reject) => {
