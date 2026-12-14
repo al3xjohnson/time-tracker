@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import { X, TriangleAlert, ArrowRightLeft, Play } from 'lucide-react';
-import { type Choice, type Project, type Entry, dayStart, ordered } from '../model';
+import { type Choice, type Project, type Entry, dayStart, ordered, addDays } from '../model';
+import { minute, splitDuration, durationMs, suggestRange, type TimeRange } from '../duration';
 import {
   type UI,
   type Editor,
@@ -268,40 +269,138 @@ function SessionEditor({
   close,
   error,
 }: Props & { entry?: Entry; projectId?: number; date: number }) {
-  const [end] = useState(e ? e.end : date === dayStart(ui.now) ? ui.now : date + 10 * 3600000);
-  const [start] = useState(e?.start ?? Math.max(date, (end ?? ui.now) - 1800000));
+  const live = e?.end === null;
+  const [openedAt] = useState(ui.now);
+  const [project, setProject] = useState(e?.projectId ?? projectId ?? ordered(ui.state.projects)[0]?.id);
+  const [exact, setExact] = useState(live);
+  const [fixed, setFixed] = useState<TimeRange | undefined>(() =>
+    e && e.end !== null ? { start: e.start, end: e.end } : undefined,
+  );
+  const [fields, setFields] = useState(() =>
+    fixed ? splitDuration(fixed.end - fixed.start) : { hours: '', minutes: '' },
+  );
   const [localError, setError] = useState('');
-  function save(form: HTMLFormElement, stop = false) {
-    if (!form.reportValidity()) return;
-    const f = new FormData(form);
-    // Retain original subsecond precision and offset for fields the user didn't change.
-    function read(key: string, original: number) {
-      const raw = String(f.get(key)),
-        value = raw.length === 16 ? raw + ':00' : raw;
-      if (local(original) === value) return original;
-      const ms = Date.parse(value);
-      if (!Number.isFinite(ms) || local(ms) !== value) return NaN;
-      return ms;
-    }
-    const begin = read('start', start),
-      finish = end === null ? (stop ? 'now' : null) : read('end', end);
-    if (!Number.isFinite(begin) || Number.isNaN(finish)) {
+  const hoursInput = useRef<HTMLInputElement>(null);
+  const startInput = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const [edited, setEdited] = useState(false);
+  const amount = durationMs(fields);
+  const range =
+    fixed && !edited
+      ? fixed
+      : amount
+        ? fixed
+          ? { start: fixed.start, end: fixed.start + amount }
+          : suggestRange(ui.state.entries, project, date, openedAt, amount)
+        : undefined;
+  const validRange = range && range.end <= 8640000000000000 ? range : undefined;
+  const initialExact = live ? { start: e.start, end: openedAt } : fixed;
+  const displayTime = (t: number) => (dayStart(t) === date ? clock(t) : dateLabel(t, true) + ' ' + clock(t));
+  const preview = validRange
+    ? (dayStart(validRange.start) === date ? dateLabel(date, true) + ' · ' : '') +
+      displayTime(validRange.start) +
+      ' – ' +
+      displayTime(validRange.end)
+    : dateLabel(date, true);
+  const invalid = !amount
+    ? 'Enter a duration, like 1.5 hours or 45 minutes.'
+    : !validRange
+      ? 'No open time fits on this day. Shorten the entry or adjust the times.'
+      : validRange.end > Date.now()
+        ? 'This would end in the future. Shorten the entry or adjust the times.'
+        : '';
+  const conflict =
+    validRange &&
+    ui.state.entries.some(
+      (row) =>
+        row.id !== e?.id &&
+        row.projectId === project &&
+        row.start < validRange.end &&
+        (row.end ?? Infinity) > validRange.start,
+    );
+  const warning =
+    !edited && fixed
+      ? ''
+      : conflict
+        ? 'This overlaps another session for this project. Shorten it or adjust the times.'
+        : invalid;
+  function read(form: HTMLFormElement, key: string, original: number) {
+    const raw = String(new FormData(form).get(key)),
+      value = raw.length === 16 ? raw + ':00' : raw;
+    // Preserve the original instant through note-only edits and DST transitions.
+    if (local(original) === value) return original;
+    const ms = Date.parse(value);
+    if (!Number.isFinite(ms) || local(ms) !== value) return NaN;
+    return ms;
+  }
+  function readExact(form: HTMLFormElement) {
+    const start = read(form, 'start', initialExact!.start);
+    const end = live ? openedAt : read(form, 'end', initialExact!.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) {
       setError('Choose a valid local time.');
       return;
     }
+    if (!live && end <= start) {
+      setError('The end must be after the start.');
+      return;
+    }
+    return { start, end };
+  }
+  function changeMode() {
+    if (exact) {
+      const form = formRef.current!;
+      if (!form.reportValidity()) return;
+      const next = readExact(form);
+      if (!next) return;
+      setFixed(next);
+      setFields(splitDuration(next.end - next.start));
+      setEdited(false);
+    } else {
+      const fallbackEnd = Math.min(openedAt, addDays(date, 1));
+      setFixed(
+        validRange ??
+          fixed ??
+          suggestRange(ui.state.entries, project, date, openedAt, 30 * minute) ?? {
+            start: Math.max(date, fallbackEnd - 30 * minute),
+            end: fallbackEnd,
+          },
+      );
+    }
+    setError('');
+    setExact(!exact);
+    requestAnimationFrame(() => (exact ? hoursInput : startInput).current?.focus());
+  }
+  function save(form: HTMLFormElement, stop = false) {
+    if (!form.reportValidity()) return;
+    if (!exact && warning) {
+      setError(warning);
+      return;
+    }
+    const times = exact ? readExact(form) : validRange;
+    if (!times) return;
     setError('');
     ui.act({
       kind: 'save',
       id: e?.id,
-      projectId: end === null ? e!.projectId : Number(f.get('project')),
-      note: String(f.get('note')),
-      start: begin,
-      end: finish,
+      projectId: project,
+      note: String(new FormData(form).get('note')),
+      start: times.start,
+      end: live ? (stop ? 'now' : null) : times.end,
     });
+  }
+  function change(field: 'hours' | 'minutes', value: string) {
+    setEdited(true);
+    setError('');
+    setFields((prev) => ({
+      ...prev,
+      [field]: value,
+      ...(field === 'hours' && /[.,]/.test(value) ? { minutes: '' } : {}),
+    }));
   }
   return (
     <Dialog title={e ? 'Edit session' : 'Add time'} close={close}>
       <form
+        ref={formRef}
         onSubmit={(ev) => {
           ev.preventDefault();
           save(ev.currentTarget);
@@ -310,11 +409,14 @@ function SessionEditor({
         <label>
           Project
           <select
-            data-initial
             name="project"
             required
-            disabled={end === null}
-            defaultValue={e?.projectId ?? projectId ?? ordered(ui.state.projects)[0]?.id}
+            disabled={live}
+            value={project}
+            onChange={(ev) => {
+              setProject(Number(ev.target.value));
+              setError('');
+            }}
           >
             {ui.state.projects
               .filter((p) => !p.archived || p.id === e?.projectId)
@@ -325,23 +427,87 @@ function SessionEditor({
               ))}
           </select>
         </label>
-        <label>
-          Start
-          <input required type="datetime-local" name="start" step="1" defaultValue={local(start)} />
-        </label>
-        {end === null ? (
-          <div className="on">Timer running</div>
+        {exact ? (
+          <>
+            <label>
+              Start
+              <input
+                data-initial
+                ref={startInput}
+                required
+                type="datetime-local"
+                name="start"
+                step="1"
+                defaultValue={local(initialExact!.start)}
+              />
+            </label>
+            {live ? (
+              <div className="on">Timer running</div>
+            ) : (
+              <>
+                <label>
+                  End
+                  <input
+                    required
+                    type="datetime-local"
+                    name="end"
+                    step="1"
+                    defaultValue={local(initialExact!.end)}
+                  />
+                </label>
+                <button type="button" className="tlink time-mode" onClick={changeMode}>
+                  Use hours and minutes
+                </button>
+              </>
+            )}
+          </>
         ) : (
-          <label>
-            End
-            <input required type="datetime-local" name="end" step="1" defaultValue={local(end)} />
-          </label>
+          <div className="duration-editor">
+            <div className="duration-inputs">
+              <label>
+                Hours
+                <input
+                  data-initial
+                  ref={hoursInput}
+                  name="hours"
+                  inputMode="decimal"
+                  placeholder="0"
+                  maxLength={8}
+                  value={fields.hours}
+                  onFocus={(ev) => ev.target.select()}
+                  onChange={(ev) => change('hours', ev.target.value)}
+                />
+              </label>
+              <label>
+                Minutes
+                <input
+                  name="minutes"
+                  inputMode="numeric"
+                  placeholder="0"
+                  maxLength={2}
+                  value={fields.minutes}
+                  onFocus={(ev) => ev.target.select()}
+                  onChange={(ev) => change('minutes', ev.target.value)}
+                />
+              </label>
+            </div>
+            <div className="spread time-preview">
+              <small aria-live="polite">
+                {preview}
+                {validRange && validRange.end - validRange.start < minute ? ' · < 1 min' : ''}
+              </small>
+              <button type="button" className="tlink" onClick={changeMode}>
+                Adjust times
+              </button>
+            </div>
+          </div>
         )}
+
         <label>
           Note (optional)
           <textarea name="note" rows={2} maxLength={500} defaultValue={e?.note} />
         </label>
-        <ErrorLine error={localError || error} />
+        <ErrorLine error={localError || (!exact && edited && amount ? warning : '') || error} />
         <div className="toolbar">
           {e && (
             <button

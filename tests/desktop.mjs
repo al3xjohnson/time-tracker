@@ -325,6 +325,7 @@ try {
   await click('Restore');
   await click('History');
   await click('Add time');
+  await click('Adjust times');
   const historical = new Date(Date.now() - 2 * 86400000);
   const day = [
     historical.getFullYear(),
@@ -337,6 +338,7 @@ try {
   await page.locator('form button[type=submit]').click();
   await wait('Manual session');
   await page.getByText('Manual session').click();
+  await click('Adjust times');
   await page.locator('input[name=end]').fill(day + 'T12:00:00');
   await click('Save');
   await page.getByText('02:00:00', { exact: true }).waitFor();
@@ -347,6 +349,7 @@ try {
   assert.deepEqual(await totals(), ['02:00:00', '02:00:00']);
   await click('History');
   await page.getByText('Manual session').click();
+  await click('Adjust times');
   await page.locator('input[name=start]').fill(day + 'T11:30:00');
   await click('Save');
   await page.getByText('00:30:00', { exact: true }).waitFor();
@@ -359,6 +362,40 @@ try {
   await click('Delete');
   await click('Delete');
   await wait('No sessions this day');
+  await click('Add time');
+  const hours = page.getByLabel('Hours', { exact: true }),
+    minutes = page.getByLabel('Minutes', { exact: true });
+  assert.ok(await hours.evaluate((el) => el === document.activeElement));
+  assert.equal(await page.locator('input[type=datetime-local]').count(), 0);
+  await hours.fill('1.5');
+  await page.getByLabel('Note (optional)').fill('Duration only');
+  await page.locator('form button[type=submit]').click();
+  await page.getByText('01:30:00', { exact: true }).waitFor();
+  const durationRow = page.getByText('Duration only', { exact: true });
+  await durationRow.click();
+  assert.equal(await hours.inputValue(), '1');
+  assert.equal(await minutes.inputValue(), '30');
+  await hours.fill('2');
+  await minutes.fill('0');
+  await click('Adjust times');
+  const initialStart = await page.locator('input[name=start]').inputValue();
+  await click('Use hours and minutes');
+  await click('Save');
+  await page.getByText('02:00:00', { exact: true }).waitFor();
+  await durationRow.click();
+  await hours.fill('0');
+  await minutes.fill('45');
+  await click('Save');
+  await page.getByText('00:45:00', { exact: true }).waitFor();
+  await durationRow.click();
+  await click('Adjust times');
+  assert.equal(await page.locator('input[name=start]').inputValue(), initialStart);
+  await click('Delete');
+  await click('Delete');
+  await wait('No sessions this day');
+  console.log(
+    'Duration entry, decimal hours, longer and shorter edits, fixed start and exact time controls OK',
+  );
   await click('Projects');
   await click('Start Admin');
   await count(1);

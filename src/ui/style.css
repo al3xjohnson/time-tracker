@@ -1684,6 +1684,33 @@ select {
     gap: 16px;
     min-width: 0;
   }
+  .duration-inputs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .panel .duration-inputs input[name] {
+    height: 48px;
+    font: 550 21px/1.2 var(--num);
+    letter-spacing: -.04em;
+  }
+  .time-preview {
+    margin-top: 9px;
+    gap: 6px;
+  }
+  .time-preview small {
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+  }
+  .time-preview .tlink, .panel .time-mode {
+    font-size: 12px;
+    min-height: 24px;
+    flex: none;
+  }
+  .panel .time-mode {
+    justify-self: start;
+    margin: -8px 0;
+  }
   .panel input,
   .panel select {
     box-sizing: border-box;
