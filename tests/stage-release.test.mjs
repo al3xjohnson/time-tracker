@@ -101,4 +101,16 @@ test('two release tags from main preserve notes, exclude stale inputs and never 
   assert.equal(releaseChanges(second, '0.5.1'), releaseChanges(first, '0.5.1'));
   assert.equal(releaseChanges(second, '0.5.0'), 'First release.');
   assert.equal(JSON.parse(git('show', 'main:package.json')).version, version);
+
+  // Republish the same source tree with different commit metadata, leaving the release tag intact.
+  restore();
+  const rewritten = git('commit-tree', main + '^{tree}', '-p', 'v0.5.0', '-m', 'Rewritten source (#12)');
+  git('switch', '-qc', 'rewritten', rewritten);
+  git('cherry-pick', 'main');
+  run('minor');
+  assert.equal(
+    releaseChanges(read('CHANGELOG.md'), '0.6.0'),
+    '- Updated totals.\n\n### Other changes\n\n- Show totals (#14)' +
+      compare(rewritten, git('rev-parse', 'HEAD')),
+  );
 });

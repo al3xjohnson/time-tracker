@@ -17,8 +17,20 @@ const unreleased = (text) =>
     .join('\n')
     .trim() ?? '';
 
-// Tags can be children of main rather than ancestors. The merge base is the
-// source the last release used, including its unconsumed Unreleased section.
+// Published tags stay fixed when source commits are rewritten. For a release
+// built as a child of main, recover its original source by exact tree identity.
+function releaseBase(tag) {
+  const base = git('merge-base', tag, 'HEAD');
+  const [release, parent] = git('show', '-s', '--format=%H %P', tag + '^{commit}').split(' ');
+  if (!parent || base === release || base === parent) return base;
+
+  const tree = git('rev-parse', parent + '^{tree}');
+  const match = git('log', '--first-parent', '--reverse', '--format=%H %T', base + '..HEAD')
+    .split('\n')
+    .find((line) => line.endsWith(' ' + tree));
+  return match ? match.split(' ')[0] : base;
+}
+
 export function stageRelease(bump, expectedTree) {
   const tags = git('tag', '--list', 'v*').split('\n');
   const version = nextVersion(tags, bump);
@@ -26,7 +38,7 @@ export function stageRelease(bump, expectedTree) {
   const tag = 'refs/tags/v' + previous;
   if (git('status', '--porcelain', '--untracked-files=no'))
     throw Error('Stage releases in a clean checkout.');
-  const base = git('merge-base', tag, 'HEAD');
+  const base = releaseBase(tag);
   const pkg = JSON.parse(file('HEAD', 'package.json'));
   const lock = JSON.parse(file('HEAD', 'package-lock.json'));
   if (pkg.version !== lock.version || pkg.version !== lock.packages[''].version)
