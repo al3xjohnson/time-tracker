@@ -117,11 +117,13 @@ function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean })
         <strong>
           {failed
             ? 'Update unsuccessful.'
-            : busy
-              ? 'Updating Clockstitch to ' + latest + '.'
-              : 'Clockstitch ' + latest + ' is ready.'}
+            : !latest
+              ? 'Checking for updates.'
+              : busy
+                ? 'Updating Clockstitch to ' + latest + '.'
+                : 'Clockstitch ' + latest + ' is ready.'}
         </strong>{' '}
-        <span>{error ?? 'Timers keep running while the app restarts.'}</span>
+        <span>{error ?? (latest ? 'Timers keep running while the app restarts.' : '')}</span>
       </div>
       <button
         className="primary"
@@ -148,6 +150,17 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [state, setState] = useState(initial);
   const [theme, setTheme] = useState(setup.theme);
   const [update, setUpdate] = useState<UpdateStatus>();
+  // Keep the banner through a re-check after an expired offer or failed restart,
+  // so the check's progress and any error stay where the user clicked.
+  const [banner, setBanner] = useState(false);
+  function receive(value: UpdateStatus) {
+    setUpdate(value);
+    setBanner(
+      (shown) =>
+        !!(value.latest || value.manualDownload) ||
+        (shown && (value.stage === 'checking' || value.stage === 'error')),
+    );
+  }
   const updating =
     update?.stage === 'downloading' || update?.stage === 'installing' || update?.stage === 'restarting';
   useEffect(() => {
@@ -155,10 +168,10 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     let received = false;
     const off = api.onUpdate((value) => {
       received = true;
-      setUpdate(value);
+      receive(value);
     });
     void api.updates('status').then((value) => {
-      if (!received) setUpdate(value);
+      if (!received) receive(value);
     });
     return off;
   }, []);
@@ -494,9 +507,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       ) : (
         <div className="page">
           <Navigation ui={ui} />
-          {update && (update.latest || update.manualDownload) && (
-            <UpdateBanner update={update} busy={updating} />
-          )}
+          {update && banner && <UpdateBanner update={update} busy={updating} />}
           <main className="main" inert={updating} key={page === 'settings' ? page + preferencesVisit : page}>
             <Screen ui={ui} />
           </main>

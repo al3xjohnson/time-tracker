@@ -401,6 +401,17 @@ try {
     globalThis.fetch = globalThis.validFetch;
   });
   await go('Timers');
+  // A failed re-check must report in the banner instead of removing it.
+  await app.evaluate(() => {
+    globalThis.fetch = async () => {
+      throw Error('offline');
+    };
+  });
+  await offer.getByRole('button', { name: 'Check for updates' }).press('Enter');
+  await offer.getByText(/Could not verify the latest version/).waitFor();
+  await app.evaluate(() => {
+    globalThis.fetch = globalThis.validFetch;
+  });
   await offer.getByRole('button', { name: 'Check for updates' }).press('Enter');
   await offer.getByRole('button', { name: 'Install update' }).waitFor();
   await go('Timers');
