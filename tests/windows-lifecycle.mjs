@@ -2,7 +2,18 @@
 // per-user shortcuts and registry values and the test refuses existing installs.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  rmdir,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
@@ -245,7 +256,8 @@ console.log('Repair restored missing resources and preserved the timer and backu
 const staging = join(root, 'Staging', process.arch);
 const blocker = join(staging, 'keep.txt');
 const installed = await Promise.all(appFiles.map((file) => digest(file)));
-await mkdir(staging, { recursive: true });
+await mkdir(join(root, 'Staging'), { recursive: true });
+await mkdir(staging);
 await writeFile(blocker, 'keep', { flag: 'wx' });
 await rename(join(root, 'App'), join(root, 'Previous'));
 assert.throws(() => run(setup, ['/S']), { status: 1 });
@@ -254,7 +266,11 @@ assert.deepEqual(await Promise.all(appFiles.map((file) => digest(file))), instal
 await verify(false);
 await verifyData(copies);
 await reopen();
+// Setup deliberately refuses an unowned staging directory even when empty.
+// Remove only this fixture's file and empty directory before the next update.
 await unlink(blocker);
+await rmdir(staging);
+assert.ok(!existsSync(staging));
 console.log('Interrupted replacement recovered the working app and preserved the timer and backups.');
 
 // The new switch must reopen the installed executable, unlike ordinary /S.
@@ -269,7 +285,8 @@ execFileSync(
     `
     $ErrorActionPreference = 'Stop'
     $installer = Start-Process -FilePath '${setup.replaceAll("'", "''")}' -ArgumentList '/S','/CLOCKSTITCHUPDATE' -PassThru
-    if (-not $installer.WaitForExit(120000) -or $installer.ExitCode -ne 0) { throw 'Silent update failed' }
+    if (-not $installer.WaitForExit(120000)) { throw 'Silent update timed out' }
+    if ($installer.ExitCode -ne 0) { throw "Silent update failed with exit code $($installer.ExitCode)" }
     $child = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($installer.Id)" |
       Where-Object { $_.ExecutablePath -eq '${exe.replaceAll("'", "''")}' }
     if (@($child).Count -ne 1 -or $child.CommandLine -match '--update-failed') { throw 'Setup did not restart Clockstitch' }
