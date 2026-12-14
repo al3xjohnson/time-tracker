@@ -66,7 +66,11 @@ The publisher checks the run and commit, downloads the two CI artifacts into a n
 
 Keep the publisher's Ed25519 key at `.publisher/updates-private.pem` outside version control and save a secure offline copy. Only the public keys from `src/update-key.json` ship with the app. Losing the private key prevents existing installations from verifying new updates. The update signature is independent of Windows publisher trust and Apple notarization.
 
-Publish exactly five files. Include `Clockstitch-Setup.exe`, `Clockstitch.dmg`, their two `.sha256` checksums and `clockstitch-update.json`. Check the download links after publication.
+Publish exactly five files. Include `Clockstitch-Setup.exe`, `Clockstitch.dmg`, their two `.sha256` checksums and `clockstitch-update.json`. After publication, **Check public Clockstitch downloads** checks the live Mac and Windows links on clockstitch.com, the latest release tag, the signed update and its expiration, and both checksum files. It follows the versioned download paths used by the app and hashes the public installers without saving or executing them. The hosted publisher calls this read-only workflow after approval and publication. A release published locally triggers it through the GitHub release event.
+
+If this check fails, the release may already be public. Inspect the public assets and rerun the download check alone from Actions or run `npm run release:verify -- --tag v0.8.0` with the intended tag. Do not republish or move a tag to retry verification.
+
+The existing daily dependency workflow has a separate job that runs `npm run release:verify -- --metadata-only`. It checks the same links, signatures and checksum files without transferring installer bodies. The job annotates offers with 14 days or less remaining, fails on expiry and never signs or renews an offer. Plan an approved release before expiration.
 
 ## Signing and key rotation
 

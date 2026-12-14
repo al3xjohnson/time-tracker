@@ -6,8 +6,12 @@ import { z } from 'zod';
 import type { UpdateStatus } from './model';
 
 export const releases = 'https://github.com/clockstitch/clockstitch/releases';
+export const installers = { mac: 'Clockstitch.dmg', windows: 'Clockstitch-Setup.exe' } as const;
+export const manifestUrl = releases + '/latest/download/clockstitch-update.json';
+export const installerUrl = (version: string, file: string) =>
+  releases + '/download/v' + version + '/' + file;
 const expiredMessage = 'Update information expired. Check again or open GitHub Releases from Settings.';
-const agent =
+export const agent =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
 const manifest = z.strictObject({
@@ -19,8 +23,8 @@ type Release = z.infer<typeof manifest> & { expires: number };
 export class InstallError extends Error {}
 export class ManualInstallError extends InstallError {}
 const day = 86400000;
-const installerLimit = 512 * 1024 * 1024;
-function readManifest(bytes: Buffer, keys: string[], now: number): Release {
+export const installerLimit = 512 * 1024 * 1024;
+export function readManifest(bytes: Buffer, keys: string[], now: number): Release {
   const { payload, signature, issued, expires, proof } = JSON.parse(bytes.toString('utf8'));
   if (typeof payload !== 'string' || typeof signature !== 'string') throw Error('Invalid manifest');
   const key = keys.find((pub) => verify(null, Buffer.from(payload), pub, Buffer.from(signature, 'base64')));
@@ -46,7 +50,7 @@ function newer(candidate: string, current: string) {
   return false;
 }
 
-async function download(
+export async function download(
   url: string,
   limit: number,
   consume: (chunk: Uint8Array, total?: number) => Promise<void>,
@@ -129,7 +133,7 @@ export class Updates {
     return this.state;
   }
   private get file() {
-    return this.options.windows ? 'Clockstitch-Setup.exe' : 'Clockstitch.dmg';
+    return this.options.windows ? installers.windows : installers.mac;
   }
   private get path() {
     return join(this.options.cache, this.file);
@@ -173,22 +177,18 @@ export class Updates {
       lastPercent = 0;
     try {
       const get = this.options.download ?? download;
-      await get(
-        releases + '/download/v' + release.version + '/' + this.file,
-        installerLimit,
-        async (bytes, total) => {
-          digest.update(bytes);
-          await handle.writeFile(bytes);
-          received += bytes.byteLength;
-          if (total) {
-            const percent = Math.min(99, Math.floor((received * 100) / total));
-            if (percent > lastPercent) {
-              lastPercent = percent;
-              this.send('downloading', { progress: percent });
-            }
+      await get(installerUrl(release.version, this.file), installerLimit, async (bytes, total) => {
+        digest.update(bytes);
+        await handle.writeFile(bytes);
+        received += bytes.byteLength;
+        if (total) {
+          const percent = Math.min(99, Math.floor((received * 100) / total));
+          if (percent > lastPercent) {
+            lastPercent = percent;
+            this.send('downloading', { progress: percent });
           }
-        },
-      );
+        }
+      });
       await handle.sync();
     } finally {
       await handle.close();
@@ -205,7 +205,7 @@ export class Updates {
       let next: Release;
       try {
         const chunks: Uint8Array[] = [];
-        await get(releases + '/latest/download/clockstitch-update.json', 65536, async (bytes) => {
+        await get(manifestUrl, 65536, async (bytes) => {
           chunks.push(bytes);
         });
         next = readManifest(Buffer.concat(chunks), publicKeys, clock());

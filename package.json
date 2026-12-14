@@ -27,6 +27,7 @@
     "installers:ci": "npm run build && node scripts/installers/windows.mjs --bundle --no-checksums && node scripts/installers/mac.mjs --no-checksums && node scripts/installers/checksums.mjs",
     "installers:windows": "node scripts/installers/windows.mjs",
     "installers:mac": "node scripts/installers/mac.mjs",
+    "release:verify": "node --import tsx scripts/verify-release.mjs",
     "release:publish": "node scripts/publish-update.mjs",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,html}\" \"scripts/**/*.mjs\" \"tests/**/*.{ts,mjs,cjs}\" package.json",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css,html}\" \"scripts/**/*.mjs\" \"tests/**/*.{ts,mjs,cjs}\" package.json",
