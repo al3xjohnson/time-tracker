@@ -118,6 +118,38 @@ test('bounded snapshots retain long timers, cross-week entries and complete hist
   assert.throws(() => service.history(old, 0), /changed/);
   assert.equal(service.history(old, 1).length, 1);
 });
+test('Sunday reports agree for the connector and older weeks without double-counting', async (t) => {
+  const now = new Date(2026, 11, 13, 18).getTime();
+  const db = new Tracker(':memory:', () => now);
+  const service = new Service(
+    db,
+    () => {},
+    45000,
+    undefined,
+    () => now,
+  );
+  t.after(() => service.close());
+  const act = (a: Action) => service.dispatch(service.snapshot().revision, a);
+  act(project);
+  act({ kind: 'settings', key: 'connector', value: true });
+  for (const weeks of [0, -4]) {
+    for (const days of [-1, 0, 6]) {
+      const start = addDays(now, weeks * 7 + days) - 3600000;
+      if (start > now) continue;
+      act({ kind: 'save', projectId: 1, start, end: start + 3000, note: String(days) });
+    }
+  }
+  const report = async () =>
+    service.tool('Local MCP', { op: 'report', period: 'week' }, new AbortController().signal);
+  const older = () => service.history(addDays(now, -28), service.snapshot().revision).map((e) => e.note);
+  assert.deepEqual(older(), ['0', '-1']);
+  assert.equal(((await report()) as { elapsedMs: number }).elapsedMs, 6000);
+  act({ kind: 'settings', key: 'sundayStart', value: true });
+  assert.deepEqual(older(), ['6', '0']);
+  const r = (await report()) as { elapsedMs: number; from: string };
+  assert.equal(r.elapsedMs, 3000);
+  assert.equal(Date.parse(r.from), new Date(2026, 11, 13).getTime());
+});
 test('backup restore serializes mutations and approvals and unlocks after failure', async (t) => {
   const db = new Tracker(':memory:');
   const svc = new Service(db, () => {});

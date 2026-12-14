@@ -9,7 +9,13 @@ export type Project = {
   archived: boolean;
 };
 export type Entry = { id: number; projectId: number; start: number; end: number | null; note: string };
-export type Settings = { seconds: boolean; shortcuts: boolean; connector: boolean; control: boolean };
+export type Settings = {
+  seconds: boolean;
+  sundayStart: boolean;
+  shortcuts: boolean;
+  connector: boolean;
+  control: boolean;
+};
 export type Data = { projects: Project[]; entries: Entry[]; settings: Settings; since?: number };
 export type Proposal = {
   id: string;
@@ -130,7 +136,7 @@ export const schema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('delete'), id }),
   z.strictObject({
     kind: z.literal('settings'),
-    key: z.enum(['seconds', 'shortcuts', 'connector', 'control']),
+    key: z.enum(['seconds', 'sundayStart', 'shortcuts', 'connector', 'control']),
     value: z.boolean(),
   }),
   z.strictObject({
@@ -173,8 +179,9 @@ export function addDays(t: number, n: number) {
   d.setDate(d.getDate() + n);
   return midnight ? dayStart(d.getTime()) : d.getTime();
 }
-export function weekStart(t: number) {
-  return dayStart(addDays(t, -((new Date(t).getDay() + 6) % 7)));
+export function weekStart(t: number, sundayStart = false) {
+  const weekday = new Date(t).getDay();
+  return dayStart(addDays(t, -(sundayStart ? weekday : (weekday + 6) % 7)));
 }
 export function summary(entries: Entry[], from: number, to: number, now: number) {
   const totals = new Map<number, number>();

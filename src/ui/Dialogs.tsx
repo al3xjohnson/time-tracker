@@ -278,8 +278,9 @@ function AddEntry({ ui, projectId, date, close, error }: Props & { projectId?: n
   const [changeDay, setChangeDay] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
-  const week = weekStart(day);
-  const past = week < (ui.state.since ?? -Infinity) && week !== weekStart(ui.date);
+  const { sundayStart } = ui.state.settings;
+  const week = weekStart(day, sundayStart);
+  const past = week < (ui.state.since ?? -Infinity) && week !== weekStart(ui.date, sundayStart);
   const [older, setOlder] = useState<{ week: number; revision: number; entries?: Entry[] }>();
   const revision = ui.state.revision;
   useEffect(() => {

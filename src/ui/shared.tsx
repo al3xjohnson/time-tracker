@@ -219,15 +219,17 @@ export function AddTime({ ui, link = false }: { ui: UI; link?: boolean }) {
   );
 }
 
-const rangeTitle = (monday: number) => dateLabel(monday, true) + ' – ' + dateLabel(addDays(monday, 6), true);
+const rangeTitle = (start: number) => dateLabel(start, true) + ' – ' + dateLabel(addDays(start, 6), true);
 function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number }) {
-  // A week belongs to the month of its Thursday. Start there even across a year boundary.
+  const { sundayStart } = ui.state.settings;
+  const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  if (sundayStart) weekdays.unshift(weekdays.pop()!);
+  // Open on the month containing the middle of the selected week.
   const [month, setMonth] = useState(() => addDays(first, 3));
   const anchor = new Date(month);
   const at = (offset: number) => new Date(anchor.getFullYear(), anchor.getMonth() + offset, 1).getTime();
   const rows = [];
-  for (let monday = weekStart(at(0)); monday < at(1); monday = addDays(monday, 7)) {
-    const start = monday;
+  for (let start = weekStart(at(0), sundayStart); start < at(1); start = addDays(start, 7)) {
     rows.push(
       <button
         key={start}
@@ -237,7 +239,7 @@ function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number 
         className="weekrow"
         onClick={(event) => {
           event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover();
-          ui.setDate(start === weekStart(today) ? today : start);
+          ui.setDate(start === weekStart(today, sundayStart) ? today : start);
         }}
       >
         {Array.from({ length: 7 }, (_, offset) => {
@@ -278,24 +280,24 @@ function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number 
               type="month"
               aria-label="Jump to month"
               value={local(month).slice(0, 7)}
-              max={local(Math.max(today, addDays(weekStart(today), 3))).slice(0, 7)}
+              max={local(Math.max(today, addDays(weekStart(today, sundayStart), 3))).slice(0, 7)}
               onChange={(e) => {
                 const t = Date.parse(e.target.value + '-01T00:00');
-                if (Number.isFinite(t) && weekStart(t) <= today) setMonth(t);
+                if (Number.isFinite(t) && weekStart(t, sundayStart) <= today) setMonth(t);
               }}
             />
           </label>
           <button
             className="iconbutton"
             title="Next month"
-            disabled={weekStart(at(1)) > today}
+            disabled={weekStart(at(1), sundayStart) > today}
             onClick={() => setMonth(at(1))}
           >
             <ChevronRight />
           </button>
         </div>
         <div className="weekdays" aria-hidden="true">
-          {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
+          {weekdays.map((day) => (
             <span key={day}>{day}</span>
           ))}
         </div>
@@ -306,8 +308,9 @@ function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number 
 }
 export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
   const today = dayStart(ui.now);
-  const first = weekly ? weekStart(ui.date) : ui.date;
-  const current = first === (weekly ? weekStart(today) : today);
+  const { sundayStart } = ui.state.settings;
+  const first = weekly ? weekStart(ui.date, sundayStart) : ui.date;
+  const current = first === (weekly ? weekStart(today, sundayStart) : today);
   const days = weekly ? 7 : 1;
   const period = weekly ? 'week' : 'day';
   return (

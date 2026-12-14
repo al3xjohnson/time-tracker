@@ -12,7 +12,13 @@ import {
   schema,
 } from './model';
 
-const initial: Settings = { seconds: true, shortcuts: true, connector: false, control: false };
+const initial: Settings = {
+  seconds: true,
+  sundayStart: false,
+  shortcuts: true,
+  connector: false,
+  control: false,
+};
 export class Tracker {
   private db: DatabaseSync;
   private statements = new Map<string, StatementSync>();
@@ -87,9 +93,9 @@ export class Tracker {
   }
   // Recent and still-running sessions are already in the live state. Only
   // fetch the remaining sessions intersecting the requested local week.
-  history(day: number, since: number): Entry[] {
+  history(day: number, since: number, sundayStart = false): Entry[] {
     if (!Number.isSafeInteger(day) || Math.abs(day) > 8.63e15) throw Error('Invalid date');
-    const first = weekStart(day),
+    const first = weekStart(day, sundayStart),
       until = addDays(first, 7);
     const upper = Math.min(since, until + this.closedMaxSpan() + 1);
     return this.stmt(
@@ -153,6 +159,7 @@ export class Tracker {
       const pref = this.db.prepare('INSERT INTO preferences(key,value) VALUES(?,?)');
       pref.run('seconds', +data.settings.seconds);
       pref.run('shortcuts', +data.settings.shortcuts);
+      pref.run('sundayStart', +data.settings.sundayStart);
       const restored = this.snapshot();
       this.db.exec('COMMIT');
       this.maxSpan = undefined;

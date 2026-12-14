@@ -6,7 +6,7 @@
 
 Open **Settings → Manage backups**. Tandem saves your work immediately in SQLite. It checks for changes at launch, every 30 seconds while running and when you quit. While a timer is active, it also makes an hourly backup. Backups require no account, network or background service. Each computer has its own history.
 
-- **Back up now** saves a separate, verified SQLite file even while timers are running. It includes projects, archived projects, pinned choices, time entries, notes, and the seconds and shortcut settings.
+- **Back up now** saves a separate, verified SQLite file even while timers are running. It includes projects, archived projects, pinned choices, time entries, notes, and the settings for seconds, week start and number shortcuts.
 - **Open folder** opens the `Backups` folder beside `tandem.sqlite`. Tandem keeps the 10 newest automatic files plus the latest one from each of the most recent 30 days with backups. Manual, **Before import** and **Before restore** copies stay until you confirm deletion. Automatic copies are managed by retention.
 - **Restore** previews a saved file. **Restore from file** opens a copy you moved elsewhere, including a backup from your other computer. Restoring replaces the local history. It does not merge two histories.
 
@@ -51,7 +51,7 @@ Enable **Local access** and click **Copy MCP config**. Add the `tandem` server t
 | --- | --- | --- |
 | `list_projects` | `projects` | Active project names, IDs and timer status |
 | `running_timers` | `status` | Running projects and UTC start times |
-| `time_report` with `period` set to `today` or `week` | `report today` or `report week` | Local period, elapsed milliseconds, project milliseconds and per-project totals |
+| `time_report` with `period` set to `today` or `week` | `report today` or `report week` | Local period, elapsed milliseconds, project milliseconds and per-project totals. Weeks start on Monday unless **Start weeks on Sunday** is enabled in Settings. |
 | `create_project` with `name` | `create "Project name"` | New project ID and stopped status after approval |
 | `export_csv` | `export` | Counts after you choose a destination or a cancellation result |
 | `import_csv` | `import` | Counts after local review or a cancellation result |

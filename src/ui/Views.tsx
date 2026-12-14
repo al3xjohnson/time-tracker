@@ -394,7 +394,7 @@ export function Day({ ui }: { ui: UI }) {
 export function Reports({ ui }: { ui: UI }) {
   const { weekly: week, setWeekly: setWeek } = ui;
   const { now, state, date } = ui,
-    from = week ? weekStart(date) : date,
+    from = week ? weekStart(date, state.settings.sundayStart) : date,
     until = addDays(from, week ? 7 : 1);
   const d = summary(state.entries, from, until, now);
   const projects = state.projects
@@ -657,6 +657,9 @@ export function Settings({ ui }: { ui: UI }) {
       <div role="alert">{loginError}</div>
       <Setting label="Show seconds" sub="Show seconds on timers and time entries.">
         <Switch ui={ui} k="seconds" label="Show seconds" />
+      </Setting>
+      <Setting label="Start weeks on Sunday" sub="Reports and the local connector use Monday by default.">
+        <Switch ui={ui} k="sundayStart" label="Start weeks on Sunday" />
       </Setting>
       <Setting
         label="Number shortcuts"

@@ -64,7 +64,7 @@ Choose **Add time**, select a project and type hours, for example `1.5`. Review 
 
 ### 4. Review totals
 
-Open **Reports**. Choose **Day** or **Week**. The arrows move one day or one Monday–Sunday week. Click the range to [pick another week](screenshots/week-picker.png).
+Open **Reports**. Choose **Day** or **Week**. The arrows move one day or one week. Weeks start on Monday by default. Turn on **Start weeks on Sunday** in Settings to change both Reports and the local connector. Click the range to [pick another week](screenshots/week-picker.png).
 
 ![Weekly report with elapsed time and time per project](screenshots/reports.png)
 

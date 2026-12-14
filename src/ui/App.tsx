@@ -103,18 +103,19 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [preferencesVisit, visitPreferences] = useState(0);
   const [weekly, setWeekly] = useState(false);
   const [past, setPast] = useState<number | null>(null);
+  const { sundayStart } = state.settings;
   const visibleClock =
     page !== 'settings' &&
     page !== 'bot' &&
     (!past ||
-      (page === 'reports' && weekly && weekStart(past) === weekStart(Date.now())) ||
+      (page === 'reports' && weekly && weekStart(past, sundayStart) === weekStart(Date.now(), sundayStart)) ||
       page === 'projects');
   const now = useClock(
       !!state.pending || (visibleClock && state.settings.seconds && running(state).length > 0),
     ),
     today = dayStart(now);
   const date = past ?? today;
-  const week = weekStart(date);
+  const week = weekStart(date, sundayStart);
   const needsHistory = week < (state.since ?? -Infinity) && ['reports', 'day', 'history'].includes(page);
   const [history, setHistory] = useState<{
     week: number;

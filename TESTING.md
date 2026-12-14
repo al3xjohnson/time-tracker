@@ -24,7 +24,7 @@ Use `npm run lint`, `npm run format:check` and `npm audit --audit-level=high` be
 
 ## Measuring responsiveness
 
-The timer screen receives the current and previous local calendar weeks plus every open timer. SQLite loads older weeks on demand. Starting, switching and stopping send just the committed rows to both windows. Each window fetches a fresh snapshot if it misses an update. A separate worker handles backup creation, validation and restore. During restore, Tandem temporarily blocks competing edits. It continues to commit timer changes with full SQLite synchronization.
+The timer screen loads a rolling window starting on the previous Monday plus every open timer. A Sunday or Monday report uses the same week boundary in the calendar, database history and local connector. SQLite loads older weeks on demand. Starting, switching and stopping send just the committed rows to both windows. Each window fetches a fresh snapshot if it misses an update. A separate worker handles backup creation, validation and restore. During restore, Tandem temporarily blocks competing edits. It continues to commit timer changes with full SQLite synchronization.
 
 Local measurements used the packaged universal Mac apps on Apple silicon. The same 100,000-entry fixture and 24 start/stop clicks were used for both versions. Timing starts at the renderer click and ends when React updates the button after the database commit. It excludes physical input and display latency.
 
@@ -44,7 +44,7 @@ The test requires fewer than 1,000 initial session rows on this fixture, a 95th 
 
 The visual test uses fixed local dates, example projects, real app styles and a test IPC fixture. It renders the production UI in Electron at a fixed scale. It ignores small color and edge differences, then fails if over 0.2% of a view changes. Inspect `.cache/visual` for captures and highlighted differences. Review deliberate changes against [the checked-in images](tests/baselines) before regenerating locally on macOS with `node tests/visual.mjs --update`. CI cannot update these images.
 
-GitHub's macOS 15 runner renders some text and icon edges differently from the local Mac. The visual job uses `--macos-15-runner` to select [its own eight references](tests/baselines/macos-15-runner), first reviewed from [run 49181049801](https://github.com/trytandem/tandem/actions/runs/49181049801). Both sets use identical viewport sizes, fixtures and pixel limits. Review each affected capture and highlighted difference from the `visual-failures` artifact before committing any intentional reference changes. Only copy the reviewed original screenshots, excluding the `-diff.png` overlays.
+GitHub's macOS 15 runner renders some text and icon edges differently from the local Mac. The visual job uses `--macos-15-runner` to select [its own eight references](tests/baselines/macos-15-runner), reviewed from [run 49201574408](https://github.com/trytandem/tandem/actions/runs/49201574408) for the new navigation and timer controls. Both sets use identical viewport sizes, fixtures and pixel limits. Review each affected capture and highlighted difference from the `visual-failures` artifact before committing any intentional reference changes. Only copy the reviewed original screenshots, excluding the `-diff.png` overlays.
 
 ## CI and native installation
 

@@ -269,7 +269,7 @@ try {
   await click('Reports');
   await click('Week');
   await snap('reports');
-  const weekly = async (monday) => {
+  const weekly = async (firstDay) => {
     await page.locator('.reporthead').waitFor();
     assert.equal(await button('Week').getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('input[type=date]').count(), 0);
@@ -285,7 +285,7 @@ try {
       const from = label();
       day.setDate(day.getDate() + 6);
       return from + ' – ' + label();
-    }, monday);
+    }, firstDay);
     assert.equal(await page.locator('.weekrange span').textContent(), expected);
   };
   await page.getByTitle('Choose week').click();
@@ -309,6 +309,22 @@ try {
   await click('This week');
   await page.locator('.reporthead').waitFor();
   assert.ok(await page.getByTitle('Next week').isDisabled());
+  await click('Settings');
+  const sunday = (checked) => page.getByRole('switch', { name: 'Start weeks on Sunday', checked });
+  await sunday(false).click();
+  await sunday(true).waitFor();
+  await click('Reports');
+  await page.getByTitle('Choose week').click();
+  assert.equal(await page.locator('.weekdays span').first().textContent(), 'Sun');
+  await page.getByLabel('Jump to month').fill('2024-12');
+  await page.locator('.weekrow').first().click();
+  await weekly('2024-12-01');
+  await page.getByTitle('Next week').click();
+  await weekly('2024-12-08');
+  await click('This week');
+  await click('Settings');
+  await sunday(true).click();
+  await sunday(false).waitFor();
   console.log('Main, shortcuts, creation, tray, timeline, time entries and reports OK');
   await click('Settings');
   await click('Integrations');
@@ -635,9 +651,12 @@ try {
   await count(0);
   await click('Settings');
   await click('Manage backups');
+  await page.getByRole('heading', { name: 'Local backups' }).waitFor();
   await page
     .waitForFunction(
       (old) => {
+        if (document.querySelector('main h1')?.textContent !== 'Local backups')
+          throw Error('Left the backup view before its periodic refresh');
         const title = document.querySelector('.backup-entry .tile.auto + .stack')?.getAttribute('title');
         return !!title && title !== old;
       },

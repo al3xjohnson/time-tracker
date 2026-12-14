@@ -37,6 +37,7 @@ const content = z.strictObject({
   settings: z.strictObject({
     seconds: z.boolean(),
     shortcuts: z.boolean(),
+    sundayStart: z.boolean(),
     connector: z.literal(false),
     control: z.literal(false),
   }),
@@ -53,6 +54,8 @@ function fingerprint(data: Data, created: number, kind: BackupKind) {
         data.entries,
         data.settings.seconds,
         data.settings.shortcuts,
+        // Preserve the original v1 checksum for the default Monday start.
+        ...(data.settings.sundayStart ? [true] : []),
       ]),
     )
     .digest('hex');
@@ -269,7 +272,13 @@ export class Backups {
   automatic(data: Data): boolean {
     const active = data.entries.some((e) => e.end === null);
     const now = this.clock();
-    if (!data.projects.length && data.settings.seconds && data.settings.shortcuts) return false;
+    if (
+      !data.projects.length &&
+      data.settings.seconds &&
+      data.settings.shortcuts &&
+      !data.settings.sundayStart
+    )
+      return false;
     try {
       if (this.last) {
         const stat = lstatSync(join(this.folder, this.last.file), { throwIfNoEntry: false });

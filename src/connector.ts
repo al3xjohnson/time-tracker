@@ -89,7 +89,8 @@ async function mcp() {
   server.registerTool(
     'time_report',
     {
-      description: 'Local day or Monday-based week so far. Returns elapsed and summed project milliseconds.',
+      description:
+        'Local day or week so far, using the week start set in Tandem. Returns elapsed and summed project milliseconds.',
       inputSchema: { period: z.enum(['today', 'week']) },
       annotations: read,
     },

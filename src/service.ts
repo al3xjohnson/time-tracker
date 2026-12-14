@@ -42,7 +42,7 @@ export class Service {
   }
   history(day: number, revision: number) {
     if (revision !== this.revision) throw Error('History changed');
-    return this.store.history(day, this.data.since!);
+    return this.store.history(day, this.data.since!, this.data.settings.sundayStart);
   }
   private restoring = false;
   async restoreWith(job: (revision: number) => Promise<void>) {
@@ -152,7 +152,7 @@ export class Service {
       };
     if (a.op === 'report') {
       const now = this.clock(),
-        from = (a.period === 'today' ? dayStart : weekStart)(now),
+        from = a.period === 'today' ? dayStart(now) : weekStart(now, settings.sundayStart),
         s = summary(entries, from, now, now);
       return {
         period: a.period,

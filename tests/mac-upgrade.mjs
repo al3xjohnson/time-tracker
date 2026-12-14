@@ -59,6 +59,8 @@ try {
     note: 'Previous version',
   });
   const prior = await state();
+  // A release before the week preference uses the Monday default on upgrade.
+  prior.settings.sundayStart ??= false;
   assert.equal(prior.entries.length, 3);
   await replace('original.app');
   assert.deepEqual(await state(), prior);

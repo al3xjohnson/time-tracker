@@ -29,7 +29,7 @@ const entries = [
 const state = {
   projects,
   entries,
-  settings: { seconds: true, shortcuts: true, connector: false, control: false },
+  settings: { seconds: true, sundayStart: false, shortcuts: true, connector: false, control: false },
   revision: 0,
   pending: null,
 };

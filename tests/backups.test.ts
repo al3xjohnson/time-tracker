@@ -94,6 +94,7 @@ test('automatic snapshots include committed WAL data and suppress idle duplicate
 test('restore stops captured timers at copy time, revokes access, and leaves a reversible safety copy', async (t) => {
   const { b, project, svc, state, advance, act, file, store } = fixture(t);
   project('First', true);
+  act({ kind: 'settings', key: 'sundayStart', value: true });
   act({ kind: 'settings', key: 'shortcuts', value: false });
   act({ kind: 'settings', key: 'connector', value: true });
   act({ kind: 'settings', key: 'control', value: true });
@@ -102,6 +103,7 @@ test('restore stops captured timers at copy time, revokes access, and leaves a r
   advance(2 * hour);
   project('Second', true);
   act({ kind: 'settings', key: 'shortcuts', value: true });
+  act({ kind: 'settings', key: 'sundayStart', value: false });
   const before = store.snapshot();
   const preview = b.select(saved.file, state());
   assert.deepEqual(preview.running, ['First']);
@@ -110,7 +112,13 @@ test('restore stops captured timers at copy time, revokes access, and leaves a r
   await restore(svc, b, preview.token, false);
   assert.equal(state().entries[0].end, saved.created);
   assert.equal(state().projects.length, 1);
-  assert.deepEqual(state().settings, { seconds: true, shortcuts: false, connector: false, control: false });
+  assert.deepEqual(state().settings, {
+    seconds: true,
+    sundayStart: true,
+    shortcuts: false,
+    connector: false,
+    control: false,
+  });
   await assert.rejects(restore(svc, b, preview.token, false), /Review/);
   const safety = b.status().items[0];
   assert.equal(safety.kind, 'safety');
@@ -121,6 +129,7 @@ test('restore stops captured timers at copy time, revokes access, and leaves a r
   assert.deepEqual(state().entries, before.entries);
   assert.deepEqual(state().projects, before.projects);
   assert.equal(state().settings.shortcuts, true);
+  assert.equal(state().settings.sundayStart, false);
   assert.equal(state().settings.connector, false);
   const connection = new Tracker(file);
   try {

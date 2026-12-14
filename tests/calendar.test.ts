@@ -24,22 +24,25 @@ test('Calendar boundaries contain each local hour exactly once, even on a midnig
         '2026-10-25',
       ]) {
         const noon = Date.parse(date + 'T12:00');
-        const start = weekStart(noon),
-          end = addDays(start, 7);
-        assert.equal(new Date(start).getDay(), 1);
-        assert.equal(new Date(start).getHours(), 0);
-        assert.equal(weekStart(end), end);
-        let sum = 0;
-        for (let d = 0; d < 7; d++) {
-          const first = addDays(start, d),
-            last = addDays(first, 1);
-          assert.equal(weekStart(first), start, tz + date);
-          assert.equal(weekStart(last - 1), start, tz + date);
-          assert.equal(dayStart(last), last);
-          const rows = [{ id: 1, projectId: 1, start, end, note: '' }];
-          sum += summary(rows, first, last, end).elapsed;
+        for (const sunday of [false, true]) {
+          const start = weekStart(noon, sunday),
+            end = addDays(start, 7);
+          assert.equal(new Date(start).getDay(), sunday ? 0 : 1);
+          if (!sunday) assert.equal(new Date(start).getHours(), 0);
+          assert.equal(dayStart(start), start);
+          assert.equal(weekStart(end, sunday), end);
+          let sum = 0;
+          for (let d = 0; d < 7; d++) {
+            const first = addDays(start, d),
+              last = addDays(first, 1);
+            assert.equal(weekStart(first, sunday), start, tz + date);
+            assert.equal(weekStart(last - 1, sunday), start, tz + date);
+            assert.equal(dayStart(last), last);
+            const rows = [{ id: 1, projectId: 1, start, end, note: '' }];
+            sum += summary(rows, first, last, end).elapsed;
+          }
+          assert.equal(sum, end - start);
         }
-        assert.equal(sum, end - start);
       }
     }
     process.env.TZ = 'America/Chicago';
