@@ -1,0 +1,204 @@
+import { dateKey, credit, interval, monthStart, policyAt, price, type Money, type Period } from './billing';
+import { ledger, historyStart, billableHoursMs, type Charge, type Meter } from './ledger';
+import { addDays, dayStart, summary, type Data } from './model';
+import { minute } from './duration';
+import type { Tracker } from './store';
+
+export type BillingQuery = { day: number; period: Period };
+function blank() {
+  return {
+    tracked: 0,
+    running: 0,
+    billable: 0,
+    eligible: 0,
+    unpriced: 0,
+    pending: 0,
+    flagged: 0,
+    capped: 0,
+    excluded: 0,
+    earnings: {} as Money,
+    held: {} as Money,
+  };
+}
+export type Totals = ReturnType<typeof blank>;
+export type ProjectSummary = Totals & {
+  projectId: number;
+  rates: { rate: number | null; currency: string }[];
+  meter?: Meter;
+  overages: Charge[];
+  daily: boolean;
+  continued: boolean;
+  count: number;
+  days: { day: number; billable: number; tracked: number }[];
+};
+export type BillingReport = {
+  at: number;
+  from: number;
+  until: number;
+  elapsed: number;
+  totals: Totals;
+  projects: ProjectSummary[];
+  trend: { month: number; earnings: Money }[];
+  projection?: Money;
+  missingFutureRate?: boolean;
+  entries: Record<number, Charge>;
+};
+function add(t: Totals, r: Charge) {
+  t.tracked += r.tracked;
+  if (r.method === 'running') t.running += r.tracked;
+  t.billable += billableHoursMs(r);
+  t.eligible += r.eligible;
+  if (r.status === 'capped') t.capped += r.over;
+  if (r.status === 'exclude') t.excluded += r.over;
+  if (r.status === 'pending') {
+    if (r.basis === 'tracked') t.flagged += r.over;
+    else {
+      t.pending += r.over;
+      if (r.rate !== null) credit(t.held, r.currency, price(r.billable, r.rate, r.currency) - r.amount!);
+    }
+  }
+  if (r.amount === null) t.unpriced += r.eligible;
+  else credit(t.earnings, r.currency, r.amount);
+}
+
+// Through today, use actual completed work. For the remaining calendar
+// days, carry each project's gross daily pace forward under its dated
+// rates. Pending and capped time never inflates the estimated revenue.
+function forecast(
+  data: Data,
+  projects: ProjectSummary[],
+  totals: Totals,
+  now: number,
+  until: number,
+  meter: ReturnType<typeof ledger>['meter'],
+) {
+  const earnings = { ...totals.earnings };
+  let missingFutureRate = false;
+  const elapsed = new Date(now).getDate();
+  for (const { projectId, billable, capped } of projects) {
+    if ((!billable && !capped) || data.projects.find((p) => p.id === projectId)?.archived) continue;
+    const pace = (billable + capped) / elapsed;
+    const future: { day: number; work: number }[] = [];
+    const rates = new Map<string, { rate: number; currency: string; ms: number }>();
+    for (let day = addDays(dayStart(now), 1); day < until; day = addDays(day, 1)) {
+      const { billable: enabled, rate, currency } = policyAt(data.billing, projectId, dateKey(day));
+      if (!enabled) continue;
+      const allowance = meter(projectId, day);
+      let ms = pace;
+      if (allowance && allowance.budget.basis === 'billable' && allowance.budget.overage !== 'warn') {
+        const used = future.reduce((sum, r) => sum + (r.day >= allowance.from ? r.work : 0), allowance.used);
+        ms = Math.min(ms, Math.max(0, allowance.budget.minutes * minute - used));
+      }
+      future.push({ day, work: pace });
+      if (rate === null) {
+        if (ms > 0) missingFutureRate = true;
+        continue;
+      }
+      const key = currency + rate;
+      const item = rates.get(key) ?? { rate, currency, ms: 0 };
+      item.ms += ms;
+      rates.set(key, item);
+    }
+    for (const { currency, rate, ms } of rates.values())
+      credit(earnings, currency, price(Math.round(ms), rate, currency));
+  }
+  return { projection: earnings, missingFutureRate };
+}
+
+export function reportWindow(data: Pick<Data, 'settings' | 'billing'>, { day, period }: BillingQuery) {
+  const { from, until } = interval(day, period, data.settings.sundayStart);
+  const first = period === 'month' ? monthStart(from, -5) : from;
+  return { from, until, first: historyStart(data, first, until) };
+}
+export function reportRows(data: Data, query: BillingQuery, now: number) {
+  const { from, until, first } = reportWindow(data, query);
+  const { rows, meter } = ledger(
+    data,
+    first,
+    until,
+    now,
+    query.period === 'month' ? monthStart(from, -5) : from,
+  );
+  return { from, until, rows, meter };
+}
+export function report(data: Data, query: BillingQuery, now: number): BillingReport {
+  const { from, until, rows, meter } = reportRows(data, query, now);
+  const { counts, elapsed } = summary(data.entries, from, until, now);
+  const totals = blank();
+  const byProject = new Map<number, ProjectSummary>();
+  const trend =
+    query.period === 'month'
+      ? Array.from({ length: 6 }, (_, i) => ({ month: monthStart(from, i - 5), earnings: {} as Money }))
+      : [];
+  const entries: Record<number, Charge> = {};
+  const asOf = Math.max(from, Math.min(until - 1, now));
+  for (const r of rows) {
+    if (trend.length && r.amount !== null && r.day >= trend[0].month) {
+      const month = trend.findLast((t) => t.month <= r.day)!;
+      credit(month.earnings, r.currency, r.amount);
+    }
+    if (r.day < from) continue;
+    if (
+      query.period === 'day' &&
+      r.entryId !== undefined &&
+      r.method !== 'nonbillable' &&
+      r.method !== 'running'
+    )
+      entries[r.entryId] = r;
+    const { projectId } = r;
+    let project = byProject.get(projectId);
+    if (!project) {
+      project = {
+        ...blank(),
+        projectId,
+        meter: meter(projectId, asOf),
+        rates: [],
+        overages: [],
+        daily: false,
+        continued: false,
+        count: counts.get(projectId) ?? 0,
+        days: [],
+      };
+      byProject.set(projectId, project);
+    }
+    if (r.method === 'daily') project.daily = true;
+    if (r.method === 'continued') project.continued = true;
+    if (r.over) project.overages.push(r);
+    if (
+      ['entry', 'daily', 'override'].includes(r.method) &&
+      !project.rates.some((q) => q.rate === r.rate && q.currency === r.currency)
+    )
+      project.rates.push({ rate: r.rate, currency: r.currency });
+    let current = project.days.at(-1);
+    if (!current || current.day !== r.day) {
+      current = { day: r.day, billable: 0, tracked: 0 };
+      project.days.push(current);
+    }
+    current.tracked += r.tracked;
+    current.billable += billableHoursMs(r);
+    add(project, r);
+    add(totals, r);
+  }
+  const projects = [...byProject.values()].sort((a, b) => b.tracked - a.tracked || a.projectId - b.projectId);
+  const projected =
+    query.period === 'month' && from === monthStart(now)
+      ? forecast(data, projects, totals, now, until, meter)
+      : undefined;
+  return {
+    at: now,
+    from,
+    until,
+    totals,
+    projects,
+    trend,
+    ...projected,
+    entries,
+    elapsed,
+  };
+}
+export function loadPeriod(store: Pick<Tracker, 'current' | 'entriesBetween'>, query: BillingQuery) {
+  const data = store.current();
+  const { first, until } = reportWindow(data, query);
+  if (first < data.since!) data.entries = store.entriesBetween(first, until, { omitNotes: true });
+  return data;
+}

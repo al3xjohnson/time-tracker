@@ -4,10 +4,14 @@
 
 ### Added
 
+- Choose a rate, currency and rounding rule for each billable project. Set effective dates, preview billable time and override individual charges without changing your time entries.
+- Set an hour budget, see remaining time while a timer runs and choose whether to warn, flag extra hours for review or cap billable hours.
+- Review monthly earnings, projections and overages. Export a billing CSV or hide financial amounts to share hours only.
 - Skip releases and keep your time entries. Clockstitch saves a verified **Before update** backup before upgrading the database and rolls back the changes if an upgrade fails. (#27)
 
 ### Changed
 
+- When a longer duration would end in the future or overlap another entry on that project, the editor previews an earlier start or offers the longest duration that fits.
 - Choose an assistant and its permissions before enabling access. Older setups without a named connection need fresh instructions from **Settings → Integrations**. (#26)
 - Clockstitch downloads updates in the background. Choose **Restart to update** when you’re ready. Timers keep counting. (#25)
 

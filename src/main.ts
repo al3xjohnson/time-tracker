@@ -8,6 +8,7 @@ import {
   BrowserWindow,
   Menu,
   Tray,
+  Notification,
   screen,
   nativeImage,
   nativeTheme,
@@ -42,6 +43,9 @@ import { Tracker } from './store';
 import { Service } from './service';
 import { LocalBridge } from './bridge';
 import { BackupClient } from './backup-client';
+import { BudgetMonitor } from './budget-monitor';
+import { billingQuerySchema } from './billing-model';
+import { dateKey } from './billing';
 import { InstallError, ManualInstallError, Updates, releases } from './updates';
 import { macUpdate, windowsUpdate } from './install-update';
 import { publicKeys } from './update-key.json';
@@ -79,6 +83,8 @@ if (!app.requestSingleInstanceLock()) {
 let main: BrowserWindow, mini: BrowserWindow | undefined, tray: Tray;
 let service: Service, bridge: LocalBridge;
 let backups: BackupClient;
+let budgets: BudgetMonitor;
+let budgetTimer: ReturnType<typeof setInterval> | undefined;
 let backupTimer: ReturnType<typeof setInterval> | undefined;
 let quitting = false;
 let miniBlurredAt = 0;
@@ -411,6 +417,19 @@ function broadcast(state: State, changed?: Entry[]) {
     : state;
   for (const w of [main, mini]) if (w && !w.isDestroyed()) w.webContents.send('state', update);
   bridge.sync(ids.length > 0);
+  if (!quitting) {
+    const enabled = state.billing?.policies.some((p) => p.terms.budget);
+    if (enabled && !budgetTimer) {
+      budgetTimer = setInterval(() => {
+        if (!quitting) void budgets.tick();
+      }, 5000);
+      budgetTimer.unref();
+    } else if (!enabled && budgetTimer) {
+      clearInterval(budgetTimer);
+      budgetTimer = undefined;
+    }
+    void budgets.tick();
+  }
   updateTray(state.entries.filter((e) => e.end === null).length);
   if (state.pending) showMain();
 }
@@ -447,7 +466,7 @@ async function changeDestination(stop: boolean): Promise<BackupReply> {
         checkboxChecked: current?.folder ? current.cleanup : true,
         detail:
           folder +
-          '\n\nClockstitch will create a backup now and copy each new backup here. Files include notes and are not encrypted by Clockstitch. Anyone with folder access can read them. With cleanup on, Clockstitch keeps the five newest automatic copies and one per day for seven prior active days. It never removes manual or safety copies.',
+          '\n\nClockstitch will create a backup now and copy each new backup here. Files include notes and any rates, even when financial amounts are hidden. Clockstitch does not encrypt them. Anyone with folder access can read them. With cleanup on, Clockstitch keeps the five newest automatic copies and one per day for seven prior active days. It never removes manual or safety copies.',
         buttons: ['Cancel', 'Save copies'],
         defaultId: 0,
         cancelId: 0,
@@ -810,6 +829,81 @@ function boot() {
     openTracker();
   }
   backups = new BackupClient(dir);
+  budgets = new BudgetMonitor({
+    clock: Date.now,
+    snapshot: () => service.snapshot(),
+    load: async (now) => (await backups.run({ kind: 'meters', now })).meters,
+    claim: (keys) => service.claimBudgetAlerts(keys),
+    publish(update) {
+      if (quitting) return;
+      for (const w of [main, mini]) if (w && !w.isDestroyed()) w.webContents.send('budget-update', update);
+      for (const alert of update.alerts) {
+        if (!alert.desktop) continue;
+        const project = service.snapshot().projects.find((p) => p.id === alert.projectId);
+        try {
+          if (project && Notification.isSupported()) {
+            const notification = new Notification({
+              title: project.name + ' · Hour budget',
+              body: alert.message,
+            });
+            notification.on('click', () => {
+              if (!quitting) showMain('timers');
+            });
+            notification.show();
+          }
+        } catch {
+          // OS notification permissions never affect in-app alerts or timers.
+          console.error('Desktop budget notification unavailable.');
+        }
+      }
+    },
+  });
+  ipcMain.handle('budgets', (e) => {
+    trusted(e);
+    return budgets.current;
+  });
+  ipcMain.handle('billing-report', async (e, request, revision) => {
+    trusted(e);
+    if (e.sender !== main.webContents || quitting) throw Error('Use the main window for reports.');
+    if (service.snapshot().revision !== revision) throw Error('History changed');
+    const query = billingQuerySchema.parse(request);
+    const reply = await backups.run({ kind: 'billing-report', query });
+    if (service.snapshot().revision !== revision) throw Error('History changed');
+    if (!reply.report) throw Error('Could not calculate this report.');
+    return reply.report;
+  });
+  ipcMain.handle('billing-csv', async (e, request, revision): Promise<TransferResult> => {
+    trusted(e);
+    if (e.sender !== main.webContents) throw Error('Use the main window for billing CSV.');
+    const state = service.snapshot();
+    if (transferring || quitting || state.pending) return { error: 'Finish the current request first.' };
+    if (state.revision !== revision) return { error: 'The report changed. Try again.' };
+    const query = billingQuerySchema.parse(request);
+    const hidden = !!state.billing?.hideAmounts;
+    transferring = true;
+    try {
+      const result = await dialog.showSaveDialog(main, {
+        title: hidden ? 'Export billing hours only' : 'Export billing hours, rates and amounts',
+        defaultPath:
+          'Clockstitch-' +
+          (hidden ? 'hours-' : 'billing-') +
+          query.period +
+          '-' +
+          dateKey(query.day) +
+          '.csv',
+        filters: [{ name: 'CSV', extensions: ['csv'] }],
+      });
+      if (result.canceled || !result.filePath || quitting) return { canceled: true };
+      if (service.snapshot().revision !== revision)
+        return { error: 'The report changed. Review it and try again.' };
+      const reply = await backups.run({ kind: 'billing-csv', query, file: result.filePath, hidden });
+      return reply.error ? { error: reply.error } : {};
+    } catch {
+      return { error: 'Could not export this report. Try another folder.' };
+    } finally {
+      transferring = false;
+    }
+  });
   ipcMain.handle('transfer', (e, op) => {
     trusted(e);
     if (e.sender !== main.webContents || (op !== 'import' && op !== 'export'))
@@ -844,6 +938,10 @@ function boot() {
   ipcMain.handle('history', (e, day, revision) => {
     trusted(e);
     return service.history(day, revision);
+  });
+  ipcMain.handle('edit-bounds', (e, projectId, entryId, start, end, revision) => {
+    trusted(e);
+    return service.editBounds(projectId, entryId, start, end, revision);
   });
   ipcMain.handle('setup', (e) => {
     trusted(e);
@@ -1052,6 +1150,8 @@ async function prepareToQuit() {
   }
 }
 function closeResources() {
+  clearInterval(budgetTimer);
+  budgets?.close();
   bridge?.stop();
   service?.close();
   tray?.destroy();

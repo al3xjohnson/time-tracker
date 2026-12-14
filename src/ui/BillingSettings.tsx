@@ -1,0 +1,707 @@
+import { useId, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { dateKey, defaultAt, rounded, termsAt } from '../billing';
+import {
+  billingChangeSchema,
+  exact,
+  initialTerms,
+  roundingSchema,
+  type BillingChange,
+  type BillingTerms,
+  type Budget,
+  type Rounding,
+} from '../billing-model';
+import { durationMs, minute, splitDuration, type DurationFields } from '../duration';
+import type { Project } from '../model';
+import type { UI } from './shared';
+import { Dialog } from './Dialogs';
+
+const presets = [1, 5, 6, 10, 15, 30, 60];
+const currencyOptions = Intl.supportedValuesOf('currency').map((code) => <option key={code}>{code}</option>);
+const modeNames = { off: 'Off', nearest: 'Nearest', up: 'Round up', down: 'Round down' };
+const sample = [5, 6, 15];
+const sampleTotal = sample.reduce((sum, n) => sum + n, 0);
+const validDate = (date: string) => date.length === 10 && date >= '1970-01-01';
+
+function describe(rule: Rounding) {
+  return rule.mode === 'off'
+    ? 'Off'
+    : modeNames[rule.mode] + ' · ' + rule.increment + ' min per ' + rule.scope;
+}
+
+function EffectiveDate({
+  date,
+  history,
+  onDate,
+  reset,
+}: {
+  date: string;
+  history: { effective: string }[];
+  onDate: (value: string) => void;
+  reset?: () => void;
+}) {
+  const dates = history
+    .map((row) => row.effective)
+    .sort()
+    .reverse();
+  const next = dates.findLast((d) => d > date);
+  const existing = dates.includes(date);
+  return (
+    <div className="billing-date stack">
+      <div className="billing-pair">
+        <label>
+          Effective from
+          <input
+            type="date"
+            min="1970-01-01"
+            max="9999-12-31"
+            required
+            value={date}
+            onChange={(e) => onDate(e.target.value)}
+          />
+        </label>
+        {dates.length > 0 && (
+          <label>
+            Saved dates
+            <select value={existing ? date : ''} disabled={!!reset} onChange={(e) => onDate(e.target.value)}>
+              <option value="" disabled>
+                View history
+              </option>
+              {dates.map((d) => (
+                <option key={d}>{d}</option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      <div className="spread">
+        <small aria-live="polite">
+          {!validDate(date) ? (
+            'Choose a date from 1970 onward.'
+          ) : (
+            <>
+              {reset
+                ? existing
+                  ? 'Saving replaces this date’s settings.'
+                  : 'Your edits follow this date.'
+                : 'Earlier work keeps its settings.'}
+              {next && ' Next change on ' + next + '.'}
+            </>
+          )}
+        </small>
+        {reset && (
+          <button className="tlink" type="button" onClick={reset}>
+            Reset edits
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type RuleDraft = {
+  mode: Rounding['mode'] | 'inherit';
+  scope: Rounding['scope'];
+  custom: boolean;
+  increment: string;
+};
+
+function draftRule(rule: Rounding | null, fallback = exact): RuleDraft {
+  const { scope, increment } = rule ?? fallback;
+  return {
+    mode: rule?.mode ?? 'inherit',
+    scope,
+    custom: !presets.includes(increment),
+    increment: String(increment),
+  };
+}
+
+function ruleValue(draft: RuleDraft): Rounding | null {
+  if (draft.mode === 'inherit') return null;
+  if (draft.mode === 'off') return exact;
+  return {
+    mode: draft.mode,
+    increment: /^\d+$/.test(draft.increment) ? Number(draft.increment) : NaN,
+    scope: draft.scope,
+  };
+}
+
+function RoundingFields({
+  value,
+  change,
+  fallback,
+}: {
+  value: RuleDraft;
+  change: (rule: RuleDraft) => void;
+  fallback?: Rounding;
+}) {
+  const rule = ruleValue(value) ?? fallback ?? exact;
+  const incrementError = useId();
+  const custom = value.mode !== 'inherit' && value.mode !== 'off';
+  const valid = roundingSchema.safeParse(rule).success;
+  const entries = sample.map((n) => rounded(n * minute, rule) / minute);
+  const active = rule.mode !== 'off' && rule.scope;
+  return (
+    <>
+      <label>
+        Rounding
+        <select
+          data-initial={!fallback || undefined}
+          value={value.mode}
+          onChange={(e) => change({ ...value, mode: e.target.value as RuleDraft['mode'] })}
+        >
+          {fallback && <option value="inherit">Use default · {describe(fallback)}</option>}
+          {Object.entries(modeNames).map(([key, label]) => (
+            <option key={key} value={key}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {custom && (
+        <div className="billing-pair">
+          <label>
+            Increment
+            <select
+              value={value.custom ? 'custom' : value.increment}
+              onChange={(e) => {
+                const chosen = e.target.value;
+                change({
+                  ...value,
+                  custom: chosen === 'custom',
+                  increment: chosen === 'custom' ? value.increment : chosen,
+                });
+              }}
+            >
+              {presets.map((n) => (
+                <option key={n} value={n}>
+                  {n} min
+                </option>
+              ))}
+              <option value="custom">Custom</option>
+            </select>
+          </label>
+          {value.custom && (
+            <label>
+              Custom minutes
+              <input
+                inputMode="numeric"
+                maxLength={4}
+                value={value.increment}
+                aria-invalid={!valid}
+                aria-describedby={!valid ? incrementError : undefined}
+                onChange={(e) => change({ ...value, increment: e.target.value })}
+              />
+            </label>
+          )}
+          <label>
+            Round each
+            <select
+              value={value.scope}
+              onChange={(e) => change({ ...value, scope: e.target.value as Rounding['scope'] })}
+            >
+              <option value="day">Project day</option>
+              <option value="entry">Time entry</option>
+            </select>
+          </label>
+        </div>
+      )}
+      {!valid ? (
+        <small id={incrementError} className="error" role="alert">
+          Use 1 to 1,440 whole minutes.
+        </small>
+      ) : (
+        <div className="billing-preview" aria-live="polite">
+          <small>
+            {sample.join(' + ')} min · {sampleTotal} min tracked
+          </small>
+          <div className="billing-pair">
+            <div className={active === 'day' ? 'selected' : ''}>
+              Per day <b>{rounded(sampleTotal * minute, rule) / minute} min</b>
+            </div>
+            <div className={active === 'entry' ? 'selected' : ''}>
+              Per entry <b>{entries.reduce((sum, n) => sum + n, 0)} min</b>
+            </div>
+          </div>
+          {active && <small>Rounded separately · {entries.join(' + ')} min</small>}
+          <small>
+            {rule.mode === 'off'
+              ? 'Billable time follows tracked time.'
+              : rule.scope === 'entry'
+                ? 'Overnight entries bill once on the start date.'
+                : 'Daily rounding excludes manual billable overrides.'}
+          </small>
+        </div>
+      )}
+    </>
+  );
+}
+
+function DefaultRounding({ ui, close }: { ui: UI; close: () => void }) {
+  const data = ui.state.billing;
+  const [date, setDate] = useState(() => dateKey(ui.now));
+  const [draft, setDraft] = useState<RuleDraft>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const fields = draft ?? draftRule(defaultAt(data, date));
+  const rounding = ruleValue(fields);
+  const valid = !!draft && validDate(date) && roundingSchema.safeParse(rounding).success;
+  return (
+    <Dialog title="Default rounding" close={close}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!valid || !rounding || busy) return;
+          setBusy(true);
+          const ok = await ui.act({ kind: 'rounding', effective: date, rounding });
+          if (ok) close();
+          else {
+            setBusy(false);
+            setFailed(true);
+          }
+        }}
+      >
+        <p>Only billable projects using the default will change. Tracked time stays exact.</p>
+        <EffectiveDate
+          date={date}
+          history={data?.defaults ?? []}
+          onDate={setDate}
+          reset={draft && (() => setDraft(undefined))}
+        />
+        <RoundingFields value={fields} change={setDraft} />
+        {failed && (
+          <p className="error" role="alert">
+            Couldn’t save rounding. Try again.
+          </p>
+        )}
+        <div className="toolbar">
+          <div className="right">
+            <button className="ghost" type="button" onClick={close}>
+              Cancel
+            </button>
+            <button className="primary" disabled={!valid || busy}>
+              Save rounding
+            </button>
+          </div>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+export function BillingSettings({ ui }: { ui: UI }) {
+  const [editing, setEditing] = useState(false);
+  const data = ui.state.billing;
+  return (
+    <>
+      <div className="setting">
+        <div className="stack">
+          <strong>Default rounding</strong>
+          <p>{describe(defaultAt(data, dateKey(ui.now)))}. Billable projects can use their own rules.</p>
+        </div>
+        <button className="outline" aria-label="Edit default rounding" onClick={() => setEditing(true)}>
+          Edit <ChevronRight />
+        </button>
+      </div>
+      <div className="setting">
+        <div className="stack">
+          <strong>Hide financial amounts</strong>
+          <p>When on, rates and earnings stay hidden and billing CSVs include hours only.</p>
+        </div>
+        <input
+          type="checkbox"
+          role="switch"
+          className="toggle"
+          aria-label="Hide financial amounts"
+          checked={data?.hideAmounts ?? false}
+          onChange={(e) => ui.act({ kind: 'hideAmounts', value: e.target.checked })}
+        />
+      </div>
+      {editing && <DefaultRounding ui={ui} close={() => setEditing(false)} />}
+    </>
+  );
+}
+
+type BudgetDraft = Omit<Budget, 'minutes' | 'thresholds'> & DurationFields & { thresholds: string };
+type ProjectDraft = {
+  billable: boolean;
+  currency: string;
+  rate: string;
+  rule: RuleDraft;
+  budget: BudgetDraft;
+  enabled: boolean;
+};
+
+function draftProject(saved: BillingTerms, fallback: Rounding): ProjectDraft {
+  const { billable, currency, rate, rounding, budget } = saved;
+  return {
+    billable,
+    currency,
+    rate: rate?.toString() ?? '',
+    rule: draftRule(rounding, fallback),
+    enabled: !!budget,
+    budget: budget
+      ? { ...budget, ...splitDuration(budget.minutes * minute), thresholds: budget.thresholds.join(', ') }
+      : {
+          hours: '',
+          minutes: '',
+          period: 'month',
+          basis: billable ? 'billable' : 'tracked',
+          overage: 'review',
+          thresholds: '80, 90, 100',
+          desktop: false,
+        },
+  };
+}
+
+// Keep a temporarily disabled cap intact if billing is turned back on before saving.
+function availableBudget({ billable, budget }: ProjectDraft): BudgetDraft {
+  if (billable || budget.basis === 'tracked') return budget;
+  return { ...budget, basis: 'tracked', overage: budget.overage === 'cap' ? 'review' : budget.overage };
+}
+
+function budgetValue(draft: BudgetDraft): Budget {
+  const { hours, minutes, start, end, thresholds, ...rest } = draft;
+  return {
+    ...rest,
+    minutes: (durationMs({ hours, minutes }) ?? 0) / minute,
+    ...(draft.period === 'custom' ? { start, end } : {}),
+    thresholds: thresholds.trim()
+      ? thresholds
+          .split(',')
+          .map((s) => (/^\d+$/.test(s.trim()) ? Number(s) : NaN))
+          .sort((a, b) => a - b)
+      : [],
+  };
+}
+
+function overageHint({ overage, basis }: BudgetDraft, billable: boolean) {
+  if (overage === 'cap') return 'Stops billing at the limit. All tracked time is kept.';
+  if (overage === 'warn')
+    return billable ? 'Tracking and billing continue past the limit.' : 'Tracking continues past the limit.';
+  if (basis === 'billable') return 'Holds only the excess until you decide whether to bill it.';
+  return billable ? 'Flags extra time for review. Billing continues.' : 'Flags extra time for review.';
+}
+
+function BudgetFields({
+  billable,
+  effective,
+  value,
+  change,
+}: {
+  billable: boolean;
+  effective: string;
+  value: BudgetDraft;
+  change: (value: BudgetDraft) => void;
+}) {
+  const budget = budgetValue(value);
+  const timeError = useId();
+  const alertHint = useId();
+  const overageHelp = useId();
+  const invalidTime = !budget.minutes || budget.minutes > 60_000_000;
+  const points = budget.thresholds;
+  const invalidPoints =
+    points.length > 10 ||
+    new Set(points).size !== points.length ||
+    points.some((n) => !Number.isInteger(n) || n < 1 || n > 100);
+  const update = (patch: Partial<BudgetDraft>) => change({ ...value, ...patch });
+  return (
+    <>
+      <div className="billing-pair">
+        <label>
+          Budget hours
+          <input
+            inputMode="decimal"
+            placeholder="e.g. 20"
+            value={value.hours}
+            aria-invalid={invalidTime}
+            aria-describedby={invalidTime ? timeError : undefined}
+            onChange={(e) => update({ hours: e.target.value })}
+          />
+        </label>
+        <label>
+          Extra minutes
+          <input
+            inputMode="numeric"
+            placeholder="0"
+            value={value.minutes}
+            aria-invalid={invalidTime}
+            aria-describedby={invalidTime ? timeError : undefined}
+            onChange={(e) => update({ minutes: e.target.value })}
+          />
+        </label>
+      </div>
+      {invalidTime && (
+        <small id={timeError} className="error" role="alert">
+          Enter 1 minute to 1,000,000 hours. Use whole hours with 0–59 extra minutes, or decimal hours alone.
+        </small>
+      )}
+      <div className="billing-pair">
+        <label>
+          Budget period
+          <select
+            value={value.period}
+            onChange={(e) =>
+              update({ period: e.target.value as Budget['period'], start: value.start || effective })
+            }
+          >
+            <option value="week">Weekly</option>
+            <option value="month">Monthly</option>
+            <option value="quarter">Quarterly</option>
+            <option value="custom">Date range</option>
+            <option value="lifetime">Project lifetime</option>
+          </select>
+        </label>
+        <label>
+          Count toward limit
+          <select
+            disabled={!billable}
+            value={value.basis}
+            onChange={(e) => {
+              const basis = e.target.value as Budget['basis'];
+              update({
+                basis,
+                overage: basis === 'tracked' && value.overage === 'cap' ? 'review' : value.overage,
+              });
+            }}
+          >
+            <option value="tracked">Tracked hours</option>
+            {billable && <option value="billable">Billable hours</option>}
+          </select>
+        </label>
+      </div>
+      {value.period === 'custom' && (
+        <>
+          <div className="billing-pair">
+            <label>
+              Start date
+              <input
+                type="date"
+                min="1970-01-01"
+                max="9999-12-31"
+                required
+                value={value.start ?? ''}
+                onChange={(e) => update({ start: e.target.value })}
+              />
+            </label>
+            <label>
+              End date (inclusive)
+              <input
+                type="date"
+                min={value.start || '1970-01-01'}
+                max="9999-12-31"
+                required
+                value={value.end ?? ''}
+                onChange={(e) => update({ end: e.target.value })}
+              />
+            </label>
+          </div>
+          {(!value.start || !value.end || value.start > value.end) && (
+            <small className="error" role="alert">
+              Choose a start date and an end date on or after it.
+            </small>
+          )}
+          {value.end && value.end < effective && (
+            <small className="error" role="status">
+              This range ends before the settings take effect. Change the effective date to apply this budget.
+            </small>
+          )}
+        </>
+      )}
+      <div className="stack">
+        <label>
+          When over budget
+          <select
+            value={value.overage}
+            aria-describedby={overageHelp}
+            onChange={(e) => update({ overage: e.target.value as Budget['overage'] })}
+          >
+            <option value="warn">Warn only</option>
+            <option value="review">Flag for review</option>
+            {value.basis === 'billable' && <option value="cap">Cap billable hours</option>}
+          </select>
+        </label>
+        <small id={overageHelp} aria-live="polite">
+          {overageHint(value, billable)}
+        </small>
+      </div>
+      <div className="stack">
+        <label>
+          Alert thresholds (%)
+          <input
+            value={value.thresholds}
+            placeholder="80, 90, 100"
+            aria-invalid={invalidPoints}
+            aria-describedby={alertHint}
+            onChange={(e) => update({ thresholds: e.target.value })}
+          />
+        </label>
+        {invalidPoints ? (
+          <small id={alertHint} className="error" role="alert">
+            Use up to 10 different whole percentages from 1 to 100, separated by commas.
+          </small>
+        ) : (
+          <small id={alertHint}>Separate percentages with commas. Leave blank for overage alerts only.</small>
+        )}
+      </div>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={value.desktop}
+          onChange={(e) => update({ desktop: e.target.checked })}
+        />
+        Send desktop alerts
+      </label>
+    </>
+  );
+}
+
+function projectValue(date: string, draft: ProjectDraft, saved: BillingTerms, hidden: boolean) {
+  const { billable, currency, rate, rule, enabled } = draft;
+  const editRate = billable && !hidden;
+  const amount = rate.trim().replace(',', '.');
+  const price =
+    amount === '' ? null : /^(?:\d+(?:\.\d{0,4})?|\.\d{1,4})$/.test(amount) ? Number(amount) : NaN;
+  return billingChangeSchema.safeParse({
+    effective: date,
+    terms: {
+      billable,
+      rate: editRate ? price : saved.rate,
+      currency: editRate ? currency : saved.currency,
+      rounding: billable ? ruleValue(rule) : saved.rounding,
+      budget: enabled ? budgetValue(availableBudget(draft)) : null,
+    },
+  });
+}
+
+export function BillingFields({
+  ui,
+  project,
+  onChange,
+}: {
+  ui: UI;
+  project?: Project;
+  onChange: (change: BillingChange | null | undefined) => void;
+}) {
+  const data = ui.state.billing;
+  const hidden = data?.hideAmounts ?? false;
+  const rateError = useId();
+  const [date, setDate] = useState(() => dateKey(ui.now));
+  const [draft, setDraft] = useState<ProjectDraft>();
+  const savedAt = (day: string) => (project ? termsAt(data, project.id, day) : initialTerms);
+  const saved = savedAt(date);
+  const fallback = defaultAt(data, date);
+  const fields = draft ?? draftProject(saved, fallback);
+  const { billable, rate, currency, enabled, rule, budget } = fields;
+  const result = projectValue(date, fields, saved, hidden);
+  const invalidRate = result.error?.issues.some((issue) => issue.path.includes('rate'));
+
+  function edit(next: ProjectDraft | undefined, day = date) {
+    setDate(day);
+    setDraft(next);
+    if (!next) return onChange(validDate(day) ? undefined : null);
+    const change = projectValue(day, next, savedAt(day), hidden);
+    onChange(change.success ? change.data : null);
+  }
+
+  function toggleBilling(checked: boolean) {
+    edit({
+      ...fields,
+      billable: checked,
+      budget: checked && !enabled ? { ...budget, basis: 'billable' } : budget,
+    });
+  }
+
+  return (
+    <details name="project-options" className="customize">
+      <summary>
+        Billing &amp; budgets{!result.success && <span className="error"> · Check fields</span>}
+      </summary>
+      <div className="billing-fields">
+        <EffectiveDate
+          date={date}
+          history={data?.policies.filter((row) => row.projectId === project?.id) ?? []}
+          onDate={(day) => edit(draft, day)}
+          reset={
+            draft || !validDate(date)
+              ? () => edit(undefined, validDate(date) ? date : dateKey(ui.now))
+              : undefined
+          }
+        />
+        <div className="billing-section">
+          <label className="check">
+            <input type="checkbox" checked={billable} onChange={(e) => toggleBilling(e.target.checked)} />
+            Billable project
+          </label>
+          {!billable && (
+            <small>Enable a rate and rounding for this project. Tracked time always stays exact.</small>
+          )}
+          {billable && (
+            <>
+              {hidden ? (
+                <small>Hourly rates are hidden. Show financial amounts in Settings to edit them.</small>
+              ) : (
+                <>
+                  <div className="billing-pair">
+                    <label>
+                      Hourly rate
+                      <input
+                        inputMode="decimal"
+                        autoComplete="off"
+                        value={rate}
+                        placeholder="Optional"
+                        aria-invalid={invalidRate}
+                        aria-describedby={invalidRate ? rateError : undefined}
+                        onChange={(e) => edit({ ...fields, rate: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Currency
+                      <select
+                        value={currency}
+                        onChange={(e) => edit({ ...fields, currency: e.target.value })}
+                      >
+                        {currencyOptions}
+                      </select>
+                    </label>
+                  </div>
+                  {invalidRate && (
+                    <small id={rateError} className="error" role="alert">
+                      Use 0 to 1,000,000 with up to four decimal places.
+                    </small>
+                  )}
+                </>
+              )}
+              <RoundingFields value={rule} change={(rule) => edit({ ...fields, rule })} fallback={fallback} />
+            </>
+          )}
+        </div>
+        <div className="billing-section">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(e) => edit({ ...fields, enabled: e.target.checked })}
+            />
+            Hour budget
+          </label>
+          {!enabled && <small>Set a time allowance and get a warning before you reach it.</small>}
+          {!billable && enabled && budget.basis === 'billable' && (
+            <small role="status">
+              With billing off, this budget uses tracked hours
+              {budget.overage === 'cap' ? ' and flags extra time for review' : ''}.
+            </small>
+          )}
+          {enabled && (
+            <BudgetFields
+              effective={date}
+              value={availableBudget(fields)}
+              billable={billable}
+              change={(budget) => edit({ ...fields, budget })}
+            />
+          )}
+        </div>
+      </div>
+    </details>
+  );
+}

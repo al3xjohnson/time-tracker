@@ -101,8 +101,17 @@ export class Connections {
   private available(row: ActivityRow) {
     if (!row.automatic || row.undone || this.fingerprint(row.projectId, row.entryId) !== row.fingerprint)
       return false;
+    // The original fingerprints predate billing. Undo must never discard billing
+    // work added later or reopen a stopped timer with a manual override.
     if (row.op === 'create')
-      return !this.db.prepare('SELECT 1 FROM sessions WHERE projectId=? LIMIT 1').get(row.projectId);
+      return !this.db
+        .prepare(
+          `SELECT 1 FROM sessions WHERE projectId=?
+        UNION ALL SELECT 1 FROM billing_policies WHERE projectId=?
+        UNION ALL SELECT 1 FROM billing_reviews WHERE projectId=? LIMIT 1`,
+        )
+        .get(row.projectId, row.projectId, row.projectId);
+    if (this.db.prepare('SELECT 1 FROM billing_overrides WHERE entryId=?').get(row.entryId)) return false;
     // Reopening a timer must not overlap later time on its project, or run beside
     // a timer started since the stop: the user never chose to run those together.
     if (row.op === 'stop')

@@ -15,11 +15,15 @@ export class TransferFiles {
     private move = renameSync,
   ) {}
   write(file: string) {
-    if (!/\.csv$/i.test(file)) throw Error('Choose a .csv file.');
     const snapshot = this.store.snapshot();
+    this.writeCsv(file, exportCSV(snapshot, Date.now()));
+    return { projects: snapshot.projects.length, sessions: snapshot.entries.length, skipped: 0 };
+  }
+  writeCsv(file: string, csv: string) {
+    if (!/\.csv$/i.test(file)) throw Error('Choose a .csv file.');
     const tmp = file + '.' + randomUUID() + '.partial';
     try {
-      writeFileSync(tmp, exportCSV(snapshot, Date.now()), { flag: 'wx', mode: 0o600, flush: true });
+      writeFileSync(tmp, csv, { flag: 'wx', mode: 0o600, flush: true });
       this.move(tmp, file);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code;
@@ -31,7 +35,6 @@ export class TransferFiles {
     } finally {
       rmSync(tmp, { force: true });
     }
-    return { projects: snapshot.projects.length, sessions: snapshot.entries.length, skipped: 0 };
   }
   prepare(file: string) {
     this.cancel();

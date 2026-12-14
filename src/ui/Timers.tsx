@@ -1,5 +1,7 @@
 import { Pencil, ArrowUpRight, Maximize2, ChevronDown, Plus, Timer, PictureInPicture2 } from 'lucide-react';
 import { dayStart, ordered, summary } from '../model';
+import { Fragment } from 'react';
+import { MiniWarning, ProjectBudget } from './Billing';
 import {
   type UI,
   api,
@@ -43,40 +45,44 @@ export function Timers({ ui }: { ui: UI }) {
     );
     const total = data.totals.get(p.id) ?? 0;
     return (
-      <div key={p.id} className={'project ' + (compact ? 'fastrow' : 'timerow')} style={style(p.color)}>
-        <Name
-          p={p}
-          sub={compact ? undefined : sub}
-          onClick={() => (compact ? api.show('edit:' + p.id) : open({ kind: 'project', project: p }))}
-        />
-        <div className="row">
-          {current && !compact && (
-            <button
-              className="iconbutton edit-live"
-              title={'Edit ' + p.name + ' time entry'}
-              onClick={() => open({ kind: 'session', entry: current, date: start })}
+      <Fragment key={p.id}>
+        <div className={'project ' + (compact ? 'fastrow' : 'timerow')} style={style(p.color)}>
+          <Name
+            p={p}
+            sub={compact ? undefined : sub}
+            onClick={() => (compact ? api.show('edit:' + p.id) : open({ kind: 'project', project: p }))}
+          />
+          <div className="row">
+            {compact && <MiniWarning ui={ui} p={p} />}
+            {current && !compact && (
+              <button
+                className="iconbutton edit-live"
+                title={'Edit ' + p.name + ' time entry'}
+                onClick={() => open({ kind: 'session', entry: current, date: start })}
+              >
+                <Pencil />
+              </button>
+            )}
+            {current && (
+              <span className="wave" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+                <i />
+              </span>
+            )}
+            <span
+              className={
+                (compact ? 'mono' : 'clock') + (!current ? ' off muted' : '') + (!total ? ' empty' : '')
+              }
             >
-              <Pencil />
-            </button>
-          )}
-          {current && (
-            <span className="wave" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-              <i />
+              {duration(total, state.settings.seconds)}
             </span>
-          )}
-          <span
-            className={
-              (compact ? 'mono' : 'clock') + (!current ? ' off muted' : '') + (!total ? ' empty' : '')
-            }
-          >
-            {duration(total, state.settings.seconds)}
-          </span>
+          </div>
+          <TimerButton p={p} ui={ui} />
         </div>
-        <TimerButton p={p} ui={ui} />
-      </div>
+        {!compact && <ProjectBudget p={p} ui={ui} />}
+      </Fragment>
     );
   });
   if (compact)
@@ -170,6 +176,9 @@ export function Timers({ ui }: { ui: UI }) {
       <Heading title={pages.timers[0]} sub={dateLabel(start)}>
         <NewProject ui={ui} />
       </Heading>
+      {ui.budgets?.failed && (
+        <p role="alert">Budget usage is temporarily unavailable. Timers are still tracking.</p>
+      )}
       <div className="toc">
         <Running ui={ui} />
         <small className="total-label">Time today</small>

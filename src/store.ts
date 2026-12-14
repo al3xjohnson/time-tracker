@@ -1,7 +1,8 @@
 import { migrate } from './migrations';
-import { readData } from './rows';
+import { entryRows, readData, selectEntries, selectTimes } from './rows';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { Connections, type Change } from './connections';
+import { Connections, requestDigest, type Change } from './connections';
+import { restoreBilling, saveDefault, savePolicy, saveReview } from './billing-store';
 import type { ImportPlan } from './transfers';
 import { type Action, type Choice, type Data, type Entry, addDays, weekStart, schema } from './model';
 
@@ -66,10 +67,12 @@ export class Tracker {
     const first = weekStart(day, sundayStart),
       until = addDays(first, 7);
     const upper = Math.min(since, until + this.closedMaxSpan() + 1);
-    return this.stmt(
-      `SELECT * FROM sessions WHERE end>=? AND end<? AND start<?
+    return entryRows(
+      this.stmt(
+        `${selectEntries} WHERE end>=? AND end<? AND start<?
       ORDER BY start DESC,id DESC`,
-    ).all(first, upper, until) as Entry[];
+      ).all(first, upper, until),
+    );
   }
   static readData = readData;
   writeSnapshot(file: string) {
@@ -112,6 +115,7 @@ export class Tracker {
       pref.run('seconds', +data.settings.seconds);
       pref.run('shortcuts', +data.settings.shortcuts);
       pref.run('sundayStart', +data.settings.sundayStart);
+      restoreBilling(this.db, data);
       const restored = this.snapshot();
       this.db.exec('COMMIT');
       this.maxSpan = undefined;
@@ -125,14 +129,37 @@ export class Tracker {
     this.commit(input);
     return this.snapshot();
   }
-  entry(id: number) {
-    return this.stmt('SELECT * FROM sessions WHERE id=?').get(id) as Entry | undefined;
+  entry(id: number): Entry | undefined {
+    return entryRows(this.stmt(selectEntries + ' WHERE id=?').all(id))[0];
   }
-  entriesBetween(from: number, until: number) {
-    return this.stmt('SELECT * FROM sessions WHERE start<? AND (end IS NULL OR end>?)').all(
-      until,
-      from,
-    ) as Entry[];
+  entriesBetween(from: number, until: number, options?: { omitNotes: boolean }) {
+    const select = options?.omitNotes ? selectTimes : selectEntries;
+    return entryRows(this.stmt(select + ' WHERE start<? AND (end IS NULL OR end>?)').all(until, from));
+  }
+  editBounds(projectId: number, entryId: number, start: number, end: number) {
+    // Anchor one endpoint at a time. Include a running timer as an open-ended obstacle.
+    const row = this.stmt(
+      `
+      SELECT (SELECT COALESCE(MAX(COALESCE(end,8640000000000000)),0) FROM sessions
+        WHERE projectId=? AND id<>? AND start<?) AS earliest,
+        (SELECT COALESCE(MIN(start),8640000000000000) FROM sessions
+        WHERE projectId=? AND id<>? AND (end IS NULL OR end>?)) AS latest
+    `,
+    ).get(projectId, entryId, end, projectId, entryId, start)!;
+    return { earliest: Number(row.earliest), latest: Number(row.latest) };
+  }
+  claimBudgetAlerts(keys: string[]): string[] {
+    if (!keys.length) return [];
+    const claim = this.stmt('INSERT OR IGNORE INTO budget_alerts(digest) VALUES(?)');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const fresh = keys.filter((key) => claim.run(requestDigest(key)).changes);
+      this.db.exec('COMMIT');
+      return fresh;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
   commit(input: Action, change?: Change): Entry[] | undefined {
     let projectId: number | undefined, entry: Entry | undefined;
@@ -189,6 +216,7 @@ export class Tracker {
             +a.pinned,
           );
           projectId = Number(row.lastInsertRowid);
+          if (a.billing) savePolicy(this.db, projectId, a.billing);
           if (a.start) start(projectId, a.mode);
           break;
         }
@@ -203,6 +231,7 @@ export class Tracker {
             +a.pinned,
             a.id,
           );
+          if (a.billing) savePolicy(this.db, a.id, a.billing);
           break;
         case 'archive':
           project(a.id);
@@ -234,6 +263,8 @@ export class Tracker {
           if (a.end === 'now' && (old?.end !== null || old.projectId !== a.projectId))
             throw Error('This timer is no longer running.');
           const finish = a.end === 'now' ? t : a.end;
+          if (finish === null && a.billableMinutes != null)
+            throw Error('Stop the timer before setting billable time.');
           if (project(a.projectId).archived && old?.projectId !== a.projectId)
             throw Error('Restore that project first.');
           if (a.start > t || (finish !== null && finish > t)) throw Error('Times cannot be in the future.');
@@ -277,7 +308,15 @@ export class Tracker {
                 finish,
                 a.note,
               );
-          if (change) entry = this.entry(a.id ?? Number(saved.lastInsertRowid));
+          const id = a.id ?? Number(saved.lastInsertRowid);
+          if (a.billableMinutes === null) run('DELETE FROM billing_overrides WHERE entryId=?', id);
+          else if (a.billableMinutes !== undefined)
+            run(
+              'INSERT OR REPLACE INTO billing_overrides(entryId,minutes) VALUES(?,?)',
+              id,
+              a.billableMinutes,
+            );
+          if (change) entry = this.entry(id);
           if (this.maxSpan && finish !== null)
             this.maxSpan.span = Math.max(this.maxSpan.span, finish - a.start);
           break;
@@ -296,6 +335,19 @@ export class Tracker {
           break;
         case 'settings':
           run('INSERT OR REPLACE INTO preferences(key,value) VALUES(?,?)', a.key, +a.value);
+          break;
+        case 'rounding':
+          saveDefault(this.db, a);
+          break;
+        case 'hideAmounts':
+          if (a.value) run("INSERT OR REPLACE INTO preferences(key,value) VALUES('hideAmounts',1)");
+          else run("DELETE FROM preferences WHERE key='hideAmounts'");
+          break;
+        case 'reviewBilling':
+          project(a.projectId);
+          if (a.decision === null)
+            run('DELETE FROM billing_reviews WHERE projectId=? AND key=?', a.projectId, a.key);
+          else saveReview(this.db, { ...a, decision: a.decision });
           break;
         case 'answer':
           throw Error('There is no active request.');

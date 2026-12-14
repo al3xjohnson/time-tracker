@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import type { BillingQuery, BillingReport } from './billing-report';
+import type { BudgetUpdate } from './budget';
+import { billingActions, billingChangeSchema, overrideSchema, type BillingData } from './billing-model';
 
 export type Project = {
   id: number;
@@ -8,13 +11,26 @@ export type Project = {
   pinned: boolean;
   archived: boolean;
 };
-export type Entry = { id: number; projectId: number; start: number; end: number | null; note: string };
+export type Entry = {
+  id: number;
+  projectId: number;
+  start: number;
+  end: number | null;
+  note: string;
+  billableMinutes?: number;
+};
 export type Settings = {
   seconds: boolean;
   sundayStart: boolean;
   shortcuts: boolean;
 };
-export type Data = { projects: Project[]; entries: Entry[]; settings: Settings; since?: number };
+export type Data = {
+  projects: Project[];
+  entries: Entry[];
+  settings: Settings;
+  since?: number;
+  billing?: BillingData;
+};
 export type ClientAccess = 'read' | 'ask' | 'routine';
 export const assistants = {
   grok: 'Grok Bot',
@@ -136,11 +152,22 @@ export type UpdateStatus = {
   stage: 'idle' | 'checking' | 'current' | 'ready' | 'downloading' | 'installing' | 'restarting' | 'error';
 };
 export type Bridge = {
+  billingReport: (query: BillingQuery, revision: number) => Promise<BillingReport>;
+  billingCsv: (query: BillingQuery, revision: number) => Promise<TransferResult>;
+  budgets: () => Promise<BudgetUpdate | undefined>;
+  onBudgets: (listener: (update: BudgetUpdate) => void) => () => void;
   updates: (op: 'status' | 'check' | 'install' | 'releases') => Promise<UpdateStatus>;
   onUpdate: (listener: (status: UpdateStatus) => void) => () => void;
   transfer: (op: 'import' | 'export') => Promise<TransferResult>;
   get: () => Promise<State>;
   history: (day: number, revision: number) => Promise<Entry[]>;
+  editBounds: (
+    projectId: number,
+    entryId: number,
+    start: number,
+    end: number,
+    revision: number,
+  ) => Promise<{ earliest: number; latest: number }>;
   setup: () => Promise<Setup>;
   openDataFolder: () => Promise<boolean>;
   setLogin: (enabled: boolean) => Promise<boolean>;
@@ -173,6 +200,7 @@ export const projectFields = {
 };
 const clientAccess = z.enum(['read', 'ask', 'routine']);
 export const schema = z.discriminatedUnion('kind', [
+  ...billingActions,
   z.strictObject({
     kind: z.literal('connect'),
     access: clientAccess.optional(),
@@ -183,8 +211,19 @@ export const schema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('disconnect'), id }),
   z.strictObject({ kind: z.literal('disconnectAll') }),
   z.strictObject({ kind: z.literal('undoAutomatic'), id, overlap: resumeOverlap.optional() }),
-  z.strictObject({ kind: z.literal('create'), ...projectFields, start: z.boolean(), mode }),
-  z.strictObject({ kind: z.literal('update'), id, ...projectFields }),
+  z.strictObject({
+    kind: z.literal('create'),
+    ...projectFields,
+    start: z.boolean(),
+    mode,
+    billing: billingChangeSchema.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('update'),
+    id,
+    ...projectFields,
+    billing: billingChangeSchema.optional(),
+  }),
   z.strictObject({ kind: z.literal('archive'), id, archived: z.boolean() }),
   z.strictObject({ kind: z.literal('start'), id, mode }),
   z.strictObject({ kind: z.literal('stop'), id }),
@@ -196,6 +235,7 @@ export const schema = z.discriminatedUnion('kind', [
     start: instant,
     end: z.union([instant, z.literal('now')]).nullable(),
     note: z.string().trim().max(500),
+    billableMinutes: overrideSchema.nullable().optional(),
   }),
   z.strictObject({ kind: z.literal('delete'), id }),
   z.strictObject({

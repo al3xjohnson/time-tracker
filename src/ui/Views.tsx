@@ -33,6 +33,9 @@ import {
 import { addDays, ordered, dayStart, summary, weekStart } from '../model';
 import { Dialog } from './Dialogs';
 import { BackupSettings, BackupDestination } from './Backups';
+import { BillingSettings } from './BillingSettings';
+import { BillingReportView, MonthPicker } from './BillingReport';
+import { ProjectBudget, entryLabel, useReport, moneyList } from './Billing';
 
 function Empty({ children }: { children: ReactNode }) {
   return (
@@ -90,43 +93,46 @@ export function Projects({ ui }: { ui: UI }) {
       {projects.map((p) => {
         const edit = () => open({ kind: 'project', project: p });
         return (
-          <div key={p.id} className="project entry" style={style(p.color)}>
-            <Name p={p} sub={archived && 'Archived'} onClick={edit} />
-            <span className="mono">{duration(data.totals.get(p.id) ?? 0, state.settings.seconds)}</span>
-            {!archived && (
-              <button
-                className="iconbutton"
-                title={(p.pinned ? 'Unpin ' : 'Pin ') + p.name}
-                onClick={() =>
-                  act({
-                    kind: 'update',
-                    id: p.id,
-                    name: p.name,
-                    color: p.color,
-                    icon: p.icon,
-                    pinned: !p.pinned,
-                  })
-                }
-              >
-                {p.pinned ? <PinOff /> : <Pin />}
+          <Fragment key={p.id}>
+            <div className="project entry" style={style(p.color)}>
+              <Name p={p} sub={archived && 'Archived'} onClick={edit} />
+              <span className="mono">{duration(data.totals.get(p.id) ?? 0, state.settings.seconds)}</span>
+              {!archived && (
+                <button
+                  className="iconbutton"
+                  title={(p.pinned ? 'Unpin ' : 'Pin ') + p.name}
+                  onClick={() =>
+                    act({
+                      kind: 'update',
+                      id: p.id,
+                      name: p.name,
+                      color: p.color,
+                      icon: p.icon,
+                      pinned: !p.pinned,
+                    })
+                  }
+                >
+                  {p.pinned ? <PinOff /> : <Pin />}
+                </button>
+              )}
+              <button className="iconbutton" onClick={edit} title={'Edit ' + p.name}>
+                <Pencil />
               </button>
-            )}
-            <button className="iconbutton" onClick={edit} title={'Edit ' + p.name}>
-              <Pencil />
-            </button>
-            {archived ? (
-              <button
-                className="outline project-restore"
-                onClick={async () => {
-                  if (await act({ kind: 'archive', id: p.id, archived: false })) setArchived(false);
-                }}
-              >
-                Restore
-              </button>
-            ) : (
-              <TimerButton ui={ui} p={p} />
-            )}
-          </div>
+              {archived ? (
+                <button
+                  className="outline project-restore"
+                  onClick={async () => {
+                    if (await act({ kind: 'archive', id: p.id, archived: false })) setArchived(false);
+                  }}
+                >
+                  Restore
+                </button>
+              ) : (
+                <TimerButton ui={ui} p={p} />
+              )}
+            </div>
+            <ProjectBudget ui={ui} p={p} />
+          </Fragment>
         );
       })}
       {!projects.length && <Empty>{archived ? 'No archived projects' : 'No active projects'}</Empty>}
@@ -198,6 +204,7 @@ export function History({ ui }: { ui: UI }) {
     until = addDays(date, 1);
   const es = state.entries.filter((e) => e.start < until && (e.end ?? now) > date);
   const total = summary(es, date, until, now);
+  const { report, failed, retry } = useReport(ui, 'day', !!state.billing?.policies.length);
   const byId = useMemo(() => new Map(state.projects.map((p) => [p.id, p])), [state.projects]);
   if (ui.historyStatus === 'loading' || ui.historyStatus === 'error') return <EntriesHeader ui={ui} />;
   return (
@@ -209,10 +216,24 @@ export function History({ ui }: { ui: UI }) {
       </div>
       {es.map((e) => {
         const p = byId.get(e.projectId)!;
+        const row = report?.entries[e.id];
         const edit = () => ui.open({ kind: 'session', date, entry: e });
         return (
           <div key={e.id} className="project entry" style={style(p.color)}>
-            <Name p={p} sub={e.note || 'Time entry'} onClick={edit} />
+            <Name
+              p={p}
+              sub={
+                row ? (
+                  <>
+                    {e.note && <span className="cut">{e.note}</span>}
+                    {entryLabel(row, !!state.billing?.hideAmounts)}
+                  </>
+                ) : (
+                  e.note || 'Time entry'
+                )
+              }
+              onClick={edit}
+            />
             <span className="range">
               {e.start < date ? 'Earlier' : clock(e.start)} –{' '}
               {(e.end ?? now) >= until ? 'Next day' : e.end === null ? 'Now' : clock(e.end)}
@@ -226,6 +247,24 @@ export function History({ ui }: { ui: UI }) {
           </div>
         );
       })}
+      {failed && (
+        <p role="alert">
+          Billing details unavailable.{' '}
+          <button className="tlink" onClick={retry}>
+            Try again
+          </button>
+        </p>
+      )}
+      {report?.projects
+        .filter((p) => p.daily)
+        .map((p) => (
+          <div className="spread daily-charge" key={p.projectId}>
+            <small className="cut">{byId.get(p.projectId)?.name} · Day total</small>
+            <strong>
+              {span(p.billable)} billable{!state.billing?.hideAmounts && ' · ' + moneyList(p.earnings)}
+            </strong>
+          </div>
+        ))}
       {!es.length && (
         <Empty>
           {state.projects.length
@@ -410,7 +449,9 @@ export function Day({ ui }: { ui: UI }) {
   );
 }
 export function Reports({ ui }: { ui: UI }) {
-  const { weekly: week, setWeekly: setWeek } = ui;
+  const week = ui.period === 'week';
+  const monthly = ui.period === 'month';
+  const billing = !!ui.state.billing?.policies.length;
   const { now, state, date } = ui,
     from = week ? weekStart(date, state.settings.sundayStart) : date,
     until = addDays(from, week ? 7 : 1);
@@ -421,45 +462,65 @@ export function Reports({ ui }: { ui: UI }) {
   return (
     <>
       <Heading title={pages.reports[0]}>
-        <Segment first="Day" last="Week" selected={week} set={setWeek} />
+        <div className="seg" role="group" aria-label="Report period">
+          {(['day', 'week', 'month'] as const).map((v) => (
+            <button
+              key={v}
+              className={ui.period === v ? 'picked' : ''}
+              aria-pressed={ui.period === v}
+              onClick={() => ui.setPeriod(v)}
+            >
+              {v[0].toUpperCase() + v.slice(1)}
+            </button>
+          ))}
+        </div>
       </Heading>
-      <div className="spread">
-        <Picker ui={ui} weekly={week} />
-      </div>
+      <div className="spread">{monthly ? <MonthPicker ui={ui} /> : <Picker ui={ui} weekly={week} />}</div>
       <HistoryStatus ui={ui} />
-      {ui.historyStatus !== 'loading' && ui.historyStatus !== 'error' && (
-        <>
-          <div className="sumbar reporthead">
-            <Stats data={d} exact seconds={state.settings.seconds} />
-          </div>
-          <div className="note">
-            {d.total > d.elapsed && (
+      {monthly ? (
+        <BillingReportView ui={ui} />
+      ) : (
+        ui.historyStatus !== 'loading' &&
+        ui.historyStatus !== 'error' && (
+          <>
+            <div className="sumbar reporthead">
+              <Stats data={d} exact seconds={state.settings.seconds} />
+            </div>
+            <div className="note">
+              {d.total > d.elapsed && (
+                <>
+                  Overlapping timers add{' '}
+                  <strong>{duration(d.total - d.elapsed, state.settings.seconds)}</strong> to project
+                  hours.{' '}
+                </>
+              )}
+              Elapsed time counts overlapping time only once.
+            </div>
+            <Strip data={d} ui={ui} />
+            {billing ? (
+              <BillingReportView ui={ui} />
+            ) : (
               <>
-                Overlapping timers add{' '}
-                <strong>{duration(d.total - d.elapsed, state.settings.seconds)}</strong> to project
-                hours.{' '}
+                <div className="groupname">
+                  Project<span>Tracked time</span>
+                </div>
+                {projects.map((p) => (
+                  <div key={p.id} className="project entry" style={style(p.color)}>
+                    <Tile p={p} />
+                    <div className="stack expand">
+                      <strong className="cut">{p.name}</strong>
+                      <small>
+                        {d.counts.get(p.id)} {d.counts.get(p.id) === 1 ? 'entry' : 'entries'}
+                      </small>
+                    </div>
+                    <span className="mono">{duration(d.totals.get(p.id)!, state.settings.seconds)}</span>
+                  </div>
+                ))}
+                {!projects.length && <Empty>No time tracked in this period</Empty>}
               </>
             )}
-            Elapsed time counts overlapping time only once.
-          </div>
-          <Strip data={d} ui={ui} />
-          <div className="groupname">
-            Project<span>Tracked time</span>
-          </div>
-          {projects.map((p) => (
-            <div key={p.id} className="project entry" style={style(p.color)}>
-              <Tile p={p} />
-              <div className="stack expand">
-                <strong className="cut">{p.name}</strong>
-                <small>
-                  {d.counts.get(p.id)} {d.counts.get(p.id) === 1 ? 'entry' : 'entries'}
-                </small>
-              </div>
-              <span className="mono">{duration(d.totals.get(p.id)!, state.settings.seconds)}</span>
-            </div>
-          ))}
-          {!projects.length && <Empty>No time tracked in this period</Empty>}
-        </>
+          </>
+        )
       )}
     </>
   );
@@ -705,6 +766,7 @@ export function Settings({ ui }: { ui: UI }) {
       <Setting label="Start weeks on Sunday" sub="Reports and the local connector use Monday by default.">
         <Switch ui={ui} k="sundayStart" label="Start weeks on Sunday" />
       </Setting>
+      <BillingSettings ui={ui} />
       <Setting
         label="Number shortcuts"
         sub="Use 1–9 to toggle projects in list order while Timers, Timeline or the mini timer has focus."

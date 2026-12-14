@@ -8,6 +8,62 @@ import { readBackup } from '../src/backups';
 import { databasePath } from '../src/profile';
 import { Tracker } from '../src/store';
 import { BackupClient } from '../src/backup-client';
+import { initialTerms } from '../src/billing-model';
+
+test('billing worker reads historical terms and enforces export privacy at write time', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-reports-'));
+  const db = databasePath(dir);
+  const store = new Tracker(db);
+  const client = new BackupClient(dir, join(import.meta.dirname, 'backup-worker.mjs'));
+  t.after(async () => {
+    await client.terminate();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const start = new Date(2021, 11, 15, 9).getTime();
+  store.commit({
+    kind: 'create',
+    name: 'Client',
+    color: 0,
+    icon: 0,
+    pinned: false,
+    start: false,
+    billing: {
+      effective: '2020-01-01',
+      terms: {
+        ...initialTerms,
+        billable: true,
+        rate: 135.5,
+        budget: {
+          minutes: 60,
+          period: 'lifetime',
+          overage: 'cap',
+          thresholds: [],
+          desktop: false,
+          basis: 'billable',
+        },
+      },
+    },
+  });
+  store.commit({ kind: 'save', projectId: 1, start, end: start + 7200000, note: 'Private note' });
+  const query = { period: 'month', day: start } as const;
+  const posted = await client.run({ kind: 'billing-report', query });
+  assert.equal(posted.report!.totals.tracked, 7200000);
+  assert.equal(posted.report!.totals.billable, 3600000);
+  assert.equal(posted.report!.totals.earnings.USD, 13550);
+  assert.equal((await client.run({ kind: 'meters', now: Date.now() })).meters![0].used, 7200000);
+  const file = join(dir, 'hours.csv');
+  const job = { kind: 'billing-csv', query, file, hidden: false } as const;
+  assert.deepEqual(await client.run(job), {});
+  assert.match(readFileSync(file, 'utf8'), /135.50/);
+  assert.match((await client.run({ ...job, file: db })).error!, /Could not save the billing CSV/);
+  store.commit({ kind: 'hideAmounts', value: true });
+  assert.deepEqual(await client.run(job), {});
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /Private note|135|USD|rate|amount/i);
+  store.commit({ kind: 'hideAmounts', value: false });
+  assert.deepEqual(await client.run({ ...job, hidden: true }), {});
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /Private note|135|USD|rate|amount/i);
+});
 
 test(
   'Worker exit resolves every pending job and respawns on the next request',

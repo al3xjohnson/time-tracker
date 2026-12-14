@@ -1,0 +1,96 @@
+import {
+  exact,
+  initialTerms,
+  type BillingData,
+  type BillingTerms,
+  type Budget,
+  type Rounding,
+} from './billing-model';
+import { addDays, dayStart, weekStart } from './model';
+import { minute } from './duration';
+import { pad } from './time-format';
+
+export const hour = 60 * minute;
+export const dateKey = (t: number) => {
+  const d = new Date(t);
+  return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-');
+};
+export function monthStart(t: number, offset = 0) {
+  const d = new Date(t);
+  return new Date(d.getFullYear(), d.getMonth() + offset, 1).getTime();
+}
+export type Period = 'day' | 'week' | 'month';
+export function interval(t: number, period: Period, sunday = false) {
+  const from = period === 'day' ? dayStart(t) : period === 'week' ? weekStart(t, sunday) : monthStart(t);
+  return { from, until: period === 'month' ? monthStart(from, 1) : addDays(from, period === 'day' ? 1 : 7) };
+}
+export function budgetPeriod(b: Budget, t: number, sunday: boolean) {
+  switch (b.period) {
+    case 'lifetime':
+      return { from: 0, until: Infinity };
+    case 'custom': {
+      const from = Date.parse(b.start + 'T00:00:00'),
+        until = addDays(Date.parse(b.end + 'T00:00:00'), 1);
+      return from <= t && t < until ? { from, until } : undefined;
+    }
+    case 'quarter': {
+      const from = monthStart(t, -(new Date(t).getMonth() % 3));
+      return { from, until: monthStart(from, 3) };
+    }
+    default:
+      return interval(t, b.period, sunday);
+  }
+}
+
+function effective<T extends { effective: string }>(rows: T[] | undefined, day: string) {
+  let match: T | undefined;
+  for (const r of rows ?? []) if (r.effective <= day && (!match || r.effective > match.effective)) match = r;
+  return match;
+}
+export function defaultAt(data: BillingData | undefined, day: string): Rounding {
+  return effective(data?.defaults, day)?.rounding ?? exact;
+}
+export function termsAt(data: BillingData | undefined, projectId: number, day: string): BillingTerms {
+  return (
+    effective(
+      data?.policies.filter((p) => p.projectId === projectId),
+      day,
+    )?.terms ?? initialTerms
+  );
+}
+export function policyAt(data: BillingData | undefined, projectId: number, day: string) {
+  const terms = termsAt(data, projectId, day);
+  return { ...terms, rounding: terms.rounding ?? defaultAt(data, day) };
+}
+export function rounded(ms: number, rounding: Rounding) {
+  if (rounding.mode === 'off') return ms;
+  const step = rounding.increment * minute;
+  const round = rounding.mode === 'nearest' ? Math.round : rounding.mode === 'up' ? Math.ceil : Math.floor;
+  return round(ms / step) * step;
+}
+
+const digits = new Map<string, number>();
+export function currencyDigits(currency: string) {
+  if (!digits.has(currency)) {
+    digits.set(
+      currency,
+      new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits!,
+    );
+  }
+  return digits.get(currency)!;
+}
+// Use the currency's actual minor unit. Round once per billing row so the
+// amount on each CSV line adds up to the amount in any longer report.
+export function price(ms: number, rate: number, currency: string) {
+  const numerator = BigInt(ms) * BigInt(Math.round(rate * 10000)) * 10n ** BigInt(currencyDigits(currency));
+  const denominator = BigInt(hour * 10000);
+  const amount = Number((numerator + denominator / 2n) / denominator);
+  if (!Number.isSafeInteger(amount)) throw Error('Amount exceeds the supported range.');
+  return amount;
+}
+export type Money = Record<string, number>;
+export function credit(amounts: Money, currency: string, amount: number) {
+  const total = (amounts[currency] ?? 0) + amount;
+  if (!Number.isSafeInteger(total)) throw Error('Amount exceeds the supported range.');
+  amounts[currency] = total;
+}

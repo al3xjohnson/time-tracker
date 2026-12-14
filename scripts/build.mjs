@@ -27,7 +27,8 @@ const jobs = await Promise.all([
   build({
     entryPoints: ['src/ui/style.css'],
     outfile: 'build/style.css',
-    bundle: false,
+    bundle: true,
+    external: ['*.woff2'],
     metafile: true,
     minify: true,
     target: 'chrome135',

@@ -8,11 +8,51 @@ Starting with Clockstitch 0.5.0, you can go straight to the latest release. When
 
 Find the copy in [**Settings → Manage backups**](../screenshots/backups.png). It contains the same time data and preferences as a manual backup. Connection credentials stay out of backups. If you restore a backup, reconnect your assistants. Older builds of Clockstitch cannot open a database with a newer schema.
 
+## Project billing and hour budgets
+
+Open **Projects**, edit a project and expand **Billing & budgets**. You can track hours without billing, make a project billable without a rate, or enter an hourly rate and currency to see estimated earnings. An empty rate leaves those hours unpriced. A zero rate is an explicit price.
+
+Choose **Effective from** before changing the terms. Earlier work keeps its previous settings. Choose a future date to schedule a new rate, or an earlier date to apply settings to work you already recorded. **Saved dates** shows previous and scheduled changes. Saving on an existing date replaces that version until the next saved date. Shared rounding defaults have their own history.
+
+### Round billable time
+
+**Settings → Default rounding** starts off. Each billable project can inherit that rule, choose its own or turn rounding off. Choose a preset or a whole number of minutes from 1 to 1,440. Nearest rounds ties up. Six minutes rounds to ten with nearest ten. Five minutes rounds to 30 with round up to 30, or zero with round down to 30. Your timeline keeps the actual interval in every case.
+
+| Rounding up to 30 minutes | Three calls of 5, 6 and 15 minutes on the same project and day |
+| --- | --- |
+| Project day | Add the 26 minutes, then round once to 30 minutes. |
+| Time entry | Round each call separately, for 90 minutes in total. |
+
+Tracked time splits at local midnight. With per-entry rounding, a call from 11:55 PM to 12:05 AM counts as five tracked minutes each day and one 30-minute charge on the start date, at that date’s rate. Project-day rounding groups each day’s share separately. Weeks and months add up the calculated charges without rounding them again.
+
+To set an exception on a finished entry, choose **Override** and enter whole billable minutes, including zero. **Reset to automatic** removes the exception. An override stays separate if you later switch to project-day rounding. Only the other entries are rounded together.
+
+### Watch a budget
+
+Enable **Hour budget** for a weekly, monthly, quarterly, custom or lifetime allowance. Custom ranges include both dates. Weeks use your week-start preference. Recurring budgets restart automatically. **Tracked hours** counts actual work. **Billable hours** measures calculated time before any cap so you can see how far over you went.
+
+Set the percentages when you want a warning. A jump across several thresholds produces one message for the most urgent one. Warnings are remembered for the period. Desktop notifications are optional. While the timer runs, the budget meter can show the effect of stopping now and warn about the next billing increment. You decide whether to stop or keep running.
+
+- **Warn only** keeps the whole bill.
+- **Flag for review** on a tracked budget highlights the extra time. Choose **Mark reviewed** to acknowledge it. Charges stay the same.
+- **Flag for review** on a billable budget holds back only the excess. In **Reports**, choose **Bill excess** or **Exclude**. Use **Reopen review** to reconsider.
+- **Cap billable hours** is available only for billable budgets. It limits billable time and preserves the entire tracked interval.
+
+For example, 19 hours plus three six-minute calls gives 19h 18m tracked. Rounding each call up to half an hour gives 20h 30m calculated. Against a 20-hour billable budget at $100/hour, review shows $2,000 estimated and $50 pending. A hard cap leaves 20h billable and shows the extra 30 minutes separately.
+
+### Read and share a report
+
+**Reports → Month** shows estimated earnings from completed work and a six-month trend by currency. Running timers contribute tracked time. Unpriced work and pending billable overages stay out of earnings. Estimates do not record payments. For the current month, the projection uses each active project’s average calculated hours per calendar day through today, then applies scheduled rates and available billable allowances to the remaining days. There is no currency conversion.
+
+**Export billing CSV** uses the same calculations as the selected report. Calculated hours show time before a hard cap. Eligible hours are the portion included after caps, exclusions and pending billable reviews. Daily rounding produces a project-day row. Notes stay out of this export.
+
+Turn on **Settings → Hide financial amounts** before screen sharing. Rate fields, earnings and charts disappear. **Export hours CSV** omits rates, currencies and monetary values. Turn amounts back on for a priced file. Full backups still contain rates. The ordinary [transfer CSV](#move-projects-and-entries-with-csv) keeps original timestamps and notes and omits billing details. Connected assistants do not receive rates, estimates or billing overrides.
+
 ## Local backups and restore
 
 Open **Settings → Manage backups**. Clockstitch saves your work immediately in SQLite. It checks for changes at launch, every 30 seconds while running and when you quit. While a timer is active, it also makes an hourly backup. Backups require no account, network or background service. Each computer has its own history.
 
-- **Back up now** saves a separate, verified SQLite file even while timers are running. It includes projects, archived projects, pinned choices, time entries, notes, and the settings for seconds, week start and number shortcuts.
+- **Back up now** saves a separate, verified SQLite file even while timers are running. It includes projects, archived projects, pinned choices, time entries, notes, rates, billing rules, hour budgets, manual overrides, review decisions and display preferences.
 - **Open folder** opens the `Backups` folder beside the local database. Clockstitch keeps the 10 newest automatic files plus the latest one from each of the most recent 30 days with backups. Manual, **Before update**, **Before import** and **Before restore** copies stay until you confirm deletion. Automatic copies are managed by retention.
 - **Restore** previews a saved file. **Restore from file** opens a copy you moved elsewhere, including a backup from your other computer. Restoring replaces the local history. It does not merge two histories.
 
@@ -20,11 +60,11 @@ Check the date, project and time entry counts, and running timers before choosin
 
 Clockstitch verifies the backup again and saves a **Before restore** copy of your current work before making changes. If either check fails, it leaves your current records alone. To undo a restore, select the corresponding **Before restore** copy and review it. If the live database is unreadable and SQLite reports corruption at startup, choose **Choose a backup…**. After confirmation Clockstitch puts the damaged files in a separate `Recovery-` folder in the data directory and starts from the selected backup.
 
-**Protect against drive failure.** The automatic files share the drive with the database. Use **Back up now → Open folder** and copy the new manual `.sqlite` file to a separate private drive periodically. The files include notes and have no separate encryption. Only restore files you trust.
+**Protect against drive failure.** The automatic files share the drive with the database. Use **Back up now → Open folder** and copy the new manual `.sqlite` file to a separate private drive periodically. The files include notes and any rates and have no separate encryption. Only restore files you trust.
 
 ### Copy backups to OneDrive or Google Drive
 
-1. Set up your sync app and create a private folder on this computer. Use a separate folder for each computer. Backup files include notes and have no separate encryption.
+1. Set up your sync app and create a private folder on this computer. Use a separate folder for each computer. Backup files include notes and any rates and have no separate encryption.
 2. In **Settings → Backup destination → Choose folder**, select that folder. Review the path and cleanup choice, then select **Save copies**. Clockstitch makes a manual backup immediately and copies new verified snapshots there. Earlier backups stay local.
 3. Check **Last copied to folder** in Settings. This confirms a local file copy. Check OneDrive or Google Drive for upload progress. If the folder is unavailable, Clockstitch keeps working locally and retries on its regular checks while the source files are retained.
 4. To recover data, use **Settings → Manage backups → Restore from file**. The picker starts in the selected folder. Make the file available offline if needed. Check the preview before restoring.

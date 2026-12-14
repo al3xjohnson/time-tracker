@@ -1,3 +1,6 @@
+@import './billing-settings.css';
+@import './billing.css';
+
 #root .td .assistants {
   container: connections / inline-size;
   button {
@@ -1909,6 +1912,19 @@ select {
   .time-preview small {
     line-height: 1.4;
     font-variant-numeric: tabular-nums;
+  }
+  .duration-offer {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    margin-top: 8px;
+    padding: 12px;
+    background: var(--panel);
+    border-radius: var(--curve);
+  }
+  .duration-offer small {
+    color: var(--ink);
+    line-height: 1.45;
   }
   .time-preview .tlink,
   .panel .time-mode {

@@ -1,0 +1,555 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parse } from 'csv-parse/sync';
+import { schema, dayStart, addDays, type Data, type Entry, type State, type Project } from '../src/model';
+import { initialTerms, emptyBilling, exact, type BillingTerms, type Budget } from '../src/billing-model';
+import { dateKey, budgetPeriod, monthStart, policyAt, price, credit, rounded, hour } from '../src/billing';
+import { minute } from '../src/duration';
+import { historyStart, ledger } from '../src/ledger';
+import { report, reportRows, loadPeriod, type BillingQuery } from '../src/billing-report';
+import { billingCsv } from '../src/billing-csv';
+import { budgetAlerts, claimAlerts, loadMeters, usage, type BudgetUpdate } from '../src/budget';
+import { BudgetMonitor } from '../src/budget-monitor';
+
+const day = new Date(2026, 11, 14).getTime();
+const now = day + 22 * hour;
+const earlier = addDays(day, -1);
+const month: BillingQuery = { day, period: 'month' };
+const rule = { mode: 'up', scope: 'entry', increment: 30 } as const;
+const allowance: Budget = {
+  basis: 'billable',
+  minutes: 1200,
+  overage: 'review',
+  period: 'month',
+  thresholds: [90, 80, 100],
+  desktop: false,
+};
+const terms: BillingTerms = { ...initialTerms, billable: true, rate: 100, rounding: rule, budget: allowance };
+const project = (id = 1): Project => ({
+  id,
+  name: 'Project ' + id,
+  color: 0,
+  icon: 0,
+  pinned: false,
+  archived: false,
+});
+const policy = (terms: BillingTerms, projectId = 1, effective = '2025-01-01') => ({
+  projectId,
+  effective,
+  terms,
+});
+const entry = (start: number, minutes: number, id = 1, projectId = 1): Entry => ({
+  id,
+  projectId,
+  start,
+  end: start + minutes * minute,
+  note: 'Private details',
+});
+const fixture = (entries: Entry[], values: Partial<BillingTerms> = {}): Data => ({
+  settings: { seconds: true, sundayStart: false, shortcuts: false },
+  projects: [project()],
+  entries,
+  billing: { ...emptyBilling, policies: [policy({ ...terms, ...values })] },
+});
+const calls = [
+  entry(day, 19 * 60),
+  ...[1, 2, 3].map((i) => entry(day + 19 * hour + i * 10 * minute, 6, i + 1)),
+];
+const csv = (d: Data, q = month, hidden = false): Record<string, string>[] =>
+  parse(billingCsv(d, q, now, hidden), { bom: true, columns: true });
+
+test('round exact intervals once, including halfway, hidden seconds, custom steps and zero', () => {
+  for (const increment of [1, 5, 6, 10, 15, 30, 60, 77, 1440]) {
+    const step = increment * minute;
+    for (const mode of ['up', 'nearest', 'down', 'off'] as const) {
+      const rounding = { ...rule, increment, mode };
+      assert.equal(rounded(0, rounding), 0);
+      assert.equal(rounded(step * 2, rounding), step * 2);
+      assert.equal(rounded(step / 2, rounding), mode === 'off' ? step / 2 : mode === 'down' ? 0 : step);
+      assert.equal(rounded(step / 2 - 1, rounding), mode === 'off' ? step / 2 - 1 : mode === 'up' ? step : 0);
+      assert.equal(rounded(step + 1, rounding), mode === 'up' ? step * 2 : mode === 'off' ? step + 1 : step);
+    }
+  }
+  assert.equal(rounded(6 * minute, { ...rule, mode: 'nearest', increment: 10 }), 10 * minute);
+  assert.equal(rounded(5 * minute, { ...rule, mode: 'down' }), 0);
+  assert.equal(rounded(5 * minute, rule), 30 * minute);
+  assert.equal(price(hour / 2, 0.01, 'USD'), 1);
+  assert.equal(price(hour / 2, 125, 'JPY'), 63);
+  assert.equal(price(hour, 10.1234, 'KWD'), 10123);
+  assert.throws(() => price(Number.MAX_SAFE_INTEGER, 1000000, 'USD'), /range/);
+  assert.throws(() => credit({ USD: Number.MAX_SAFE_INTEGER }, 'USD', 1), /range/);
+  assert.deepEqual(policyAt(undefined, 1, dateKey(day)), { ...initialTerms, rounding: exact });
+});
+
+test('project days, individual calls, manual exceptions and weekly rollup', () => {
+  const pieces = [entry(day, 5), entry(day + hour, 6, 2), entry(day + 2 * hour, 15, 3)];
+  const data = fixture(pieces);
+  assert.equal(report(data, month, now).totals.billable, 90 * minute);
+  data.billing!.policies[0].terms.rounding = null;
+  data.billing!.defaults = [{ effective: '2026-12-01', rounding: { ...rule, scope: 'day' } }];
+  const result = report(data, { day, period: 'day' }, now);
+  assert.equal(result.totals.tracked, 26 * minute);
+  assert.equal(result.totals.billable, 30 * minute);
+  assert.deepEqual(result.entries, {});
+  assert.equal(result.projects[0].daily, true);
+  pieces[0].billableMinutes = 45;
+  pieces[1].billableMinutes = 0;
+  const manual = report(data, { day, period: 'day' }, now);
+  assert.equal(manual.totals.billable, 75 * minute);
+  assert.equal(manual.entries[1].method, 'override');
+  assert.equal(manual.entries[2].tracked, 6 * minute);
+  assert.equal(manual.entries[2].billable, 0);
+  data.entries.push(entry(addDays(day, 1), 1, 4));
+  const week = report(data, { day, period: 'week' }, addDays(now, 1));
+  assert.equal(week.totals.billable, 105 * minute);
+  assert.deepEqual(
+    week.projects[0].days.map((d) => d.billable),
+    [75 * minute, 30 * minute],
+  );
+  assert.deepEqual(week.totals.earnings, { USD: 17500 });
+});
+
+test('four concurrent projects reconcile to 65h 07m tracked, 60h 30m billable and USD 6,975', () => {
+  const data = fixture(
+    [entry(earlier, 1032), entry(earlier, 1960, 2, 2), entry(earlier, 555, 3, 3), entry(day, 360, 4, 4)],
+    { rate: 125, rounding: { ...rule, increment: 60 } },
+  );
+  data.projects.push(project(2), project(3), project(4));
+  data.billing!.policies.push(
+    policy({ ...terms, budget: { ...allowance, minutes: 3000 } }, 2),
+    policy({ ...terms, budget: null, rate: 150 }, 3),
+  );
+  const view = report(data, month, now);
+  assert.equal(view.totals.tracked, 3907 * minute);
+  assert.equal(view.totals.billable, 3630 * minute);
+  assert.equal(view.totals.eligible, 3630 * minute);
+  assert.deepEqual(view.totals.earnings, { USD: 697500 });
+  assert.equal(view.elapsed, 1960 * minute);
+  assert.deepEqual(
+    view.projects.map((p) => p.earnings),
+    [{ USD: 330000 }, { USD: 225000 }, { USD: 142500 }, {}],
+  );
+  assert.equal(
+    csv(data).reduce((sum, r) => sum + Number(r['Estimated amount']), 0),
+    6975,
+  );
+});
+
+test('the 20-hour example separates billable excess, tracked reviews and caps', () => {
+  const data = fixture(calls);
+  const review = report(data, month, now);
+  const item = review.projects[0];
+  assert.equal(item.tracked, 1158 * minute);
+  assert.equal(item.meter?.used, 1230 * minute);
+  assert.equal(item.billable, 1230 * minute);
+  assert.equal(item.eligible, 20 * hour);
+  assert.equal(item.pending, 30 * minute);
+  assert.deepEqual(item.earnings, { USD: 200000 });
+  assert.deepEqual(item.held, { USD: 5000 });
+  assert.deepEqual(review.projection, { USD: 200000 });
+  const key = item.overages[0].reviewKey!;
+  const decision = { projectId: 1, key, decision: 'bill' as const };
+  schema.parse({ kind: 'reviewBilling', ...decision });
+  data.billing!.reviews = [decision];
+  assert.deepEqual(report(data, month, now).totals.earnings, { USD: 205000 });
+  data.billing!.reviews[0].decision = 'exclude';
+  const excluded = report(data, month, now).totals;
+  assert.deepEqual(excluded.earnings, { USD: 200000 });
+  assert.equal(excluded.pending, 0);
+  assert.equal(excluded.excluded, 30 * minute);
+  // A corrected duration changes the review identity.
+  const corrected = {
+    ...data,
+    entries: data.entries.slice(0, 3).concat({ ...calls[3], end: calls[3].end! + 1 }),
+  };
+  assert.equal(report(corrected, month, now).totals.pending, 30 * minute);
+  const capped = report(fixture(calls, { budget: { ...allowance, overage: 'cap' } }), month, now);
+  assert.equal(capped.totals.capped, 30 * minute);
+  assert.equal(capped.totals.billable, 20 * hour);
+  assert.equal(capped.projects[0].meter?.used, 20.5 * hour);
+  assert.equal(usage(capped.projects[0].meter!, now).percent, 102.5);
+  assert.equal(usage({ ...capped.projects[0].meter!, used: 20 * hour - 1 }, now).percent, 99.9);
+  const cappedCsv = csv(fixture(calls, { budget: { ...allowance, overage: 'cap' } }));
+  assert.equal(
+    cappedCsv.reduce((sum, r) => sum + Number(r['Calculated hours']), 0),
+    20.5,
+  );
+  assert.equal(
+    cappedCsv.reduce((sum, r) => sum + Number(r['Billable hours']), 0),
+    20,
+  );
+  assert.equal(
+    cappedCsv.reduce((sum, r) => sum + Number(r['Overage hours']), 0),
+    0.5,
+  );
+  assert.equal(capped.totals.tracked, 1158 * minute);
+  assert.deepEqual(capped.projection, { USD: 200000 });
+  assert.equal(capped.projects[0].overages[0].reviewKey, undefined);
+  const warn = report(fixture(calls, { budget: { ...allowance, overage: 'warn' } }), month, now);
+  assert.equal(warn.totals.eligible, 1230 * minute);
+  assert.deepEqual(warn.totals.earnings, { USD: 205000 });
+  assert.equal(warn.projects[0].overages[0].status, 'warn');
+  assert.equal(
+    report(fixture(calls, { rounding: { ...rule, scope: 'day' } }), month, now).totals.billable,
+    1170 * minute,
+  );
+  const tracked = fixture(calls, { budget: { ...allowance, basis: 'tracked' } });
+  assert.equal(report(tracked, month, now).projects[0].meter?.used, 1158 * minute);
+  tracked.billing!.policies[0].terms.budget!.minutes = 1155;
+  const flagged = report(tracked, month, now);
+  assert.equal(flagged.totals.flagged, 3 * minute);
+  assert.equal(flagged.totals.pending, 0);
+  assert.deepEqual(flagged.totals.earnings, { USD: 205000 });
+  tracked.billing!.reviews = [{ ...decision, key: flagged.projects[0].overages[0].reviewKey! }];
+  const reviewed = report(tracked, month, now);
+  assert.equal(reviewed.projects[0].overages[0].status, 'reviewed');
+  assert.equal(reviewed.totals.flagged, 0);
+  assert.deepEqual(reviewed.totals.earnings, flagged.totals.earnings);
+});
+
+test('partial caps and prior weeks carry into a new month without repricing earlier work', () => {
+  const dec = monthStart(day);
+  const data = fixture([entry(dec - hour, 60), entry(dec, 60, 2)], {
+    rate: 75,
+    budget: { ...allowance, minutes: 90, period: 'week', overage: 'cap' },
+  });
+  data.billing!.policies.push(policy({ ...data.billing!.policies[0].terms, rate: 125 }, 1, dateKey(dec)));
+  const nov = report(data, { ...month, day: dec - 1 }, now);
+  const result = report(data, month, now);
+  assert.deepEqual(nov.totals.earnings, { USD: 7500 });
+  assert.equal(nov.projection, undefined);
+  assert.deepEqual(result.totals.earnings, { USD: 6250 });
+  assert.deepEqual(
+    result.trend.slice(-2).map((t) => t.earnings),
+    [{ USD: 7500 }, { USD: 6250 }],
+  );
+  assert.equal(result.totals.capped, 30 * minute);
+  const row = report(data, { day: dec, period: 'day' }, now);
+  assert.equal(row.entries[2].eligible, 30 * minute);
+  assert.equal(row.projects[0].meter?.used, 2 * hour);
+  assert.equal(row.entries[2].amount, 6250);
+  assert.equal(report(data, { day: dec, period: 'week' }, now).projects[0].rates.length, 2);
+});
+
+test('overnight entries belong to the start date while actual time crosses periods', () => {
+  const dec = monthStart(day);
+  const data = fixture([entry(dec - 5 * minute, 10)], { rate: 100, budget: null });
+  data.billing!.policies.push(policy({ ...terms, currency: 'EUR', rate: 200 }, 1, dateKey(dec)));
+  const first = report(data, { day: dec - 1, period: 'day' }, now);
+  const next = report(data, { day: dec, period: 'day' }, now);
+  assert.equal(first.totals.tracked, 5 * minute);
+  assert.equal(next.totals.tracked, 5 * minute);
+  assert.equal(first.totals.billable, 30 * minute);
+  assert.equal(next.totals.billable, 0);
+  assert.deepEqual(first.totals.earnings, { USD: 5000 });
+  assert.deepEqual(next.totals.earnings, {});
+  assert.equal(next.entries[1].method, 'continued');
+  data.billing!.policies[0].terms.rounding = { ...rule, scope: 'day' };
+  assert.deepEqual(report(data, month, now).totals.earnings, { EUR: 10000 });
+  data.entries[0].billableMinutes = 40;
+  assert.equal(report(data, month, now).totals.billable, 0);
+  assert.equal(report(data, { ...month, day: dec - 1 }, now).totals.billable, 40 * minute);
+  data.entries[0].billableMinutes = undefined;
+  data.billing!.policies[0].terms.rounding = exact;
+  assert.equal(report(data, { ...month, day: dec - 1 }, now).totals.billable, 5 * minute);
+});
+
+test('calendar periods reset on local boundaries, including midnight DST changes', () => {
+  const period = (kind: Budget['period'], sunday = false) =>
+    budgetPeriod({ ...allowance, period: kind }, day, sunday)!;
+  assert.equal(dateKey(period('week').from), '2026-12-14');
+  assert.equal(dateKey(period('week', true).from), '2026-12-13');
+  assert.equal(dateKey(period('quarter').from), '2026-10-01');
+  assert.equal(dateKey(period('quarter').until), '2027-01-01');
+  assert.equal(dateKey(period('month').until), '2027-01-01');
+  assert.deepEqual(period('lifetime'), { from: 0, until: Infinity });
+  const custom = { ...allowance, period: 'custom', start: '2026-12-12', end: '2026-12-14' } as const;
+  assert.equal(budgetPeriod(custom, addDays(day, 1), false), undefined);
+  assert.equal(budgetPeriod(custom, now, false)?.until, addDays(day, 1));
+  for (const [y, m, d] of [
+    [2026, 2, 8],
+    [2026, 10, 1],
+    [2026, 8, 6],
+    [2026, 9, 4],
+    [2026, 3, 5],
+  ]) {
+    const from = new Date(y, m, d).getTime(),
+      until = new Date(y, m, d + 1).getTime();
+    const data = fixture([{ ...entry(from, 1), end: until }], { budget: null, rounding: exact });
+    const totals = report(data, { day: from, period: 'day' }, until).totals;
+    assert.equal(totals.tracked, until - from);
+    assert.equal(totals.billable, until - from);
+    assert.equal(dayStart(until), until);
+  }
+});
+
+test('local history outside the live state contributes to current usage and reports', () => {
+  const year = new Date(2026, 0, 1).getTime();
+  const data = fixture([entry(day, 5)], { budget: { ...allowance, period: 'lifetime', minutes: 60 } });
+  data.since = earlier;
+  const store = {
+    current: () => ({ ...data }),
+    entriesBetween: (from: number, until: number) => {
+      assert.ok(from <= 0);
+      assert.ok(until > now);
+      return [entry(year, 55, 2), ...data.entries];
+    },
+  };
+  assert.equal(report(loadPeriod(store, month), month, now).totals.pending, 30 * minute);
+  assert.equal(loadMeters(store, now)[0].used, 90 * minute);
+  data.billing!.policies.push(policy(terms, 1, '2027-01-01'));
+  assert.ok(historyStart(data, day, addDays(day, 1)) <= 0);
+  // An old lifetime allowance must not force future reports to read every entry.
+  data.billing!.policies.push(policy({ ...terms, budget: null }, 1, dateKey(day)));
+  assert.equal(historyStart(data, day, addDays(day, 1)), day);
+  assert.ok(historyStart(data, earlier, addDays(day, 1)) <= 0);
+  data.billing!.policies = [policy({ ...terms, budget: null })];
+  assert.equal(loadPeriod(store, { day, period: 'day' }).entries.length, 1);
+  assert.deepEqual(loadMeters(store, now), []);
+});
+
+test('calendar pace is per project with future rates, no fictional revenue on archived or unpriced work', () => {
+  const d = fixture([entry(day, 14 * 60)], { budget: null, rounding: exact });
+  assert.deepEqual(report(d, month, now).projection, { USD: 310000 });
+  d.billing!.policies.push(policy({ ...terms, rate: 125, budget: null }, 1, '2026-12-16'));
+  assert.deepEqual(report(d, month, now).projection, { USD: 350000 });
+  d.billing!.policies.push(policy({ ...terms, rate: null, budget: null }, 1, '2026-12-20'));
+  assert.deepEqual(report(d, month, now).projection, { USD: 200000 });
+  assert.equal(report(d, month, now).missingFutureRate, true);
+  d.billing!.policies.push(policy(initialTerms, 1, '2026-12-16'));
+  d.billing!.policies.splice(1, 1);
+  assert.deepEqual(report(d, month, now).projection, { USD: 150000 });
+  d.projects[0].archived = true;
+  assert.deepEqual(report(d, month, now).projection, { USD: 140000 });
+  assert.equal(report(d, month, now).missingFutureRate, false);
+});
+
+test('billing CSV reconciles to report lines, escapes names and strips every money field in hidden mode', () => {
+  const data = fixture(calls);
+  data.projects[0].name = ' =cmd()';
+  data.projects.push(project(2), project(3), project(4), project(5));
+  data.entries.push(entry(day, 15, 8, 2), entry(day, 15, 9, 3), entry(day, 25, 10, 4), {
+    ...entry(day, 1, 11, 5),
+    end: null,
+  });
+  data.billing!.policies.push(
+    policy({ ...terms, currency: 'JPY', rate: 125 }, 2),
+    policy({ ...terms, rate: null }, 3),
+    policy({ ...terms, rounding: { ...rule, scope: 'day' } }, 5),
+  );
+  const result = report(data, month, now);
+  assert.equal(result.elapsed, 22 * hour);
+  assert.ok(result.elapsed < result.totals.tracked);
+  assert.equal(result.totals.running, 22 * hour);
+  assert.equal(result.totals.unpriced, 30 * minute);
+  assert.deepEqual(result.totals.earnings, { USD: 200000, JPY: 63 });
+  const lines = csv(data);
+  assert.equal(lines.length, 8);
+  assert.ok(lines.some((r) => r.Project === "' =cmd()"));
+  assert.equal(lines.find((r) => r['Entry ID'] === '8')?.['Estimated amount'], '63');
+  assert.equal(lines.find((r) => r['Entry ID'] === '9')?.['Hourly rate'], '');
+  assert.equal(lines.find((r) => r['Entry ID'] === '10')?.Calculation, 'nonbillable');
+  assert.equal(lines.find((r) => r['Entry ID'] === '11')?.Calculation, 'running');
+  assert.equal(
+    lines.filter((r) => r.Currency === 'USD').reduce((a, r) => a + Number(r['Estimated amount']), 0) * 100,
+    result.totals.earnings.USD,
+  );
+  assert.equal(lines.reduce((a, r) => a + Number(r['Pending amount']), 0) * 100, result.totals.held.USD);
+  for (const [key, column] of [
+    ['billable', 'Billable hours'],
+    ['tracked', 'Tracked hours'],
+    ['eligible', 'Eligible hours'],
+  ] as const)
+    assert.equal(Math.round(lines.reduce((a, r) => a + Number(r[column]) * hour, 0)), result.totals[key]);
+  assert.doesNotMatch(billingCsv(data, month, now), /Private details|reviewKey/);
+  assert.doesNotMatch(billingCsv(data, month, now, true), /USD|JPY|amount|rate|Currency/);
+  data.billing!.hideAmounts = true;
+  assert.doesNotMatch(billingCsv(data, month, now), /USD|JPY|amount|rate|Currency/);
+  assert.deepEqual(
+    csv(data).map((r) => r['Billable hours']),
+    lines.map((r) => r['Billable hours']),
+  );
+  const daily = fixture([entry(day, 6), entry(day + hour, 6, 2)], { rounding: { ...rule, scope: 'day' } });
+  assert.equal(csv(daily).length, 1);
+  assert.equal(csv(daily)[0].Calculation, 'daily');
+  assert.equal(csv(daily)[0]['Entry ID'], '');
+  assert.equal(reportRows(daily, month, now).rows[0].amount, 5000);
+});
+
+test('avoid rounding weekly totals a second time and reconcile partial pennies on each charge', () => {
+  const d = fixture([entry(earlier, 5), entry(day, 5, 2)], { rounding: exact, rate: 101.2, budget: null });
+  const amounts = ledger(d, earlier, addDays(day, 1), now).rows.map((r) => r.amount);
+  assert.deepEqual(amounts, [843, 843]);
+  assert.equal(report(d, month, now).totals.earnings.USD, 1686);
+  const roundedDown = fixture([entry(day, 5)], { rounding: { ...rule, mode: 'down' } });
+  assert.equal(report(roundedDown, month, now).totals.billable, 0);
+  assert.equal(csv(roundedDown)[0]['Estimated amount'], '0.00');
+});
+
+function meterStore(data: Data) {
+  return { current: () => ({ ...data, since: monthStart(day, -1) }), entriesBetween: () => data.entries };
+}
+test('a running timer only adds its incremental daily rounding and previews the next step', () => {
+  const data = fixture([entry(day, 5), { ...entry(day + hour, 5, 2), end: null }], {
+    rounding: { ...rule, scope: 'day' },
+    budget: { ...allowance, minutes: 45 },
+  });
+  const meter = loadMeters(meterStore(data), day + hour)[0];
+  assert.equal(meter.used, 30 * minute);
+  const preview = usage(meter, day + hour + 10 * minute);
+  assert.equal(preview.used, 30 * minute);
+  assert.equal(preview.remaining, 15 * minute);
+  assert.equal(preview.next, 30 * minute);
+  assert.ok(preview.warning);
+  assert.match(budgetAlerts(meter, day + hour)[0].message, /next .* increment/);
+  assert.equal(usage(meter, day + hour + 25 * minute).used, 30 * minute);
+  assert.equal(usage(meter, day + hour + 25 * minute + 1).used, 60 * minute);
+  const completed = report(data, month, now);
+  assert.equal(completed.totals.billable, 30 * minute);
+  assert.equal(completed.totals.running, 21 * hour);
+  assert.equal(completed.totals.pending, 0);
+  assert.equal(
+    usage(meter, now).remaining,
+    45 * minute - rounded(21 * hour + 5 * minute, { ...rule, scope: 'day' }),
+  );
+});
+
+test('overnight and concurrent live indicators follow each project independently', () => {
+  const data = fixture(
+    [
+      { ...entry(earlier + 23 * hour + 50 * minute, 5), end: null },
+      { ...entry(day, 5, 2, 2), end: null },
+      { ...entry(day, 5, 3, 3), end: null },
+      { ...entry(monthStart(day) - minute, 5, 4, 4), end: null },
+      entry(earlier + hour, 15, 5),
+    ],
+    { rounding: { ...rule, scope: 'day' } },
+  );
+  data.projects.push(project(2), project(3), project(4), project(5), { ...project(6), archived: true });
+  data.billing!.policies.push(
+    policy(terms, 2),
+    policy({ ...terms, budget: { ...allowance, basis: 'tracked' } }, 3),
+    policy(terms, 4),
+    policy(
+      { ...terms, budget: { ...allowance, period: 'custom', start: '2025-01-01', end: '2025-01-02' } },
+      5,
+    ),
+  );
+  const meters = loadMeters(meterStore(data), day + minute);
+  assert.equal(meters.length, 5);
+  assert.equal(usage(meters[0], day + minute).used, 60 * minute);
+  assert.equal(usage(meters[1], day + minute).used, 30 * minute);
+  assert.equal(usage(meters[2], day + minute).used, minute);
+  assert.equal(usage(meters[3], day + minute).used, 0);
+  assert.equal(meters[3].active, undefined);
+  assert.ok(meters[4].startPeriod);
+  assert.equal(meters[4].until, monthStart(day));
+  assert.ok(usage(meters[4], day + minute).used > 13 * 24 * hour);
+  assert.match(budgetAlerts(meters[4], day + minute).at(-1)!.message, /Start date 2026-11-30/);
+  for (const meter of meters.filter((m) => !m.startPeriod)) {
+    const asOf = day + 35 * minute;
+    const stopped = { ...data, entries: data.entries.map((e) => ({ ...e, end: e.end ?? asOf })) };
+    assert.equal(
+      usage(meter, asOf).used,
+      loadMeters(meterStore(stopped), asOf).find((m) => m.projectId === meter.projectId)!.used,
+    );
+  }
+});
+
+test('live usage matches the eventual ledger across a month boundary and a change of terms', () => {
+  const boundary = monthStart(day);
+  const stop = boundary + 83 * minute;
+  const agreements: BillingTerms[] = [
+    terms,
+    { ...terms, rounding: { ...rule, scope: 'day' } },
+    { ...terms, rounding: exact, budget: { ...allowance, period: 'lifetime' } },
+    { ...terms, budget: { ...allowance, basis: 'tracked', period: 'week' } },
+    { ...initialTerms, budget: { ...allowance, basis: 'tracked' } },
+  ];
+  for (const original of agreements) {
+    for (const replacement of agreements) {
+      for (const elapsed of [18, 83, 84, 200, 2900]) {
+        const start = stop - elapsed * minute;
+        const data = fixture([entry(start - 20 * minute, 6), { ...entry(start, 1, 2), end: null }], original);
+        data.billing!.policies.push(policy(replacement, 1, dateKey(boundary)));
+        const preview = loadMeters(meterStore(data), stop);
+        data.entries[1].end = stop;
+        const saved = ledger(data, dayStart(start - 20 * minute), addDays(boundary, 1), stop);
+        assert.ok(preview.length > 0);
+        for (const m of preview) {
+          const asOf = m.startPeriod ? start : stop;
+          assert.equal(usage(m, stop).used, saved.meter(1, asOf)!.used);
+        }
+      }
+    }
+  }
+});
+
+test('claim each crossed threshold only once, combine jumps, and reset by period', () => {
+  const meters = loadMeters(meterStore(fixture(calls)), now);
+  const meter = meters[0];
+  assert.deepEqual(budgetAlerts({ ...meter, used: 15 * hour }, now), []);
+  assert.equal(budgetAlerts({ ...meter, used: 16 * hour }, now).length, 1);
+  assert.equal(budgetAlerts({ ...meter, used: 18 * hour }, now).length, 2);
+  assert.match(budgetAlerts({ ...meter, used: 20 * hour }, now).at(-1)!.message, /reached/);
+  const seen = new Set<string>();
+  const fresh = claimAlerts(meters, now, seen, (keys) => keys);
+  assert.equal(seen.size, 4);
+  assert.equal(fresh.length, 1);
+  assert.match(fresh[0].message, /over budget/);
+  assert.deepEqual(
+    claimAlerts(meters, now, seen, () => assert.fail('stale receipts written twice')),
+    [],
+  );
+  assert.deepEqual(
+    claimAlerts(meters, now, new Set(), () => []),
+    [],
+  );
+  assert.equal(claimAlerts([{ ...meter, from: meter.until }], now, seen, (keys) => keys).length, 1);
+  const empty = { ...meter, budget: { ...meter.budget, thresholds: [] } };
+  assert.equal(budgetAlerts(empty, now).length, 1);
+});
+
+test('monitor discards stale work, retries errors, stops on close and handles day rollover', async () => {
+  const state: State = { ...fixture(calls), revision: 1, pending: null };
+  const events: BudgetUpdate[] = [];
+  let clock = now,
+    loads = 0,
+    claims = 0;
+  const monitor = new BudgetMonitor({
+    snapshot: () => state,
+    clock: () => clock,
+    claim: (keys) => {
+      claims++;
+      return keys;
+    },
+    publish: (v) => events.push(v),
+    load: async () => {
+      loads++;
+      if (loads === 1) state.revision++;
+      if (loads === 3) return;
+      return loadMeters(meterStore(state), clock);
+    },
+  });
+  const first = monitor.tick();
+  await monitor.tick();
+  await first;
+  await new Promise((r) => setImmediate(r));
+  assert.equal(events.length, 1);
+  assert.equal(events[0].revision, 2);
+  assert.equal(claims, 1);
+  await monitor.tick();
+  assert.equal(loads, 2);
+  clock = monthStart(now, 1) + minute;
+  await monitor.tick();
+  assert.ok(monitor.current?.failed);
+  await monitor.tick();
+  assert.equal(monitor.current?.meters[0].used, 0);
+  assert.equal(events.at(-1)?.alerts.length, 0);
+  state.billing = undefined;
+  await monitor.tick();
+  assert.equal(monitor.current, undefined);
+  monitor.close();
+  await monitor.tick();
+  assert.equal(loads, 4);
+});

@@ -1,4 +1,6 @@
 import { type CSSProperties, type ReactNode, useEffect, useState } from 'react';
+import type { BudgetUpdate } from '../budget';
+import type { Period } from '../billing';
 import {
   Layers,
   Trophy,
@@ -75,10 +77,11 @@ export type Editor =
   | { kind: 'stopAll' }
   | { kind: 'delete'; id: number };
 export type UI = {
+  budgets?: BudgetUpdate;
   update?: UpdateStatus;
   updateBannerVisible: boolean;
-  weekly: boolean;
-  setWeekly: (value: boolean) => void;
+  period: Period;
+  setPeriod: (value: Period) => void;
   state: State;
   now: number;
   setup: Setup;
