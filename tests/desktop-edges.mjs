@@ -1,6 +1,5 @@
 // Exercise the built app and real preload with controlled native dialogs.
 import { checkHistoricalEdits, checkUnavailableServices } from './desktop-renderer.mjs';
-import { _electron as electron } from 'playwright';
 import electronPath from 'electron';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -10,6 +9,8 @@ import { mkdir, readFile, readdir, realpath, utimes, writeFile } from 'node:fs/p
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import {
+  launchElectron,
+  desktopArgs,
   tempHome,
   clean,
   click,
@@ -30,7 +31,7 @@ async function launch(home, recovery = {}) {
   };
   delete env.ELECTRON_RUN_AS_NODE;
   await mkdir(join(home, 'temp'), { recursive: true });
-  app = await electron.launch({ env, args: [resolve('tests/desktop-host.cjs')] });
+  app = await launchElectron({ env, args: [resolve('tests/desktop-host.cjs')] });
   const page = await app.firstWindow();
   page.setDefaultTimeout(5000);
   await page.locator('.td').waitFor();
@@ -395,7 +396,10 @@ async function checkAbandonedRecovery(file, profile) {
       RECOVERY_DECISION: '0',
     };
     delete env.ELECTRON_RUN_AS_NODE;
-    await promisify(execFile)(electronPath, [resolve('tests/desktop-host.cjs')], { env, timeout: 15000 });
+    await promisify(execFile)(electronPath, desktopArgs([resolve('tests/desktop-host.cjs')]), {
+      env,
+      timeout: 15000,
+    });
     assert.deepEqual(await readFile(path), before);
     assert.ok(!(await readdir(home)).some((name) => name.startsWith('Recovery-')));
     const prompts = JSON.parse(await readFile(join(home, 'prompts.json'), 'utf8'));

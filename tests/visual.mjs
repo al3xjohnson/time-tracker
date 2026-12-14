@@ -1,8 +1,7 @@
-import { _electron as electron } from 'playwright';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mkdir, copyFile, writeFile } from 'node:fs/promises';
-import { tempHome, clean, click } from './desktop-fixture.mjs';
+import { launchElectron, backgroundTests, tempHome, clean, click } from './desktop-fixture.mjs';
 import assert from 'node:assert/strict';
 const update = process.argv.includes('--update');
 const hosted = process.argv.includes('--macos-15-runner');
@@ -21,7 +20,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 const failures = [];
 let app;
 try {
-  app = await electron.launch({ args: [resolve('tests/visual-app.cjs')], env });
+  app = await launchElectron({ args: [resolve('tests/visual-app.cjs')], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
   page.on('pageerror', (err) => failures.push(err.message));
@@ -41,7 +40,7 @@ try {
     await page.mouse.move(1, 1);
     if (await page.locator('dialog[open]').count()) {
       // Make keyboard focus deterministic even if another window was active.
-      await page.bringToFront();
+      if (!backgroundTests()) await page.bringToFront();
       await page.keyboard.press('Shift+Tab');
       await page.keyboard.press('Tab');
       assert.ok(

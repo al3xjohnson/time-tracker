@@ -1,8 +1,7 @@
-import { _electron as electron } from 'playwright';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mkdir } from 'node:fs/promises';
-import { tempHome, clean, click } from './desktop-fixture.mjs';
+import { launchElectron, tempHome, clean, click } from './desktop-fixture.mjs';
 import assert from 'node:assert/strict';
 
 const now = new Date(2026, 11, 13, 14, 32, 15).getTime();
@@ -13,7 +12,7 @@ const env = { ...process.env, CLOCKSTITCH_DATA_DIR: home, FIXTURE_TIME: String(n
 delete env.ELECTRON_RUN_AS_NODE;
 let app;
 try {
-  app = await electron.launch({ args: [resolve('tests/visual-app.cjs'), '--gallery'], env });
+  app = await launchElectron({ args: [resolve('tests/visual-app.cjs'), '--gallery'], env });
   const p = await app.firstWindow();
   p.setDefaultTimeout(4800);
   const errors = [];

@@ -5,6 +5,18 @@ import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 
+export function backgroundTests({ executablePath, env = process.env, platform = process.platform } = {}) {
+  return platform === 'darwin' && !executablePath && !env.CI && env.CLOCKSTITCH_TEST_HEADED !== '1';
+}
+
+export function desktopArgs(args, options) {
+  return backgroundTests(options) ? ['-r', resolve('tests/background.cjs'), ...args] : args;
+}
+
+export function launchElectron(options) {
+  return electron.launch({ ...options, args: desktopArgs(options.args, options) });
+}
+
 // Hosted Intel Mac and Windows ARM runners regularly stall for several seconds.
 // Wait long enough to ride that out. A real hang still fails well inside the step limit.
 export const actionTimeout = 15000;
@@ -49,7 +61,7 @@ export async function openDesktop(home, exe = process.argv[2], { useProfile = fa
   const env = { ...process.env, CLOCKSTITCH_DATA_DIR: home, CLOCKSTITCH_NO_UPDATE_CHECK: '1' };
   if (useProfile) delete env.CLOCKSTITCH_DATA_DIR;
   delete env.ELECTRON_RUN_AS_NODE;
-  const app = await electron.launch({
+  const app = await launchElectron({
     env,
     executablePath: exe ? resolve(exe) : undefined,
     args: exe ? [] : ['.'],

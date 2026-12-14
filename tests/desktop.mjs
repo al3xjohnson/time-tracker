@@ -1,5 +1,11 @@
-import { _electron as electron } from 'playwright';
-import { desktopWindows, captureFailure, actionTimeout, saveWindowCoverage } from './desktop-fixture.mjs';
+import {
+  launchElectron,
+  backgroundTests,
+  desktopWindows,
+  captureFailure,
+  actionTimeout,
+  saveWindowCoverage,
+} from './desktop-fixture.mjs';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,8 +21,9 @@ const drive = await mkdtemp(join(tmpdir(), 'clockstitch-drive-'));
 const env = { ...process.env, CLOCKSTITCH_DATA_DIR: home, CLOCKSTITCH_NO_UPDATE_CHECK: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
 const executablePath = process.argv[2] ? resolve(process.argv[2]) : undefined;
+const background = backgroundTests({ executablePath });
 const launch = () =>
-  electron.launch({ executablePath, env, args: executablePath ? [] : ['.'], timeout: 18000 });
+  launchElectron({ executablePath, env, args: executablePath ? [] : ['.'], timeout: 18000 });
 let app, page, tray, client;
 const errors = [];
 const captures = resolve('.cache/screens');
@@ -223,7 +230,7 @@ try {
   // Seeding bypasses the UI. Wait until React has applied the last committed
   // revision before invoking the keyboard shortcut against the new state.
   await page.locator(`.td[data-revision="${(await data()).revision}"]`).waitFor();
-  await page.bringToFront();
+  if (!background) await page.bringToFront();
   await page.keyboard.press('3');
   await wait('Time is still running');
   await click('Run all together');
@@ -242,6 +249,18 @@ try {
   const trayWindow = await app.browserWindow(tray);
   const visible = () => trayWindow.evaluate((w) => w.isVisible());
   assert.equal(await visible(), true);
+  if (background) {
+    // Both windows have now requested focus through the real app code.
+    const windows = await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().map((w) => ({
+        focused: w.isFocused(),
+        focusable: w.isFocusable(),
+        opacity: w.getOpacity(),
+      })),
+    );
+    assert.equal(windows.length, 2);
+    for (const win of windows) assert.deepEqual(win, { focused: false, focusable: false, opacity: 0 });
+  }
   await click('Hide mini timer', tray);
   for (let i = 0; i < 400 && (await visible()); i++) await page.waitForTimeout(25);
   assert.equal(await visible(), false);
@@ -967,9 +986,8 @@ try {
       document.removeEventListener('click', onClick, true);
     };
   });
-  // Keep a local user's desktop input out of the idle wait. The timer, renderer
-  // and backup worker stay live. Hosted runners exercise a fully enabled window.
-  const win = process.env.CI ? null : await app.browserWindow(page);
+  // Only interactive local runs need to block desktop input during the idle wait.
+  const win = process.env.CI || background ? null : await app.browserWindow(page);
   try {
     await win?.evaluate((w) => w.setEnabled(false));
     await page

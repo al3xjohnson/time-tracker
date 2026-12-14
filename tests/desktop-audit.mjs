@@ -1,13 +1,20 @@
 // Real main process and renderer in a disposable app copy. Only the signing
 // key, OS side effects and download transport are replaced. No runtime bypass.
-import { _electron as electron } from 'playwright';
 import axe from 'axe-core';
 import { checkDateField, checkProjectColors, checkSwitches, checkUndo } from './accessibility.mjs';
 import { join } from 'node:path';
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { tempHome, clean, click, getState, actionTimeout, saveWindowCoverage } from './desktop-fixture.mjs';
+import {
+  launchElectron,
+  tempHome,
+  clean,
+  click,
+  getState,
+  actionTimeout,
+  saveWindowCoverage,
+} from './desktop-fixture.mjs';
 
 const home = await tempHome();
 let app;
@@ -40,7 +47,7 @@ try {
     CLOCKSTITCH_NO_UPDATE_CHECK: '1',
   };
   delete env.ELECTRON_RUN_AS_NODE;
-  app = await electron.launch({ env, args: [dir] });
+  app = await launchElectron({ env, args: [dir] });
   const p = await app.firstWindow();
   p.setDefaultTimeout(actionTimeout);
   await p.locator('.td').waitFor();

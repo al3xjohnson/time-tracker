@@ -204,7 +204,7 @@ ipcMain.handle('backup', (_, task) =>
 let window;
 app.whenReady().then(() => {
   window = new BrowserWindow({
-    show: !gallery,
+    show: false,
     width: 1024,
     height: 710,
     frame: false,
@@ -217,5 +217,6 @@ app.whenReady().then(() => {
       backgroundThrottling: false,
     },
   });
+  if (!gallery) window.show();
   window.loadURL('about:blank');
 });
