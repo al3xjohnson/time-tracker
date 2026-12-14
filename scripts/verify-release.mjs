@@ -5,6 +5,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { html, parse } from 'parse5';
 import {
   download,
   installers,
@@ -32,13 +33,19 @@ async function destination(url) {
   return result.headers.get('location');
 }
 
-// Check the actual installer anchors used by the platform picker. Ignore structured data and
-// comments. Never follow a URL supplied by the page.
-function checkLinks(html) {
-  const anchors = [...html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<a\s[^>]*>/gi)].map(([tag]) => ({
-    id: tag.match(/\sid=["']([^"']+)["']/i)?.[1],
-    href: tag.match(/\shref=["']([^"']+)["']/i)?.[1],
-  }));
+// Walk the parsed document, excluding template contents and text in scripts,
+// comments or attributes. Never navigate to a URL supplied by the page.
+function checkLinks(source) {
+  const nodes = [parse(source)];
+  const anchors = [];
+  while (nodes.length) {
+    const node = nodes.pop();
+    if (node.tagName === 'a' && node.namespaceURI === html.NS.HTML) {
+      const attribute = (name) => node.attrs.find((a) => a.name === name && !a.namespace)?.value;
+      anchors.push({ id: attribute('id'), href: attribute('href') });
+    }
+    for (const child of node.childNodes ?? []) nodes.push(child);
+  }
   for (const [platform, file] of Object.entries(installers)) {
     const buttons = anchors.filter((a) => a.id === platform);
     if (buttons.length !== 1 || buttons[0].href !== latest + file)

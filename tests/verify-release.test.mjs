@@ -148,3 +148,19 @@ test('reject altered checksum names and installer bytes, including incomplete do
     bodies.set(pinned + file, file);
   }
 });
+
+test('only actual page links count, never markup inside comments, attributes or inert content', async (t) => {
+  const { run, bodies, page } = fixture(t);
+  for (const sample of [
+    '<script type="text/plain">' + page + '</script>',
+    '<template>' + page + '</template>',
+    '<!--' + page + '-->',
+    "<div data-example='" + page + "'></div>",
+    '<textarea>' + page + '</textarea>',
+  ]) {
+    bodies.set(site, sample);
+    await assert.rejects(run({ metadataOnly: true }), /Wrong website download/);
+  }
+  bodies.set(site, page.replace('id="mac"', 'ID = "mac"').replace(mac, 'Clockstitch&#46;dmg'));
+  assert.equal(await run({ metadataOnly: true }), 'v1.2.3');
+});
