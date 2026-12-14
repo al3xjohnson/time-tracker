@@ -5,6 +5,14 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_tree:
+        required: true
+        type: string
+      bump:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -21,6 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.release_tree && '0' || '1' }}
       - name: Review dependency changes
         if: github.event_name == 'pull_request'
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
@@ -38,6 +47,12 @@ jobs:
         with:
           node-version: '24.6.0'
           cache: npm
+      - name: Apply the planned release version
+        if: inputs.release_tree != ''
+        env:
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: node scripts/stage-release.mjs
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm run format:check
@@ -66,10 +81,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.release_tree && '0' || '1' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
+      - name: Apply the planned release version
+        if: inputs.release_tree != ''
+        env:
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: node scripts/stage-release.mjs
       - run: npm ci --ignore-scripts
       - name: Resolve Electron version
         id: electron
@@ -106,10 +128,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.release_tree && '0' || '1' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
+      - name: Apply the planned release version
+        if: inputs.release_tree != ''
+        env:
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: node scripts/stage-release.mjs
       - run: npm ci --ignore-scripts
       - run: npm run test:coverage
       - name: Resolve Electron version
@@ -156,7 +185,7 @@ jobs:
             release/Clockstitch-Setup.exe
             release/Clockstitch-Setup.exe.sha256
           if-no-files-found: error
-          retention-days: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 7 || 1 }}
+          retention-days: ${{ (github.event_name == 'push' || inputs.release_tree != '') && github.ref == 'refs/heads/main' && 7 || 1 }}
           compression-level: 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -165,7 +194,7 @@ jobs:
             release/Clockstitch.dmg
             release/Clockstitch.dmg.sha256
           if-no-files-found: error
-          retention-days: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 7 || 1 }}
+          retention-days: ${{ (github.event_name == 'push' || inputs.release_tree != '') && github.ref == 'refs/heads/main' && 7 || 1 }}
           compression-level: 0
 
   windows:
@@ -180,10 +209,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.release_tree && '0' || '1' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
+      - name: Apply the planned release version
+        if: inputs.release_tree != ''
+        env:
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: node scripts/stage-release.mjs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: setup
@@ -243,10 +279,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.release_tree && '0' || '1' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
+      - name: Apply the planned release version
+        if: inputs.release_tree != ''
+        env:
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: node scripts/stage-release.mjs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: disk-image
@@ -291,7 +334,7 @@ jobs:
 
   attest:
     needs: [build, windows, mac]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || inputs.release_tree != '') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

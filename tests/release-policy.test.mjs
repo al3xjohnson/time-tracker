@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkBuild, isNewVersion, latestBuildId } from '../scripts/release-policy.mjs';
+import { checkBuild, checkReleaseRun, isNewVersion, nextVersion } from '../scripts/release-policy.mjs';
 
 test('only the completed desktop push for the tested main commit can publish', () => {
   const run = {
@@ -13,9 +13,6 @@ test('only the completed desktop push for the tested main commit can publish', (
     conclusion: 'success',
   };
   checkBuild(run, 'tested');
-  assert.equal(latestBuildId([run], 'tested'), '789');
-  assert.throws(() => latestBuildId([], 'tested'), /No desktop push/);
-  assert.throws(() => latestBuildId([{ ...run, id: '789\\nversion=bad' }], 'tested'), /No desktop push/);
   for (const change of [
     { head_sha: 'old' },
     { event: 'pull_request' },
@@ -27,8 +24,6 @@ test('only the completed desktop push for the tested main commit can publish', (
     { conclusion: 'cancelled' },
   ]) {
     assert.throws(() => checkBuild({ ...run, ...change }, 'tested'), /desktop push/);
-    // A manual run must never fall back to an older success.
-    assert.throws(() => latestBuildId([{ ...run, ...change }, run], 'tested'), /desktop push/);
   }
 });
 
@@ -41,4 +36,40 @@ test('only a new stable version prompts for approval', () => {
   for (const version of ['1.0', 'v1.0.0', '1.0.0-rc1', '1.00.0', '1.0.0\nx=oops']) {
     assert.throws(() => isNewVersion(version, refs), /numeric/);
   }
+});
+
+test('bump the highest stable tag numerically and reset smaller components', () => {
+  const tags = ['v0.9.9', 'v1.0.0-beta', 'v0.10.3', 'vdocs', 'v0.1.0'];
+  assert.equal(nextVersion(tags, 'patch'), '0.10.4');
+  assert.equal(nextVersion(tags, 'minor'), '0.11.0');
+  assert.equal(nextVersion(tags, 'major'), '1.0.0');
+  assert.equal(nextVersion(['v0.5.0'], 'patch'), '0.5.1');
+  assert.throws(() => nextVersion(tags, 'auto'));
+  assert.throws(() => nextVersion(['v1.0.0-alpha'], 'patch'));
+  assert.throws(() => nextVersion(['v1.0.99999999'], 'patch'));
+});
+
+test('manual candidates must come from their own active release run on main', () => {
+  const current = {
+    id: 123,
+    head_sha: 'tested',
+    head_branch: 'main',
+    event: 'workflow_dispatch',
+    path: '.github/workflows/publish.yml',
+    status: 'in_progress',
+    conclusion: null,
+  };
+  checkReleaseRun(current, 'tested', '123');
+  for (const change of [
+    { id: 124 },
+    { head_sha: 'older' },
+    { head_branch: 'pr' },
+    { event: 'pull_request' },
+    { path: '.github/workflows/desktop.yml' },
+    { status: 'queued' },
+    { status: 'completed', conclusion: 'failure' },
+  ]) {
+    assert.throws(() => checkReleaseRun({ ...current, ...change }, 'tested', '123'));
+  }
+  assert.throws(() => checkBuild(current, 'tested'));
 });
