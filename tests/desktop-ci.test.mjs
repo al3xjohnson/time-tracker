@@ -18,15 +18,24 @@ test('only an existing or newer stable tag skips the main installer build', () =
     ['0.0.0', true],
     [pkg.version + '-rc.1', true],
   ]) {
-    const result = plan(JSON.stringify([{ ref: 'refs/tags/v' + tag }]));
+    const result = plan(JSON.stringify([[{ name: 'v' + tag }]]));
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), 'release=' + expected);
   }
 });
 
-test('an empty tag list builds installers and missing or malformed tag data fails the check', () => {
-  assert.equal(plan('[]').stdout.trim(), 'release=true');
-  for (const input of ['', '""', '{"message":"API error"}', '[{}]']) {
+test('a matching or newer stable tag on a later page prevents a duplicate build', () => {
+  const first = Array.from({ length: 100 }, (_, i) => ({ name: 'v0.0.1-rc.' + i }));
+  for (const name of ['v' + pkg.version, 'v99999999.0.0']) {
+    const result = plan(JSON.stringify([first, [{ name }]]));
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), 'release=false');
+  }
+});
+
+test('an empty tag list builds installers and missing or malformed pages fail the check', () => {
+  assert.equal(plan('[[]]').stdout.trim(), 'release=true');
+  for (const input of ['', '""', '[]', '{"message":"API error"}', '[{},[]]', '[[],[{}]]']) {
     const result = plan(input);
     assert.notEqual(result.status, 0);
     assert.equal(result.stdout, '');

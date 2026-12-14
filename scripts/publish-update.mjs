@@ -10,7 +10,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { checkBuild, isNewVersion, latestBuildId, requireAttestationJob } from './release-policy.mjs';
+import {
+  checkBuild,
+  isNewVersion,
+  latestBuildId,
+  releaseTagRefs,
+  requireAttestationJob,
+} from './release-policy.mjs';
 import { releaseChanges } from './release-notes.mjs';
 
 // Never pass signing material to git or gh, or write the environment key to disk.
@@ -52,7 +58,8 @@ summary('Checking Clockstitch ' + version + ' against [desktop CI](' + build.htm
 checkBuild(build, head);
 function checkTarget() {
   if (api('commits/main').sha !== head) throw Error('The checkout is no longer the head of main.');
-  if (!isNewVersion(version, api('git/matching-refs/tags/v'))) {
+  const pages = JSON.parse(gh('api', '--paginate', '--slurp', 'repos/' + repo + '/tags?per_page=100'));
+  if (!isNewVersion(version, releaseTagRefs(pages))) {
     if (flag === '--verify') return;
     if (flag === '--check') {
       summary(

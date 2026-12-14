@@ -1,11 +1,8 @@
 import { readFileSync } from 'node:fs';
 import pkg from '../package.json' with { type: 'json' };
-import { isNewVersion } from './release-policy.mjs';
+import { isNewVersion, releaseTagRefs } from './release-policy.mjs';
 
-const refs = JSON.parse(readFileSync(0, 'utf8'));
-if (!Array.isArray(refs) || refs.some((entry) => typeof entry?.ref !== 'string')) {
-  throw Error('Expected a list of tag references from GitHub.');
-}
+const refs = releaseTagRefs(JSON.parse(readFileSync(0, 'utf8')));
 const release = isNewVersion(pkg.version, refs);
 console.error(
   release
