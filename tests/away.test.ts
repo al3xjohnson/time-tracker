@@ -65,3 +65,21 @@ test('short sleeps and reentrant prompts are suppressed, including after dialog 
   await cycle();
   assert.equal(count, 3);
 });
+
+test('the system clock triggers review at exactly thirty minutes away', async (t) => {
+  const threshold = 30 * 60000;
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const prompts: number[] = [];
+  const event = awayHandler(async (since) => {
+    prompts.push(since);
+  });
+  await event('suspend');
+  t.mock.timers.tick(threshold - 1);
+  await event('resume');
+  assert.deepEqual(prompts, []);
+  const lockedAt = Date.now();
+  await event('lock-screen');
+  t.mock.timers.tick(threshold);
+  await event('unlock-screen');
+  assert.deepEqual(prompts, [lockedAt]);
+});

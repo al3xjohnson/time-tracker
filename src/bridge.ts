@@ -2,6 +2,7 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, writeFileSync, rmSync, renameSync } from 'node:fs';
+import { bridgeAddress } from './commands';
 import { type Service } from './service';
 
 function validToken(actual: unknown, expected: string) {
@@ -18,6 +19,7 @@ export class LocalBridge {
     dir: string,
     private service: Service,
     private onError: (e: Error) => void,
+    private readonly platform: NodeJS.Platform = process.platform,
   ) {
     this.descriptor = join(dir, 'local-access.json');
     rmSync(this.descriptor, { force: true });
@@ -30,10 +32,7 @@ export class LocalBridge {
     if (this.server) return;
     const token = randomBytes(32).toString('hex');
     const suffix = randomBytes(18).toString('hex');
-    const address =
-      process.platform === 'win32'
-        ? '\\\\.\\pipe\\Clockstitch-' + suffix
-        : '/tmp/clockstitch-' + suffix + '.sock';
+    const address = bridgeAddress(this.platform, suffix);
     const server = createServer((socket) => this.accept(socket, token));
     this.server = server;
     const fail = (error: Error) => {
@@ -49,7 +48,7 @@ export class LocalBridge {
         return;
       }
       try {
-        if (process.platform !== 'win32') chmodSync(address, 0o600);
+        if (this.platform !== 'win32') chmodSync(address, 0o600);
         const tmp = this.descriptor + '.' + suffix;
         writeFileSync(tmp, JSON.stringify({ token, address }), { flag: 'wx', mode: 0o600 });
         renameSync(tmp, this.descriptor);

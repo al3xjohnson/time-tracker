@@ -89,7 +89,8 @@ export class Tracker {
       const row = this.stmt(
         'SELECT COALESCE(MAX(end - start), 0) AS span FROM sessions WHERE end IS NOT NULL',
       ).get();
-      this.maxSpan = { version, span: Number(row?.span ?? 0) };
+      // The aggregate returns one row even for an empty history. COALESCE supplies zero.
+      this.maxSpan = { version, span: Number(row!.span) };
     }
     return this.maxSpan.span;
   }

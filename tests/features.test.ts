@@ -2,6 +2,8 @@ import test from 'node:test';
 import { parse } from 'csv-parse/sync';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { truncateSync, mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
@@ -305,15 +307,19 @@ test('update transport rejects HTTP errors, empty and oversized manifests and st
   const digest = createHash('sha256').update(bytes).digest('hex');
   const payload = JSON.stringify({ version: '1.0.0', windows: digest, mac: digest });
   const signature = sign(null, Buffer.from(payload), privateKey).toString('base64');
+  const manifest = JSON.stringify({ payload, signature, ...validity(payload, privateKey) });
   const replies = [
     new Response(null, { status: 404 }),
     new Response(''),
-    new Response(
-      JSON.stringify({ payload, signature, ...validity(payload, privateKey) }) + ' '.repeat(65537),
-    ),
-    new Response(JSON.stringify({ payload, signature, ...validity(payload, privateKey) })),
-    new Response(bytes),
+    new Response(JSON.stringify({ payload, signature: null })),
+    new Response(manifest + ' '.repeat(65537)),
+    new Response(manifest, { headers: { 'content-length': '65537' } }),
   ];
+  const invalidCount = replies.length;
+  replies.push(
+    new Response(manifest),
+    new Response(bytes, { headers: { 'content-length': String(bytes.length) } }),
+  );
   const requests: string[] = [];
   globalThis.fetch = async (url, options) => {
     requests.push(String(url));
@@ -322,26 +328,146 @@ test('update transport rejects HTTP errors, empty and oversized manifests and st
     return replies.shift()!;
   };
   let opened = false;
+  const progress: (number | undefined)[] = [];
   const updates = new Updates({
     temp,
     current: '0.5.0',
     windows: true,
     publicKeys: [publicKey.export({ type: 'spki', format: 'pem' }).toString()],
-    change: () => {},
+    change: (state) => {
+      if (state.stage === 'downloading') progress.push(state.progress);
+    },
     install: async (path) => {
       assert.deepEqual(readFileSync(path), bytes);
       opened = true;
     },
   });
-  for (let i = 0; i < 3; i++) assert.equal((await updates.run('check')).stage, 'error');
+  for (let i = 0; i < invalidCount; i++) assert.equal((await updates.run('check')).stage, 'error');
   assert.equal((await updates.run('check')).stage, 'available');
   assert.equal(opened, false);
   assert.equal((await updates.run('install')).stage, 'restarting');
   assert.equal(opened, true);
+  assert.deepEqual(progress, [undefined, 99]);
   const releases = 'https://github.com/clockstitch/clockstitch/releases';
   assert.equal(requests[0], releases + '/latest/download/clockstitch-update.json');
   assert.equal(requests.at(-1), releases + '/download/v1.0.0/Clockstitch-Setup.exe');
 });
+
+test('a signed offer can advance, renew or expire without being downgraded by a stale check', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  let now = Date.parse('2026-12-01T00:00:00Z');
+  let manifest = '';
+  const updates = new Updates({
+    current: '1.0.0',
+    temp: tmpdir(),
+    clock: () => now,
+    windows: false,
+    publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
+    change: () => {},
+    install: async () => assert.fail('Unexpected installation'),
+    download: async (_url, _limit, consume) => consume(Buffer.from(manifest)),
+  });
+  const check = async (version: string) => {
+    const payload = JSON.stringify({ version, mac: 'a'.repeat(64), windows: 'b'.repeat(64) });
+    const signature = sign(null, Buffer.from(payload), privateKey).toString('base64');
+    manifest = JSON.stringify({ payload, signature, ...validity(payload, privateKey, now, now + 1000) });
+    return updates.run('check');
+  };
+  assert.equal((await check('1.0.1')).latest, '1.0.1');
+  assert.equal((await check('1.1.0')).latest, '1.1.0');
+  now += 500;
+  assert.equal((await check('1.1.0')).latest, '1.1.0');
+  now += 500;
+  assert.equal((await check('1.0.1')).latest, '1.1.0');
+  now += 500;
+  manifest = 'offline';
+  const failed = await updates.run('check');
+  assert.equal(failed.stage, 'error');
+  assert.equal(failed.latest, undefined);
+  assert.deepEqual(await updates.run('install'), failed);
+});
+
+test(
+  'a stalled installer times out, removes the partial download and allows a retry',
+  { timeout: 5000 },
+  async (t) => {
+    const temp = mkdtempSync(join(tmpdir(), 'clockstitch-timeout-'));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const bytes = Buffer.from('installer'.repeat(30));
+    const progressEvents: (number | undefined)[] = [];
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    const payload = JSON.stringify({ version: '1.0.0', windows: digest, mac: digest });
+    const signature = sign(null, Buffer.from(payload), privateKey).toString('base64');
+    const manifest = JSON.stringify({ payload, signature, ...validity(payload, privateKey) });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let stalled = true;
+    let aborted = false;
+    t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+      if (url.endsWith('.json')) return new Response(manifest);
+      if (!stalled) return new Response(bytes);
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(bytes.subarray(0, 1));
+          controller.enqueue(bytes.subarray(1, 3));
+          options.signal!.addEventListener('abort', () => {
+            aborted = true;
+            controller.error(Error('aborted'));
+          });
+        },
+      });
+      return new Response(body, { headers: { 'content-length': String(bytes.length) } });
+    });
+    let attempts = 0;
+    const updates = new Updates({
+      temp,
+      current: '0.5.0',
+      windows: false,
+      publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
+      change: ({ stage, progress }) => {
+        if (stage === 'downloading') progressEvents.push(progress);
+        if (progress) {
+          t.mock.timers.tick(59999);
+          assert.equal(aborted, false);
+          t.mock.timers.tick(1);
+        }
+      },
+      install: async () => {
+        attempts++;
+        throw Error('private operating system error');
+      },
+    });
+    assert.equal((await updates.run('check')).stage, 'available');
+    const result = await updates.run('install');
+    assert.equal(aborted, true);
+    assert.match(result.error!, /Download timed out.*unchanged/);
+    assert.equal(attempts, 0);
+    assert.deepEqual(readdirSync(temp), []);
+    assert.deepEqual(progressEvents, [undefined, 1]);
+    stalled = false;
+    // A lock on the failed installer must not hide the original error or leak a local path.
+    const locked = t.mock.method(fs, 'rm', async () => {
+      throw Error('locked: ' + temp);
+    });
+    syncBuiltinESMExports();
+    try {
+      const retry = await updates.run('install');
+      assert.equal(attempts, 1);
+      assert.equal(locked.mock.callCount(), 1);
+      assert.equal(
+        retry.error,
+        'Could not install the update. Your installed version is unchanged. Try again.',
+      );
+    } finally {
+      locked.mock.restore();
+      syncBuiltinESMExports();
+    }
+    rmSync(temp, { recursive: true, force: true });
+    const unavailable = await updates.run('install');
+    assert.match(unavailable.error!, /installed version is unchanged/);
+    assert.equal(attempts, 1);
+  },
+);
 
 test('save and stop uses the store clock, rejects stale requests and keeps manual future times invalid', (t) => {
   let now = 10000;
@@ -393,6 +519,7 @@ test('CSV size, encoding, duplicate headers, formula prefixes and failed replace
   }
   const data = store.snapshot();
   const plan = (text: string) => planImport(text, data, Date.now());
+  assert.throws(() => plan(''), /Project column/);
   assert.throws(() => plan('Project,Project\nx,y'), /Project column/);
   assert.throws(() => plan('Project\n' + 'a'.repeat(8200)), /Malformed/);
   assert.throws(

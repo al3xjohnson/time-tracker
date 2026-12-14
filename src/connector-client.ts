@@ -1,0 +1,47 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createConnection } from 'node:net';
+import { validAddress } from './commands';
+import type { Tool } from './model';
+
+export function request(dataDir: string, input: Tool, signal?: AbortSignal): Promise<unknown> {
+  const unavailable = 'Open Clockstitch and turn on local access in Settings → Integrations.';
+  return new Promise((resolve, reject) => {
+    let descriptor;
+    try {
+      descriptor = JSON.parse(readFileSync(join(dataDir, 'local-access.json'), 'utf8'));
+    } catch {
+      return reject(Error(unavailable));
+    }
+    const { address, token } = descriptor;
+    if (!validAddress(address)) return reject(Error(unavailable));
+    if (signal?.aborted) return reject(Error('Clockstitch closed the connection.'));
+    const socket = createConnection(address);
+    const abort = () => socket.destroy();
+    socket.on('error', () => reject(Error(unavailable)));
+    socket.once('close', () => {
+      signal?.removeEventListener('abort', abort);
+      reject(Error('Clockstitch closed the connection.'));
+    });
+    socket.setTimeout(input.op === 'import' || input.op === 'export' ? 180000 : 49000, abort);
+    signal?.addEventListener('abort', abort, { once: true });
+    socket.setEncoding('utf8');
+    socket.on('connect', () =>
+      socket.write(JSON.stringify({ token, input, source: signal ? 'Local MCP' : 'Desktop helper' }) + '\n'),
+    );
+    let buffer = '';
+    socket.on('data', (chunk) => {
+      buffer += chunk;
+      if (buffer.length > 4 * 1024 * 1024) return abort();
+      if (!buffer.includes('\n')) return;
+      try {
+        const reply = JSON.parse(buffer.slice(0, buffer.indexOf('\n')));
+        if (reply.error) reject(Error(reply.error));
+        else resolve(reply.result);
+      } catch {
+        reject(Error('Invalid response from Clockstitch.'));
+      }
+      socket.destroy();
+    });
+  });
+}

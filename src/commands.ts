@@ -1,4 +1,7 @@
 import { projectFields, type Tool } from './model';
+export function bridgeAddress(platform: NodeJS.Platform, suffix: string) {
+  return platform === 'win32' ? '\\\\.\\pipe\\Clockstitch-' + suffix : '/tmp/clockstitch-' + suffix + '.sock';
+}
 export function validAddress(address: unknown): address is string {
   return (
     typeof address === 'string' &&

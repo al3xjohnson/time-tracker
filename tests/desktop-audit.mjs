@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { tempHome, clean, click, getState, actionTimeout } from './desktop-fixture.mjs';
+import { tempHome, clean, click, getState, actionTimeout, saveWindowCoverage } from './desktop-fixture.mjs';
 
 const home = await tempHome();
 let app;
@@ -162,6 +162,7 @@ try {
   const firstMini = await showMini();
   const order = () => app.evaluate(() => globalThis.miniEvents);
   const handle = await app.browserWindow(firstMini);
+  await saveWindowCoverage(app, 'tray');
   await Promise.all([firstMini.waitForEvent('close'), handle.evaluate((w) => w.destroy())]);
   await handle.dispose();
   const mini = await showMini();
@@ -314,9 +315,21 @@ try {
   await updateRow.getByRole('button', { name: 'Open releases' }).press('Enter');
   await p.setViewportSize(size);
   assert.ok((await calls()).includes('release page https://github.com/clockstitch/clockstitch/releases'));
-  await app.evaluate(() => {
+  await app.evaluate(({ shell, dialog, Notification }) => {
+    const open = shell.openExternal;
+    shell.openExternal = async () => {
+      shell.openExternal = open;
+      throw Error('Browser unavailable');
+    };
+    dialog.showErrorBox = (title) => globalThis.calls.push(title);
     globalThis.fetch = globalThis.validFetch;
+    Notification.isSupported = () => true;
+    Notification.prototype.show = function () {
+      globalThis.updateNotification = this;
+    };
   });
+  await p.evaluate(() => window.clockstitch.updates('releases'));
+  assert.ok((await calls()).includes('Could not open GitHub Releases'));
   await go('Check for updates');
   await offer.getByText('Clockstitch 99.9.9 is ready.').waitFor();
   assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
@@ -326,6 +339,8 @@ try {
     'Settings must show the running version even with an update available.',
   );
   await go('Timers');
+  await app.evaluate(() => globalThis.updateNotification.emit('click'));
+  await p.getByRole('heading', { name: 'Timers' }).waitFor();
   for (const colorScheme of ['light', 'dark']) {
     await p.emulateMedia({ colorScheme });
     for (const width of [404, 680, 1056]) {
@@ -530,6 +545,7 @@ try {
         }),
     );
   }, setup);
+  await saveWindowCoverage(app, 'main');
   await p.reload();
   const warning = p.getByTitle(/Settings · Newer backup warning/);
   await warning.waitFor();
@@ -556,6 +572,7 @@ try {
   assert.ok(await p.getByText('Newer backup warning').isVisible());
   assert.ok(await warning.isVisible());
   const win = await app.browserWindow(p);
+  await saveWindowCoverage(app);
   await win.evaluate((w) => w.loadURL('about:blank'));
   await assert.rejects(
     p.evaluate(() => window.clockstitch.get()),

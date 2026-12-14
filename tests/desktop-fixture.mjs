@@ -1,4 +1,5 @@
 import { _electron as electron } from 'playwright';
+import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -77,3 +78,30 @@ export async function clean(home, app) {
 export const getState = (page) => page.evaluate(() => window.clockstitch.get());
 export const click = (page, name) =>
   page.getByRole('button', { name, exact: true }).click({ timeout: actionTimeout });
+
+// Read both worlds before navigation or shutdown. The production preload never
+// exposes a coverage bridge to the renderer.
+export async function saveWindowCoverage(app, view) {
+  const dir = process.env.CLOCKSTITCH_COVERAGE_DIR;
+  if (!dir) return;
+  const windows = await app.evaluate(
+    async ({ BrowserWindow }, view) =>
+      Promise.all(
+        BrowserWindow.getAllWindows()
+          .filter((w) => !view || w.webContents.getURL().endsWith('#' + view))
+          .map(async ({ webContents }) => {
+            const expression = 'globalThis.__coverage__';
+            return [
+              await webContents.executeJavaScript(expression),
+              await webContents.executeJavaScriptInIsolatedWorld(999, [{ code: expression }]),
+            ];
+          }),
+      ),
+    view,
+  );
+  assert.ok(windows.length);
+  for (const counters of windows.flat()) {
+    assert.ok(counters && Object.keys(counters).length, 'Missing renderer or preload coverage');
+    await writeFile(join(dir, randomUUID() + '.json'), JSON.stringify(counters));
+  }
+}
