@@ -29,7 +29,7 @@ const entries = [
 const state = {
   projects,
   entries,
-  settings: { seconds: true, sundayStart: false, shortcuts: true, connector: false, control: false },
+  settings: { seconds: true, sundayStart: false, shortcuts: true },
   revision: 0,
   pending: null,
 };
@@ -74,14 +74,12 @@ function exampleState(state, now, variant) {
   if (variant === 'idle') for (const e of data.entries) e.end ??= now - 5 * 60000;
   if (variant === 'single') data.entries[1].end = now - 5 * 60000;
   if (['choose', 'grok', 'skill'].includes(variant)) {
-    data.settings.connector = true;
     data.clients =
       variant === 'choose'
         ? []
         : [{ id: 1, name: 'Grok Bot', assistant: 'grok', access: 'ask', connected: variant === 'skill' }];
   }
   if (['connected', 'setup', 'activity'].includes(variant)) {
-    data.settings.connector = true;
     data.clients = [
       {
         id: 1,
@@ -133,11 +131,10 @@ function exampleState(state, now, variant) {
         },
       ];
   }
-  if (variant === 'request') data.settings.connector = data.settings.control = true;
   if (variant === 'request')
     data.pending = {
       id: 'sample',
-      source: 'Local MCP',
+      source: 'Work assistant',
       expires: now + 41000,
       op: 'create',
       name: 'Website redesign',

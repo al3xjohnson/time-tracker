@@ -73,23 +73,35 @@ test(
       rmSync(dir, { recursive: true, force: true });
     });
 
-    await assert.rejects(cli(), /Open Clockstitch/);
+    const connection = randomBytes(32).toString('hex');
+    saveProfile(dir, connection);
+    const profile = profileId(connection);
+    // Check missing and malformed descriptors without relaunching Node.
+    const status = () => request(dir, { op: 'status' }, undefined, connection);
+    await assert.rejects(status(), /Open Clockstitch/);
     writeFileSync(descriptor, JSON.stringify({ address: 'invalid', token }));
-    await assert.rejects(cli(), /Open Clockstitch/);
+    await assert.rejects(status(), /Open Clockstitch/);
     writeFileSync(descriptor, JSON.stringify({ address, token }));
-    await assert.rejects(cli(), /Open Clockstitch/);
+    const cliStatus = () => cli('--profile', profile, 'status');
+    await assert.rejects(cliStatus(), /Open Clockstitch/);
     server.listen(address);
     await once(server, 'listening');
     const connections = t.mock.fn();
     server.on('connection', connections);
-    await assert.rejects(request(dir, { op: 'projects' }, AbortSignal.abort()), /closed the connection/);
-    assert.deepEqual(JSON.parse((await cli()).stdout), { running: [] });
+    await assert.rejects(cli(), /Connect an assistant/);
+    await assert.rejects(
+      request(dir, { op: 'projects' }, AbortSignal.abort(), connection),
+      /closed the connection/,
+    );
+    assert.deepEqual(JSON.parse((await cliStatus()).stdout), { running: [] });
     assert.equal(connections.mock.callCount(), 1);
-    assert.deepEqual(requests.pop(), { token, source: 'Desktop helper', input: { op: 'status' } });
+    assert.deepEqual(requests.pop(), {
+      token,
+      connection,
+      source: 'Desktop helper',
+      input: { op: 'status' },
+    });
 
-    const connection = randomBytes(32).toString('hex');
-    saveProfile(dir, connection);
-    const profile = profileId(connection);
     await assert.rejects(cli('--connection=old', 'status'), /Remove the old connection/);
     await assert.rejects(cli('--profile'), /Missing or revoked profile/);
     await cli('--profile', profile, 'check');

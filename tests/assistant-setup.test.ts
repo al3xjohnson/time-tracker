@@ -52,9 +52,12 @@ test('macOS setup quotes paths and only uses the requested connection', () => {
     setup.prompt.split('\n')[1],
     String.raw`'/Applications/O'\''Brien/clockstitch' --profile ` + profileId(code) + ' check',
   );
-  const generic = assistantSetup(true, '/Applications', '/binary', '/profile');
+  const generic = assistantSetup(true, '/Applications', '/binary', '/profile', code);
   assert.doesNotMatch(JSON.stringify(generic), /Grok|--connection|CLOCKSTITCH_CONNECTION/);
-  assert.equal(generic.prompt.split('\n')[1], "'/Applications/clockstitch' status");
+  assert.equal(
+    generic.prompt.split('\n')[1],
+    "'/Applications/clockstitch' --profile " + profileId(code) + ' status',
+  );
 });
 test('CLI profiles use the installed connector, personal configuration and their own environment', () => {
   for (const name of ['codex', 'gemini', 'claude'] as const) {
@@ -68,7 +71,7 @@ test('CLI profiles use the installed connector, personal configuration and their
     if (name !== 'codex') assert.match(prompt, /--scope user/);
     if (name !== 'gemini') assert.match(prompt, / -- '/);
   }
-  assert.doesNotMatch(assistantSetup(true, '/app', '/bin', '/dir', undefined, 'codex').prompt, /undefined/);
+  assert.doesNotMatch(assistantSetup(true, '/app', '/bin', '/dir', code, 'codex').prompt, /undefined/);
 });
 test('private profiles bind to one local code, fail closed on swaps and are pruned on revocation', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'clockstitch-test-'));

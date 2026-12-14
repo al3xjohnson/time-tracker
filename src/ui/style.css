@@ -4,13 +4,69 @@
     /* Switch foreground and background together when the theme changes. */
     transition-property: transform, box-shadow;
   }
-  .connector {
-    border-color: var(--line);
-    background: var(--panel);
-    padding: 16px 18px;
+  .assistant-welcome {
+    display: grid;
+    justify-items: center;
+    text-align: center;
+    gap: 12px;
+    padding: 44px 18px;
+    border-radius: var(--curve);
+    border: 1px solid var(--line);
+    margin-top: 20px;
   }
-  .connector .tile {
-    background: var(--paper);
+  .assistant-welcome p {
+    max-width: 390px;
+  }
+  .assistant-welcome .assistant-mark {
+    width: 52px;
+    height: 52px;
+    margin-bottom: 5px;
+    border-radius: 16px;
+  }
+  .assistant-welcome .assistant-mark svg {
+    width: 26px;
+    height: 26px;
+  }
+  .assistant-welcome button {
+    margin: 8px 0 0;
+  }
+  .assistant-off {
+    margin-top: 18px;
+  }
+  .assistant-fields {
+    display: grid;
+    gap: 14px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .assistant-field {
+    display: grid;
+    min-width: 0;
+    gap: 7px;
+  }
+  .assistant-new .right {
+    flex-wrap: wrap;
+  }
+  .assistant-new button {
+    white-space: normal;
+    height: auto;
+    min-height: 36px;
+  }
+  .access-summary {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 14px;
+    background: var(--panel);
+    border-radius: 10px;
+  }
+  .access-summary svg {
+    flex: none;
+    color: var(--brand);
+    width: 18px;
+    height: 18px;
+  }
+  .access-summary p + p {
+    margin-top: 5px;
   }
   .assistant-tools {
     margin: 23px 0 10px;
@@ -62,25 +118,21 @@
     overflow-wrap: anywhere;
   }
   .assistant-new label,
-  .assistant-help summary,
-  .assistant-more summary {
+  .assistant-help summary {
     font-weight: 720;
     font-size: 13px;
   }
   .assistant-help h2 {
     font-size: 17px;
   }
-  .assistant-help summary,
-  .assistant-more summary {
+  .assistant-help summary {
     color: var(--brand);
   }
   .assistant-help details p,
-  .assistant-help details .row,
-  .assistant-more .row {
+  .assistant-help details .row {
     margin-top: 12px;
   }
-  .assistant-help .row,
-  .assistant-new .row {
+  .assistant-help .row {
     flex-wrap: wrap;
   }
   .assistant-help button {
@@ -89,11 +141,6 @@
   }
   .assistant-help button.primary {
     scroll-margin-block: 110px;
-  }
-  .assistant-more {
-    display: block;
-    margin-top: 20px;
-    padding-bottom: 14px;
   }
   .assistant-new input,
   select {
@@ -106,14 +153,13 @@
     padding: 0 10px;
     height: 36px;
   }
-  .assistant-new input {
-    flex: 1;
-    min-width: min(170px, 100%);
-  }
   .assistant-note {
     margin-top: 18px;
   }
   @container connections (max-width:570px) {
+    .assistant-fields {
+      grid-template-columns: minmax(0, 1fr);
+    }
     .assistant-row {
       display: grid;
       grid-template-columns: 38px minmax(0, 1fr) auto;
@@ -257,7 +303,8 @@
     font-size: 19px;
   }
   .blank h2,
-  .try h2 {
+  .assistant-new h2,
+  .assistant-welcome h2 {
     font-size: 15px;
     letter-spacing: -0.025em;
   }
@@ -833,38 +880,6 @@
     align-items: center;
     font-size: 13px;
     font-weight: 770;
-  }
-  .connector {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    border: 1px solid var(--edge);
-    padding: 15px;
-    border-radius: var(--curve);
-    margin-bottom: 4px;
-  }
-  .connector .tile {
-    color: var(--brand);
-    background: var(--tint);
-  }
-  .connector .tile svg {
-    width: 20px;
-    height: 20px;
-  }
-  .try {
-    margin-top: 22px;
-    display: grid;
-    gap: 12px;
-  }
-  .try .row {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .try .outline {
-    white-space: normal;
-    text-align: left;
-    font-size: 12px;
-    overflow-wrap: anywhere;
   }
   .panel {
     position: relative;
@@ -1856,24 +1871,6 @@ select {
     font: 12px/1.65 var(--num);
     overflow-wrap: anywhere;
     user-select: text;
-  }
-  .try summary {
-    color: var(--dim);
-    font-size: 12px;
-  }
-  .try pre {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    font-family: var(--num);
-    font-size: 12px;
-    line-height: 1.65;
-    padding: 16px;
-    border-radius: 10px;
-    background: var(--panel);
-    user-select: text;
-  }
-  .try h2:not(:first-child) {
-    margin-top: 8px;
   }
   .panel:not([open]) {
     display: none;

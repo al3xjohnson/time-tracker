@@ -5,8 +5,6 @@ const initial: Settings = {
   seconds: true,
   sundayStart: false,
   shortcuts: true,
-  connector: false,
-  control: false,
 };
 
 export function readData(db: DatabaseSync, since?: number): Data {

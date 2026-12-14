@@ -34,7 +34,6 @@ try {
   page.setDefaultTimeout(5000);
   await page.clock.setFixedTime(now);
   const initial = await getState(page);
-  initial.settings.connector = true;
   initial.clients = [{ id: 1, name: 'Work', access: 'ask' }];
   const status = (await page.evaluate(() => window.clockstitch.backup({ kind: 'list' }))).status;
   const { projects, entries } = initial;
@@ -72,8 +71,8 @@ try {
     ipcMain.handle('open-data-folder', () => {
       throw Error('Folder unavailable');
     });
-    ipcMain.handle('copy', (_, key) => {
-      f.copies.push(key);
+    ipcMain.handle('copy', (_, key, id) => {
+      f.copies.push({ key, id });
       if (key === 'prompt') throw Error('Clipboard unavailable');
     });
   }, initial);
@@ -161,13 +160,21 @@ try {
   await see('No backups yet');
   await push('backups', status);
   await gone(page.getByText('No backups yet'));
-  await page.getByText('Restore', { exact: true }).first().click();
-  await reply('backups', {
-    preview: { created: now, revision: 0, projects: 4, sessions: 5, running: [], token: 'selected' },
-  });
-  await see('This replaces all 2 current running timers.');
-  await dialog.getByText(/All assistants will disconnect/).waitFor();
+  const preview = async (token) => {
+    await page.getByText('Restore', { exact: true }).first().click();
+    await reply('backups', {
+      preview: { created: now, revision: state.revision, projects: 4, sessions: 5, running: [], token },
+    });
+    await see('This replaces all 2 current running timers.');
+    await dialog.getByText(/All assistants will disconnect/).waitFor();
+  };
   const restore = dialog.getByRole('button', { name: 'Restore backup' });
+  await preview('stale');
+  await update({ clients: [{ ...initial.clients[0], access: 'read' }] });
+  await see('Data changed. Cancel and preview this backup again.');
+  assert.equal(await restore.isDisabled(), true);
+  await go('Cancel');
+  await preview('selected');
   await restore.evaluate((button) => {
     button.click();
     button.click();
@@ -184,10 +191,11 @@ try {
   await see('Extra copies');
   assert.equal(await page.getByText(/Could not load the backup destination/).count(), 0);
   await go('Integrations');
-  await page.getByText('Other local apps and troubleshooting').click();
+  await go('Set up Work');
+  await page.getByText('Advanced setup with MCP').click();
   await go('Copy test command');
   await see('Copied');
-  assert.deepEqual(await app.evaluate(() => globalThis.fixture.copies), ['helper']);
+  assert.deepEqual(await app.evaluate(() => globalThis.fixture.copies), [{ key: 'helper', id: 1 }]);
   await see('Copy test command');
   console.log('Backup, restore and settings races passed');
 
@@ -461,18 +469,19 @@ try {
   await nickname.fill('Personal');
   await assistant.selectOption('codex');
   assert.equal(await nickname.inputValue(), 'Personal');
-  await go('Continue');
+  await go('Connect assistant');
   const connect = await reply('actions', { error: 'Name already used' });
-  assert.deepEqual(connect.action, { kind: 'connect', name: 'Personal', assistant: 'codex' });
+  assert.deepEqual(connect.action, { kind: 'connect', name: 'Personal', assistant: 'codex', access: 'ask' });
   await see('Name already used');
   await go('Cancel');
-  await page.getByRole('switch', { name: 'Local access' }).click();
-  await go('Turn off');
+  await go('Disconnect all assistants');
+  await go('Disconnect all');
   const disable = await reply('actions', { error: 'Access could not be disabled' });
-  assert.deepEqual(disable.action, { kind: 'settings', key: 'connector', value: false });
+  assert.deepEqual(disable.action, { kind: 'disconnectAll' });
   await dialog.getByText(/disconnects all assistants/).waitFor();
   await go('Cancel');
-  assert.ok(await page.getByRole('switch', { name: 'Local access' }).isChecked());
+  await page.getByRole('button', { name: 'Set up Grok Bot' }).waitFor();
+  await page.getByRole('button', { name: 'Set up Work' }).waitFor();
   console.log('Assistant naming, setup, clipboard and permission failures passed');
 
   await go('Recent activity');

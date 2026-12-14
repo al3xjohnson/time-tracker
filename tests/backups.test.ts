@@ -135,8 +135,7 @@ test('automatic snapshots include committed WAL data and suppress idle duplicate
   assert.equal(backup.data.entries[0].note, 'A private note');
   assert.equal(backup.data.projects[0].archived, true);
   assert.equal(backup.data.settings.seconds, false);
-  act({ kind: 'settings', key: 'connector', value: true });
-  act({ kind: 'settings', key: 'control', value: true });
+  act({ kind: 'connect', name: 'Work' });
   advance(hour - 1);
   assert.equal(auto(), false);
   assert.equal(new Backups(dir, store, clock).automatic(state()), false);
@@ -168,8 +167,7 @@ test('restore stops captured timers at copy time, revokes access, and leaves a r
   project('First', true);
   act({ kind: 'settings', key: 'sundayStart', value: true });
   act({ kind: 'settings', key: 'shortcuts', value: false });
-  act({ kind: 'settings', key: 'connector', value: true });
-  act({ kind: 'settings', key: 'control', value: true });
+  act({ kind: 'connect', name: 'Work' });
   advance(45000);
   const saved = b.create('manual');
   advance(2 * hour);
@@ -188,9 +186,8 @@ test('restore stops captured timers at copy time, revokes access, and leaves a r
     seconds: true,
     sundayStart: true,
     shortcuts: false,
-    connector: false,
-    control: false,
   });
+  assert.equal(state().clients, undefined);
   await assert.rejects(restore(svc, b, preview.token, false), /Review/);
   const safety = b.status().items[0];
   assert.equal(safety.kind, 'safety');
@@ -202,7 +199,7 @@ test('restore stops captured timers at copy time, revokes access, and leaves a r
   assert.deepEqual(state().projects, before.projects);
   assert.equal(state().settings.shortcuts, true);
   assert.equal(state().settings.sundayStart, false);
-  assert.equal(state().settings.connector, false);
+  assert.equal(state().clients, undefined);
   const connection = new Tracker(file);
   try {
     assert.deepEqual(connection.snapshot(), store.snapshot());
@@ -249,10 +246,14 @@ test('refuses a stale preview or a pending timer approval', async (t) => {
   project('First');
   const saved = b.create('manual');
   const old = b.select(saved.file, state());
-  act({ kind: 'settings', key: 'connector', value: true });
-  act({ kind: 'settings', key: 'control', value: true });
+  act({ kind: 'connect', name: 'Work' });
   await assert.rejects(restore(svc, b, old.token, false), /Review/);
-  const request = svc.tool('Desktop helper', { op: 'start', id: 1 }, new AbortController().signal);
+  const request = svc.tool(
+    'Desktop helper',
+    { op: 'start', id: 1 },
+    new AbortController().signal,
+    svc.connectionCode(1),
+  );
   const pending = state().pending!;
   const current = b.select(saved.file, state());
   await assert.rejects(restore(svc, b, current.token, false), /Review/);
@@ -340,7 +341,7 @@ test('real cleanup leaves unrecognized files, manual copies, safety copies and d
 test('startup recovery preserves damaged SQLite files and ignores other startup errors', (t) => {
   const { b, project, dir, act, advance } = fixture(t);
   project('Restored timer', true);
-  act({ kind: 'settings', key: 'connector', value: true });
+  act({ kind: 'connect', name: 'Work' });
   advance(15000);
   const saved = b.create('auto');
   const backup = join(b.folder, saved.file);
@@ -378,7 +379,7 @@ test('startup recovery preserves damaged SQLite files and ignores other startup 
     const result = reopened.snapshot();
     assert.equal(result.projects[0].name, 'Restored timer');
     assert.equal(result.entries[0].end, saved.created);
-    assert.equal(result.settings.connector, false);
+    assert.equal(reopened.connections.list().length, 0);
   } finally {
     reopened.close();
   }
@@ -525,6 +526,7 @@ test('Header integrity, schema and row invariants are independently enforced', a
     'PRAGMA user_version=99',
     "INSERT INTO preferences VALUES('connector',1)",
     "INSERT INTO preferences VALUES('control',1)",
+    "UPDATE projects SET name=''",
     'UPDATE projects SET archived=1',
     'UPDATE sessions SET projectId=987',
     'INSERT INTO sessions(projectId,start,end) SELECT projectId,start-60000,start+1 FROM sessions',

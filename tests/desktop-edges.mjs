@@ -68,7 +68,7 @@ async function checkRequests(page, tray) {
   );
   await assert.rejects(
     page.evaluate(() => window.clockstitch.checkHelper()),
-    /disabled/,
+    /connected assistant/,
   );
   await assert.rejects(
     page.evaluate(() => window.clockstitch.updates('bad')),
@@ -77,24 +77,45 @@ async function checkRequests(page, tray) {
   const status = await page.evaluate(() => window.clockstitch.updates('status'));
   assert.deepEqual(await page.evaluate(() => window.clockstitch.updates('install')), status);
   await assert.rejects(
-    page.evaluate(() => window.clockstitch.copy('invalid')),
-    /Unknown setup option/,
+    page.evaluate(() => window.clockstitch.copy('helper')),
+    /connected assistant/,
+  );
+  const act = async (action) => {
+    const revision = (await getState(page)).revision;
+    assert.deepEqual(
+      await page.evaluate(([rev, value]) => window.clockstitch.dispatch(rev, value), [revision, action]),
+      {},
+    );
+  };
+  await act({ kind: 'connect', name: 'Clipboard' });
+  const [{ id }] = (await getState(page)).clients;
+  const copy = (key) => page.evaluate(([key, id]) => window.clockstitch.copy(key, id), [key, id]);
+  await assert.rejects(copy('invalid'), /Unknown setup option/);
+  await assert.rejects(
+    tray.evaluate((id) => window.clockstitch.copy('prompt', id), id),
+    /main window/,
   );
   await assert.rejects(
-    tray.evaluate(() => window.clockstitch.copy('prompt')),
+    tray.evaluate((id) => window.clockstitch.checkHelper(id), id),
     /main window/,
   );
   assert.equal(await app.evaluate(() => globalThis.copied), undefined);
-  await page.evaluate(() => window.clockstitch.copy('skill'));
+  await copy('skill');
   assert.equal(
     await app.evaluate(() => globalThis.copied),
     await readFile('skills/clockstitch/SKILL.md', 'utf8'),
   );
-  await page.evaluate(() => window.clockstitch.copy('helper'));
-  assert.equal(
-    await app.evaluate(() => globalThis.copied),
-    await page.evaluate(async () => (await window.clockstitch.setup()).helper),
+  await copy('mcp');
+  const server = JSON.parse(await app.evaluate(() => globalThis.copied)).mcpServers.clockstitch;
+  assert.match(server.env.CLOCKSTITCH_PROFILE, /^[a-f0-9]{32}$/);
+  await copy('helper');
+  assert.ok(
+    (await app.evaluate(() => globalThis.copied)).endsWith(
+      ' --profile ' + server.env.CLOCKSTITCH_PROFILE + ' status',
+    ),
   );
+  await act({ kind: 'disconnect', id });
+  await assert.rejects(copy('helper'), /no longer exists/);
   const conflict = await page.evaluate(() => window.clockstitch.dispatch(-1, { kind: 'stopAll' }));
   assert.match(conflict.error, /changed/);
   const backup = (task) => page.evaluate((task) => window.clockstitch.backup(task), task);
@@ -400,7 +421,8 @@ async function checkRecovery(file, resume) {
   const state = await getState(page);
   assert.equal(state.projects[0].name, 'Local');
   assert.equal(state.entries[0].end === null, resume);
-  assert.equal(state.settings.connector, false);
+  assert.equal(state.clients, undefined);
+  assert.ok(!(await readdir(home)).includes('local-access.json'));
   const saved = (await readdir(home)).find((name) => name.startsWith('Recovery-'));
   assert.equal(await readFile(join(home, saved, 'clockstitch.sqlite'), 'utf8'), 'damaged database');
   const win = await app.browserWindow(page);

@@ -83,6 +83,8 @@ Shortcuts work while Clockstitch has focus. Number keys work in the mini timer a
 
 **How do I connect an assistant?** Open **Settings → Integrations** and follow the [setup instructions for your assistant](docs/guide.md#connect-an-assistant). Keep Clockstitch open on the same computer as the client.
 
+**Why is my assistant offline?** Keep Clockstitch open. In **Settings → Integrations**, choose **Connect an assistant** or **Add assistant**. If you already have a named connection, choose **Set up** and copy fresh instructions. Older commands without a profile need a named connection. Your assistant must be able to run commands on this computer.
+
 **How do I change the theme?** Choose **Settings → Appearance** and select **Light**, **Dark** or **System**.
 
 **How do I update?** Open **Settings** to see **Current version** or choose **Check for updates**. If you see **Install update**, select it to download, verify and install the update. If Clockstitch downloads the update in the background, you can keep working until you choose [**Restart to update**](screenshots/update.png). Timers keep counting through the restart.

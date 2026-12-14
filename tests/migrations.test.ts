@@ -26,7 +26,7 @@ function profile(t: TestContext) {
     INSERT INTO projects VALUES(13,'Studio',0,1,1,0);
     INSERT INTO sessions VALUES(40,13,1500,5000,'Finished');
     INSERT INTO sessions VALUES(41,13,6000,NULL,'In progress');
-    INSERT INTO preferences VALUES('seconds',0),('connector',1);
+    INSERT INTO preferences VALUES('seconds',0),('connector',1),('control',1);
   `);
   const before = Tracker.readData(old);
   const stores: Tracker[] = [];
@@ -52,7 +52,12 @@ test('one upgrade preserves committed WAL rows and makes one restorable safety b
   assert.equal(files.length, 1);
   const saved = readBackup(join(folder, files[0]));
   assert.equal(saved.kind, 'upgrade');
-  assert.deepEqual(saved.data, { ...before, settings: { ...before.settings, connector: false } });
+  assert.deepEqual(saved.data, before);
+  assert.deepEqual(store.connections.list(), []);
+  assert.equal(
+    old.prepare("SELECT 1 FROM preferences WHERE key IN ('connector','control')").get(),
+    undefined,
+  );
   const worker = new Tracker(path);
   worker.close();
   assert.deepEqual(readdirSync(folder), files);

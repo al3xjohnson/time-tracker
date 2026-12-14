@@ -211,6 +211,11 @@ export async function desktop(t, options = {}) {
   const ipcMain = Object.assign(new EventEmitter(), { handle: (name, fn) => handlers.set(name, fn) });
   const electron = {
     app,
+    clipboard: {
+      writeText(text) {
+        calls.copied = text;
+      },
+    },
     BrowserWindow,
     dialog,
     ipcMain,

@@ -2,8 +2,6 @@ import { readProfile } from './helper-profiles';
 import { connectorRoot, profileDir } from './profile';
 import { request } from './connector-client';
 import { homedir } from 'node:os';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { projectFields, timeFields, type Tool } from './model';
 import { parseCommand } from './commands';
@@ -24,6 +22,9 @@ async function invoke(input: Tool, signal: AbortSignal) {
   }
 }
 async function mcp() {
+  // One-shot desktop commands don't need the MCP server or transport.
+  const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js');
+  const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
   const server = new McpServer({ name: 'clockstitch', version });
   const read = { readOnlyHint: true, openWorldHint: false };
   server.registerTool(
@@ -123,6 +124,10 @@ async function main() {
   if (args[0] === '--profile') connection = readProfile(dataDir, args.splice(0, 2)[1] ?? '');
   else if (process.env.CLOCKSTITCH_PROFILE !== undefined)
     connection = readProfile(dataDir, process.env.CLOCKSTITCH_PROFILE);
+  if (!connection)
+    throw Error(
+      'Connect an assistant in Clockstitch Settings → Integrations and copy fresh setup instructions.',
+    );
   const input = parseCommand(args);
   if (input === 'mcp') return mcp();
   console.log(JSON.stringify(await request(dataDir, input, undefined, connection)));

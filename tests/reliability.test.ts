@@ -131,7 +131,7 @@ test('Sunday reports agree for the connector and older weeks without double-coun
   t.after(() => service.close());
   const act = (a: Action) => service.dispatch(service.snapshot().revision, a);
   act(project);
-  act({ kind: 'settings', key: 'connector', value: true });
+  act({ kind: 'connect', name: 'Work' });
   for (const weeks of [0, -4]) {
     for (const days of [-1, 0, 6]) {
       const start = addDays(now, weeks * 7 + days) - 3600000;
@@ -140,7 +140,12 @@ test('Sunday reports agree for the connector and older weeks without double-coun
     }
   }
   const report = async () =>
-    service.tool('Local MCP', { op: 'report', period: 'week' }, new AbortController().signal);
+    service.tool(
+      'Local MCP',
+      { op: 'report', period: 'week' },
+      new AbortController().signal,
+      service.connectionCode(1),
+    );
   const older = () => service.history(addDays(now, -28), service.snapshot().revision).map((e) => e.note);
   assert.deepEqual(older(), ['0', '-1']);
   assert.equal(((await report()) as { elapsedMs: number }).elapsedMs, 6000);

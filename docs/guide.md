@@ -49,12 +49,12 @@ Research,,,
 
 ## Connect an assistant
 
-Open **Settings → Integrations** on the computer where your assistant runs. Keep Clockstitch open. Enabling **Local access** lets apps running under your account read project names, running timers and totals. Your assistant may send results to its service.
+Keep Clockstitch open on the computer where your assistant runs. Access stays off until you confirm a named connection. Your assistant may send command results to its service.
 
 ### Guided setup
 
-1. Turn on **Local access**.
-2. Choose your assistant, keep the suggested name or enter your own, and choose **Continue**. Select **Other assistant** for any other compatible local app. Each new connection starts on **Ask every time**. Use **Add assistant** for additional connections.
+1. Open **Settings → Integrations** and choose [**Connect an assistant**](../screenshots/integrations-off.png). Use **Add assistant** for a second connection. You can cancel without granting access.
+2. Choose the assistant or **Other assistant**, check the name and review its permissions. The default is **Ask every time**. Choose **Connect assistant** to confirm. If you select **Allow routine changes**, confirm with **Connect and allow routine changes**.
 3. Follow the instructions shown for your app. See the [Grok Bot walkthrough for Windows](grok-bot-windows.md). For another assistant that can run commands on this computer, paste **Copy setup instructions** into a private chat. For a local MCP client, use the [installation options below](#connect-a-local-mcp-client).
 4. Look for **Connected this session** beside its name. This means Clockstitch received a request since launch. If you see no result, keep Clockstitch open and check the assistant’s local execution permissions.
 
@@ -74,7 +74,13 @@ Try “Add two hours to Studio for yesterday.” Clockstitch finds a free interv
 
 **Recent activity** shows the last 30 project and time changes from local clients. Use **Undo** for an automatic change while the affected records are still unchanged. Undoing a start removes the running session. Undoing a stop counts all time since the stop. If that would count time for two projects at once, Clockstitch asks you to confirm. Undo is unavailable if the same project has a later entry or a timer started since the stop is still running. A new project must be empty to undo its creation.
 
-**Disconnect** revokes one setup code. Turning **Local access** off revokes all codes and disables change requests. If an assistant retries an add-time request with the same ID on the same connection, Clockstitch prevents a duplicate even after you undo it or it leaves Recent activity. Restoring a backup clears local activity and the record of previous requests. For older setups without a code, use **Other local apps and troubleshooting**. Those apps can read data and can only request changes when **Allow requests from other local apps** is on. They always need approval.
+**Disconnect** revokes one connection. If you have several, **Disconnect all assistants** revokes them together. Disconnecting the last assistant turns local access off. Your projects and time entries stay in place.
+
+If an assistant retries an add-time request with the same ID on the same connection, Clockstitch prevents a duplicate even after you undo it or it leaves Recent activity. Restoring a backup clears local activity and the record of previous requests.
+
+**Having trouble?** Open **Set up** beside the assistant, expand **Can’t connect?** or **Local commands and permissions**, then choose **Test local helper**. This checks the connection on your computer without reading project data. Your assistant still needs to send its own request to show **Connected this session**.
+
+**Upgrading an older setup?** Existing named assistants keep their permissions. If your old command has no profile, connect the app by name and replace the old instructions or MCP configuration. You can’t use an unnamed connection to read or change data.
 
 ## Connect a local MCP client
 
@@ -84,6 +90,7 @@ For other local clients, choose **Other assistant**, then **Set up → Advanced 
 
 | MCP tool | Helper arguments | What it returns |
 | --- | --- | --- |
+| Helper only | `ping` | Confirms the named profile works without reading data or marking the assistant connected. |
 | Helper only | `check` | Current access, today, yesterday and local time zone. Excludes project and timer data. |
 | `list_projects` | `projects` | Active project names, IDs and timer status |
 | `running_timers` | `status` | Running projects and UTC start times |
@@ -106,4 +113,4 @@ Each computer has its own SQLite database. Only backup copies can be synced thro
 - Windows uses `%LOCALAPPDATA%\Clockstitch Time Tracker\clockstitch.sqlite`.
 - macOS uses `~/Library/Application Support/Clockstitch Time Tracker/clockstitch.sqlite`.
 
-Keep the data directory private. The app uses the permissions of your OS account. Local access is off initially. When enabled, processes running as you can use the local helper to read project names, timers and totals. The helper omits notes and offers no backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.
+Keep the data directory private. The app uses the permissions of your OS account. The local helper starts accepting requests only after you confirm a connection. Each request needs a valid profile to read project names, timers and totals or request changes. The helper omits notes and offers no backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.

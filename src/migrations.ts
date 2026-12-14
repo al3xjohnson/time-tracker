@@ -58,6 +58,13 @@ const migrations = [
       }
     },
   },
+  {
+    version: 4,
+    apply(db: DatabaseSync) {
+      // Only named connections grant access. Keep their credentials and permissions.
+      db.exec("DELETE FROM preferences WHERE key IN ('connector','control')");
+    },
+  },
 ];
 
 export const schemaVersion = migrations.length;

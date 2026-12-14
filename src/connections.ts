@@ -30,8 +30,13 @@ export class Connections {
       if (this.db.prepare('SELECT 1 FROM clients WHERE name=?').get(action.name))
         throw Error('Choose a different name for this connection.');
       this.db
-        .prepare("INSERT INTO clients(name,code,access,assistant) VALUES(?,?,'ask',?)")
-        .run(action.name, randomBytes(32).toString('hex'), action.assistant ?? 'other');
+        .prepare('INSERT INTO clients(name,code,access,assistant) VALUES(?,?,?,?)')
+        .run(
+          action.name,
+          randomBytes(32).toString('hex'),
+          action.access ?? 'ask',
+          action.assistant ?? 'other',
+        );
       return;
     }
     const result =

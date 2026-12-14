@@ -10,7 +10,7 @@ export function request(
   signal?: AbortSignal,
   connection?: string,
 ): Promise<unknown> {
-  const unavailable = 'Open Clockstitch and turn on local access in Settings → Integrations.';
+  const unavailable = 'Open Clockstitch and connect an assistant in Settings → Integrations.';
   return new Promise((resolve, reject) => {
     let descriptor;
     try {

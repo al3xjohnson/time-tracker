@@ -16,7 +16,7 @@ import { InstallError, ManualInstallError, Updates } from '../src/updates';
 import type { Action, UpdateStatus } from '../src/model';
 
 const create = { kind: 'create', color: 2, icon: 3, pinned: true, start: false, name: 'Alpha' } as const;
-test('Unpaired helper and MCP need one approval for each project or transfer and cannot select file paths', async (t) => {
+test('Paired helper and MCP need one approval for each project or transfer and cannot select file paths', async (t) => {
   const db = new Tracker(':memory:');
   const operations: string[] = [];
   const svc = new Service(
@@ -32,19 +32,20 @@ test('Unpaired helper and MCP need one approval for each project or transfer and
   const action = (a: Action) => svc.dispatch(svc.snapshot().revision, a);
   const request = () => svc.snapshot().pending!.id;
   const signal = new AbortController().signal;
-  action({ kind: 'settings', key: 'connector', value: true });
-  await assert.rejects(svc.tool('Local MCP', { op: 'create', name: 'First' }, signal), /disabled/);
-  action({ kind: 'settings', key: 'control', value: true });
+  action({ kind: 'connect', name: 'Assistant', access: 'read' });
+  const code = svc.connectionCode(1);
+  await assert.rejects(svc.tool('Local MCP', { op: 'create', name: 'First' }, signal, code), /disabled/);
+  action({ kind: 'permission', id: 1, access: 'ask' });
   for (const name of ['   ', 'x'.repeat(65), 'bad\nname'])
     await assert.rejects(
-      svc.tool('Desktop helper', { op: 'create', name }, signal),
+      svc.tool('Desktop helper', { op: 'create', name }, signal, code),
       /too_small|too_big|Invalid input/,
     );
-  const denied = svc.tool('Desktop helper', { op: 'create', name: 'No' }, signal);
+  const denied = svc.tool('Desktop helper', { op: 'create', name: 'No' }, signal, code);
   action({ kind: 'answer', request: request(), decision: 'deny' });
   await assert.rejects(denied, /denied/);
   assert.equal(svc.snapshot().projects.length, 0);
-  const pending = svc.tool('Local MCP', { op: 'create', name: ' Project X ' }, signal);
+  const pending = svc.tool('Local MCP', { op: 'create', name: ' Project X ' }, signal, code);
   const id = request();
   assert.throws(() => action({ kind: 'answer', request: id, decision: 'switch' }), /Choose/);
   action({ kind: 'answer', request: id, decision: 'allow' });
@@ -52,14 +53,14 @@ test('Unpaired helper and MCP need one approval for each project or transfer and
   assert.equal(svc.snapshot().projects[0].name, 'Project X');
   assert.equal(svc.snapshot().entries.length, 0);
   assert.throws(() => action({ kind: 'answer', request: id, decision: 'allow' }), /no longer/);
-  await assert.rejects(svc.tool('Local MCP', { op: 'create', name: 'project x' }, signal), /already/);
+  await assert.rejects(svc.tool('Local MCP', { op: 'create', name: 'project x' }, signal, code), /already/);
   await assert.rejects(
     // @ts-expect-error A remote client cannot choose the local file.
-    svc.tool('Local MCP', { op: 'export', file: 'private.csv' }, signal),
+    svc.tool('Local MCP', { op: 'export', file: 'private.csv' }, signal, code),
     /unrecognized_keys/,
   );
   for (const op of ['import', 'export'] as const) {
-    const transfer = svc.tool('Desktop helper', { op }, signal);
+    const transfer = svc.tool('Desktop helper', { op }, signal, code);
     assert.equal(operations.includes(op), false);
     action({ kind: 'answer', request: request(), decision: 'allow' });
     assert.deepEqual(await transfer, { sessions: 2 });

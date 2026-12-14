@@ -285,24 +285,17 @@ export class Tracker {
         case 'connect':
         case 'disconnect':
         case 'permission':
-          if (!get("SELECT key FROM preferences WHERE key='connector' AND value=1"))
-            throw Error('Enable local access first.');
           this.connections.manage(a);
           break;
         case 'undoAutomatic':
           this.connections.undo(a.id, a.overlap);
           this.maxSpan = undefined;
           break;
+        case 'disconnectAll':
+          this.db.exec('DELETE FROM clients');
+          break;
         case 'settings':
-          if (
-            a.key === 'control' &&
-            a.value &&
-            !get("SELECT key FROM preferences WHERE key='connector' AND value=1")
-          )
-            throw Error('Enable local access first.');
           run('INSERT OR REPLACE INTO preferences(key,value) VALUES(?,?)', a.key, +a.value);
-          if (a.key === 'connector' && !a.value)
-            this.db.exec("DELETE FROM preferences WHERE key='control'; DELETE FROM clients;");
           break;
         case 'answer':
           throw Error('There is no active request.');

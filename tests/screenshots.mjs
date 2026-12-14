@@ -160,8 +160,10 @@ try {
     await load(scene);
     await go('Settings');
     await go('Integrations');
-    if (scene === 'choose') await p.getByLabel('Assistant', { exact: true }).selectOption('grok');
-    else await go('Set up Grok Bot');
+    if (scene === 'choose') {
+      await go('Connect an assistant');
+      await p.getByLabel('Assistant', { exact: true }).selectOption('grok');
+    } else await go('Set up Grok Bot');
     await show('assistant-' + scene);
   }
   await load('request');

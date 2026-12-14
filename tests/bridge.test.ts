@@ -47,8 +47,7 @@ test(
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'clockstitch-socket-'));
     const db = new Tracker(':memory:');
-    db.apply({ kind: 'settings', key: 'connector', value: true });
-    db.apply({ kind: 'settings', key: 'control', value: true });
+    db.apply({ kind: 'connect', name: 'Test' });
     const svc = new Service(db, () => {});
     const errors: Error[] = [];
     const bridge = new LocalBridge(dir, svc, (e) => errors.push(e));
@@ -62,7 +61,12 @@ test(
     const path = join(dir, 'local-access.json');
     for (let i = 0; i < 200 && !existsSync(path); i++) await wait(10);
     const { address, token } = JSON.parse(readFileSync(path, 'utf8'));
-    const message = { token, source: 'Local MCP', input: { op: 'status' } };
+    const message = {
+      token,
+      source: 'Local MCP',
+      input: { op: 'status' },
+      connection: svc.connectionCode(1),
+    };
     async function send(text: string) {
       const socket = createConnection(address);
       const done = once(socket, 'close');
@@ -84,6 +88,11 @@ test(
       assert.match((await send(JSON.stringify({ ...message, ...bad }) + '\n')).error, /Unauthorized/);
     assert.match((await send(JSON.stringify(message) + '\n{}\n')).error, /trailing/);
     assert.ok((await send('{bad\n')).error);
+    for (const source of ['Local MCP', 'Desktop helper']) {
+      const unpaired = await send(JSON.stringify({ ...message, connection: undefined, source }) + '\n');
+      assert.match(unpaired.error, /Connect an assistant/);
+      assert.equal(unpaired.result, undefined);
+    }
     assert.deepEqual((await send(JSON.stringify(message) + '\n')).result, { running: [] });
     for (const op of ['import', 'export'])
       assert.match((await send(JSON.stringify({ ...message, input: { op } }) + '\n')).error, /unavailable/);

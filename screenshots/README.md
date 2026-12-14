@@ -154,9 +154,9 @@ These screens show [guided setup](../docs/guide.md#guided-setup), individual ass
 
 ## Data and access
 
-### Integrations · Local access off
+### Integrations · Connect an assistant
 
-[![Integrations · Local access off](integrations-off.png)](integrations-off.png)
+[![Integrations · Connect an assistant](integrations-off.png)](integrations-off.png)
 
 ### Approve a project request
 

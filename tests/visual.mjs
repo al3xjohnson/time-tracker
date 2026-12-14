@@ -122,7 +122,7 @@ try {
   await page.evaluate(() => {
     const axis = document.querySelector('.axis');
     window.timelineCollisions = [];
-    window.timelineObserver = new ResizeObserver(() => {
+    window.checkTimelineLabels = (phase) => {
       const labels = [...document.querySelectorAll('.axis span,.needle span')]
         .map((el) => ({
           text: el.textContent,
@@ -130,30 +130,36 @@ try {
           right: el.getBoundingClientRect().right,
         }))
         .sort((a, b) => a.left - b.left);
-      if (labels.some((r, i) => i > 0 && labels[i - 1].right > r.left))
-        window.timelineCollisions.push({ width: innerWidth, axis: axis.clientWidth, labels });
+      if (!labels.length || labels.some((r, i) => i > 0 && labels[i - 1].right > r.left))
+        window.timelineCollisions.push({ phase, width: innerWidth, axis: axis.clientWidth, labels });
+    };
+    window.timelineObserver = new ResizeObserver(() => {
+      window.checkTimelineLabels('before paint');
+      window.timelineWidth = innerWidth;
     });
     window.timelineObserver.observe(axis);
   });
   for (const width of [404, 680, 900, 1024]) {
     await page.setViewportSize({ width, height: 710 });
-    await page.evaluate(async () => {
-      await document.fonts.ready;
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const labels = [...document.querySelectorAll('.axis span,.needle span')]
-        .map((el) => el.getBoundingClientRect())
-        .sort((a, b) => a.left - b.left);
-      if (!labels.length || labels.some((r, i) => i > 0 && labels[i - 1].right > r.left))
-        throw Error('Overlapping timeline hours at width ' + innerWidth);
-    });
+    try {
+      // The fixed clock can advance two animation frames before the browser
+      // delivers the resize. Wait for the observation, even if it found a collision.
+      await page.waitForFunction((w) => window.timelineWidth === w, width);
+      const collisions = await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        window.checkTimelineLabels('settled');
+        return window.timelineCollisions;
+      });
+      assert.deepEqual(collisions, []);
+    } catch (error) {
+      await page
+        .screenshot({ path: join(actual, `timeline-${width}-failure.png`), scale: 'css' })
+        .catch((err) => console.warn('Could not capture timeline', err));
+      throw error;
+    }
   }
-  assert.deepEqual(
-    await page.evaluate(() => {
-      window.timelineObserver.disconnect();
-      return window.timelineCollisions;
-    }),
-    [],
-  );
+  await page.evaluate(() => window.timelineObserver.disconnect());
   await click(page, 'Reports');
   await capture('reports');
   await click(page, 'Settings');

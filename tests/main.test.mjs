@@ -4,9 +4,9 @@ import { join, win32 } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
 import { desktop } from './main-fixture.mjs';
+import { profileId } from '../src/helper-profiles.ts';
 
-const connector = { kind: 'settings', key: 'connector', value: true };
-const control = { ...connector, key: 'control' };
+const connect = { kind: 'connect', name: 'Desktop' };
 
 test('Windows startup isolates the browser cache and repairs only our own shortcut', async (t) => {
   const { calls, paths, process, invoke, act, time, main } = await desktop(t);
@@ -21,11 +21,21 @@ test('Windows startup isolates the browser cache and repairs only our own shortc
   const other = await desktop(t, { shortcut: 'different-app.exe' });
   assert.deepEqual(other.calls.shortcuts, []);
   const setup = invoke('setup');
-  assert.match(setup.prompt, /Windows PC/);
-  assert.match(setup.helper, /^& '.*clockstitch\.cmd' status$/);
-  act(connector);
-  await assert.rejects(invoke('check-helper'), /Invalid local response/);
-  assert.deepEqual(calls.helper.args, [join(process.resourcesPath, 'connector.cjs'), 'status']);
+  for (const key of ['prompt', 'helper', 'mcp']) assert.ok(!(key in setup));
+  act(connect);
+  const profile = profileId(calls.service.connectionCode(1));
+  invoke('copy', 'prompt', 1);
+  assert.match(calls.copied, /Windows PC/);
+  invoke('copy', 'helper', 1);
+  assert.match(calls.copied, /^& '.*clockstitch\.cmd' --profile [a-f0-9]{32} status$/);
+  assert.ok(calls.copied.endsWith('--profile ' + profile + ' status'));
+  await assert.rejects(invoke('check-helper', 1), /Invalid local response/);
+  assert.deepEqual(calls.helper.args, [
+    join(process.resourcesPath, 'connector.cjs'),
+    '--profile',
+    profile,
+    'ping',
+  ]);
   const image = calls.tray.image;
   time.take(100)();
   assert.equal(calls.tray.image, image);
@@ -108,18 +118,24 @@ for (const platform of ['darwin', 'win32']) {
 
 test('late local bridge errors revoke access once and preserve disabled state', async (t) => {
   const { calls, act, invoke } = await desktop(t);
-  act(connector);
-  act(control);
+  act(connect);
+  const code = calls.service.connectionCode(1);
+  assert.ok(calls.enabled);
   calls.bridgeError(Error('listen failed'));
   const before = invoke('snapshot');
-  assert.ok(!before.settings.control && !before.settings.connector && !calls.enabled);
+  assert.equal(before.clients, undefined);
+  assert.equal(calls.enabled, false);
+  await assert.rejects(
+    calls.service.tool('Local MCP', { op: 'status' }, new AbortController().signal, code),
+    /revoked/,
+  );
   calls.bridgeError(Error('late failure'));
   assert.deepEqual(invoke('snapshot'), before);
   assert.equal(calls.errors.length, 2);
   t.mock.method(calls.service, 'dispatch', () => {
     throw 'private';
   });
-  assert.deepEqual(invoke('act', before.revision, connector), { error: 'Could not save changes.' });
+  assert.deepEqual(invoke('act', before.revision, connect), { error: 'Could not save changes.' });
 });
 
 test('worker errors preserve backup status and withhold unsafe details', async (t) => {
@@ -152,16 +168,18 @@ test('worker errors preserve backup status and withhold unsafe details', async (
 
 test('a revoked CSV request cannot write after a picker or commit after preview', async (t) => {
   const { calls, act, dialog } = await desktop(t);
-  const run = (op, signal) => calls.transfer(op, signal);
+  act(connect);
+  const id = calls.service.snapshot().clients[0].id;
+  const run = (op, signal) => calls.transfer(op, signal, id);
   assert.deepEqual(await run('export', AbortSignal.abort()), { canceled: true });
-  act(connector);
-  act(control);
   dialog.showSaveDialog = async () => {
-    act({ ...control, value: false });
+    act({ kind: 'permission', id, access: 'read' });
     return { filePath: 'not-written.csv' };
   };
   assert.deepEqual(await run('export', new AbortController().signal), { canceled: true });
-  act(control);
+  assert.equal(calls.service.canRequest(id), false);
+  assert.deepEqual(calls.jobs, []);
+  act({ kind: 'permission', id, access: 'ask' });
   const controller = new AbortController();
   calls.worker.reply = () => {
     controller.abort();
@@ -208,7 +226,7 @@ test('an update waits for transfers, flushes backups and schedules only the inst
   assert.deepEqual(calls.jobs, []);
   hold.resolve({ canceled: true });
   await exporting;
-  act(connector);
+  act(connect);
   await assert.rejects(calls.updater.install('expired.exe', '2.0.0', Date.now() - 1), /expired/);
   assert.equal(calls.relaunch, undefined);
   assert.ok(calls.enabled);
@@ -269,7 +287,7 @@ test('a stuck backup blocks edits during shutdown and is terminated at the deadl
   assert.deepEqual(calls.updates, []);
   assert.equal(calls.tray.tip, undefined);
   assert.equal(calls.quits, 0);
-  assert.deepEqual(invoke('act', 0, connector), { error: 'Clockstitch is closing.' });
+  assert.deepEqual(invoke('act', 0, connect), { error: 'Clockstitch is closing.' });
   assert.deepEqual(invoke('backup', { kind: 'list' }), { error: 'Clockstitch is closing.' });
   assert.deepEqual(calls.jobs, ['close']);
   time.take(8000)();
@@ -310,13 +328,13 @@ test('a synchronous worker failure during shutdown still completes quit', async 
 
 test('profile cleanup retries on the next change if the profile was inaccessible', async (t) => {
   const { act, calls, paths } = await desktop(t);
-  act(connector);
+  act(connect);
   const stale = join(paths.userData, 'helper-' + 'a'.repeat(32) + '.key');
   mkdirSync(stale);
   act({ kind: 'connect', name: 'Work' });
   assert.ok(calls.errors.includes('Could not clean up inactive helper profiles.'));
   rmdirSync(stale);
   writeFileSync(stale, 'stale');
-  act(control);
+  act({ kind: 'permission', id: 1, access: 'read' });
   assert.equal(existsSync(stale), false);
 });

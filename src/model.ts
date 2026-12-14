@@ -13,8 +13,6 @@ export type Settings = {
   seconds: boolean;
   sundayStart: boolean;
   shortcuts: boolean;
-  connector: boolean;
-  control: boolean;
 };
 export type Data = { projects: Project[]; entries: Entry[]; settings: Settings; since?: number };
 export type ClientAccess = 'read' | 'ask' | 'routine';
@@ -101,9 +99,6 @@ export type Setup = {
   installed?: boolean;
   moveToApplications?: boolean;
   theme: Theme;
-  mcp: string;
-  helper: string;
-  prompt: string;
   path: string;
 };
 export type BackupKind = 'auto' | 'manual' | 'safety' | 'import' | 'upgrade';
@@ -151,14 +146,14 @@ export type Bridge = {
   setLogin: (enabled: boolean) => Promise<boolean>;
   moveToApplications: () => Promise<boolean>;
   setTheme: (theme: Theme) => Promise<void>;
-  checkHelper: () => Promise<number>;
+  checkHelper: (client: number) => Promise<void>;
   backup: (task: BackupTask) => Promise<BackupReply>;
   onBackup: (listener: (status: BackupStatus) => void) => () => void;
   dispatch: (revision: number, action: Action) => Promise<{ error?: string }>;
   subscribe: (listener: (update: StateUpdate) => void) => () => void;
   show: (view: string) => void;
   onShow: (listener: (view: string) => void) => () => void;
-  copy: (key: 'mcp' | 'helper' | 'prompt' | 'skill', client?: number) => Promise<void>;
+  copy: (key: 'mcp' | 'helper' | 'prompt' | 'skill', client: number) => Promise<void>;
   hide: () => void;
   quit: () => void;
 };
@@ -176,14 +171,17 @@ export const projectFields = {
   icon: z.number().int().min(0).max(7),
   pinned: z.boolean(),
 };
+const clientAccess = z.enum(['read', 'ask', 'routine']);
 export const schema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('connect'),
+    access: clientAccess.optional(),
     name: projectFields.name,
     assistant: z.enum(Object.keys(assistants) as Assistant[]).optional(),
   }),
-  z.strictObject({ kind: z.literal('permission'), id, access: z.enum(['read', 'ask', 'routine']) }),
+  z.strictObject({ kind: z.literal('permission'), id, access: clientAccess }),
   z.strictObject({ kind: z.literal('disconnect'), id }),
+  z.strictObject({ kind: z.literal('disconnectAll') }),
   z.strictObject({ kind: z.literal('undoAutomatic'), id, overlap: resumeOverlap.optional() }),
   z.strictObject({ kind: z.literal('create'), ...projectFields, start: z.boolean(), mode }),
   z.strictObject({ kind: z.literal('update'), id, ...projectFields }),
@@ -202,7 +200,7 @@ export const schema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('delete'), id }),
   z.strictObject({
     kind: z.literal('settings'),
-    key: z.enum(['seconds', 'sundayStart', 'shortcuts', 'connector', 'control']),
+    key: z.enum(['seconds', 'sundayStart', 'shortcuts']),
     value: z.boolean(),
   }),
   z.strictObject({
@@ -223,6 +221,7 @@ export const toolSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('projects') }),
   z.strictObject({ op: z.literal('status') }),
   z.strictObject({ op: z.literal('check') }),
+  z.strictObject({ op: z.literal('ping') }),
   z.strictObject({ op: z.literal('report'), period: z.enum(['today', 'week']) }),
   z.strictObject({ op: z.literal('start'), id }),
   z.strictObject({ op: z.literal('stop'), id }),

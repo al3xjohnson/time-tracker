@@ -104,7 +104,8 @@ for (const tag of tags) {
       });
       old.apply({ kind: 'create', name: 'Running', icon: 2, color: 4, pinned: false, start: true });
       old.apply({ kind: 'settings', key: 'seconds', value: false });
-      old.apply({ kind: 'settings', key: 'connector', value: true });
+      if (Object.hasOwn(old.snapshot().settings, 'connector'))
+        old.apply({ kind: 'settings', key: 'connector', value: true });
       if (old.connections) {
         old.apply({ kind: 'connect', name: 'Sample assistant', assistant: 'grok' });
         connection = old.connections.code(1);
@@ -114,17 +115,21 @@ for (const tag of tags) {
     } finally {
       old.close();
     }
-    const portable = { ...before, settings: { ...before.settings, connector: false } };
+    // Named grants stay local. Retired global settings never enable an assistant.
+    const portable = { ...before, settings: { ...before.settings } };
+    delete portable.settings.connector;
+    delete portable.settings.control;
     const header = new DatabaseSync(path, { readOnly: true });
     const from = header.prepare('PRAGMA user_version').get().user_version;
     header.close();
     for (let attempt = 0; attempt < 2; attempt++) {
       const upgraded = new Tracker(path, now);
       try {
-        assert.deepEqual(upgraded.snapshot(), before);
+        assert.deepEqual(upgraded.snapshot(), portable);
         if (connection) {
           assert.equal(upgraded.connections.identify(connection).assistant, 'grok');
         } else if (!attempt) {
+          assert.deepEqual(upgraded.connections.list(), []);
           // Earlier builds have no client tables. A newly connected client must persist too.
           upgraded.apply({ kind: 'connect', name: 'Sample assistant', assistant: 'grok' });
           connection = upgraded.connections.code(1);
@@ -139,6 +144,7 @@ for (const tag of tags) {
           const preview = backups.select(original, state);
           backups.restore(preview.token, true, state);
           assert.deepEqual(upgraded.snapshot(), portable);
+          assert.deepEqual(upgraded.connections.list(), []);
           upgraded.apply({ kind: 'stop', id: 2 });
           assert.equal(upgraded.snapshot().entries[0].end, now());
         }
@@ -149,6 +155,10 @@ for (const tag of tags) {
     const db = new DatabaseSync(path, { readOnly: true });
     try {
       assert.equal(db.prepare('PRAGMA user_version').get().user_version, schemaVersion);
+      assert.equal(
+        db.prepare("SELECT 1 FROM preferences WHERE key IN ('connector','control')").get(),
+        undefined,
+      );
       assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
       assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
     } finally {

@@ -13,7 +13,7 @@ export function assistantSetup(
   base: string,
   executable: string,
   dir: string,
-  connection?: string,
+  connection: string,
   assistant: Assistant = 'other',
   localAppData?: string,
 ) {
@@ -25,12 +25,12 @@ export function assistantSetup(
     !mac && localAppData && win32.join(localAppData, installed) === path
       ? '& "$env:LOCALAPPDATA\\' + installed + '"'
       : (mac ? '' : '& ') + quote(path);
-  const command = connection ? helper + ' --profile ' + profileId(connection) : helper;
+  const command = helper + ' --profile ' + profileId(connection);
   const args = [join(base, 'connector.cjs'), 'mcp'];
   const env = {
     ELECTRON_RUN_AS_NODE: '1',
     CLOCKSTITCH_DATA_DIR: dir,
-    CLOCKSTITCH_PROFILE: connection ? profileId(connection) : undefined,
+    CLOCKSTITCH_PROFILE: profileId(connection),
   };
   const mcp = JSON.stringify({ mcpServers: { clockstitch: { command: executable, args, env } } }, null, 2);
   const shell = mac ? 'Mac (shell)' : 'Windows PC (PowerShell)';
@@ -44,9 +44,8 @@ ${command} ${test}
 Keep the prefix private to this conversation. Never quote it back or save it in a skill. For later requests, replace only the final ${test} with the requested arguments. Use check for local dates, projects to look up IDs, status for timers, report today or report week for totals.
 Only when requested, use start ID, stop ID, or create "Name" (letters, digits, spaces and hyphens only). To log completed time use add ID YYYY-MM-DD MINUTES REQUEST_ID with the local date, whole minutes and a fresh unique alphanumeric request ID. Reuse that ID on retries. Report the actual local interval. Wait for the result before reporting success. Never open the database, change permissions or bypass a denial.`;
   if (assistant === 'codex' || assistant === 'claude' || assistant === 'gemini') {
-    const server = connection ? 'clockstitch-' + profileId(connection).slice(0, 8) : 'clockstitch';
+    const server = 'clockstitch-' + profileId(connection).slice(0, 8);
     const options = Object.entries(env)
-      .filter(([, value]) => value !== undefined)
       .map(([key, value]) => (assistant === 'gemini' ? '-e ' : '--env ') + quote(key + '=' + value))
       .join(' ');
     const launch = [executable, ...args].map(quote).join(' ');

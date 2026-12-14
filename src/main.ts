@@ -1,4 +1,4 @@
-import { pruneProfiles, saveProfile } from './helper-profiles';
+import { profileId, pruneProfiles, saveProfile } from './helper-profiles';
 import { assistantSetup, skillRequest } from './assistant-setup';
 import skill from '../skills/clockstitch/SKILL.md';
 import { awayHandler } from './away';
@@ -34,8 +34,8 @@ import {
   existsSync,
 } from 'node:fs';
 import { execFile } from 'node:child_process';
-import { promises as originalFs } from 'node:original-fs';
 import { promisify } from 'node:util';
+import { promises as originalFs } from 'node:original-fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Tracker } from './store';
@@ -46,16 +46,7 @@ import { InstallError, ManualInstallError, Updates, releases } from './updates';
 import { macUpdate, windowsUpdate } from './install-update';
 import { publicKeys } from './update-key.json';
 import { isDamagedDatabase, recoverDatabase } from './recovery';
-import type {
-  Assistant,
-  Entry,
-  State,
-  StateUpdate,
-  Setup,
-  BackupTask,
-  BackupReply,
-  TransferResult,
-} from './model';
+import type { Entry, State, StateUpdate, Setup, BackupTask, BackupReply, TransferResult } from './model';
 
 const mac = process.platform === 'darwin';
 const override = process.env.CLOCKSTITCH_DATA_DIR;
@@ -190,28 +181,14 @@ function loginEnabled() {
   return app.isPackaged && app.getLoginItemSettings(loginOptions).openAtLogin;
 }
 
-function setup(connection?: string, assistant?: Assistant): Setup {
-  const base = app.isPackaged ? process.resourcesPath : __dirname;
+function setup(): Setup {
   return {
     login: loginEnabled(),
     installed: app.isPackaged,
     moveToApplications: mac && app.isPackaged && !app.isInApplicationsFolder(),
     theme: nativeTheme.themeSource,
-    ...assistantSetup(mac, base, process.execPath, dir, connection, assistant, process.env.LOCALAPPDATA),
     path: dir,
   };
-}
-async function checkHelper() {
-  if (!service.snapshot().settings.connector) throw Error('Local access is disabled.');
-  const script = join(app.isPackaged ? process.resourcesPath : __dirname, 'connector.cjs');
-  const { stdout } = await promisify(execFile)(process.execPath, [script, 'status'], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CLOCKSTITCH_DATA_DIR: dir },
-    timeout: 8000,
-    windowsHide: true,
-  });
-  const result = JSON.parse(stdout);
-  if (!Array.isArray(result.running)) throw Error('Invalid local response.');
-  return result.running.length;
 }
 function showMain(view?: string) {
   if (!main || main.isDestroyed()) return;
@@ -433,7 +410,7 @@ function broadcast(state: State, changed?: Entry[]) {
     ? { revision: state.revision, pending: state.pending, activity: state.activity, changed }
     : state;
   for (const w of [main, mini]) if (w && !w.isDestroyed()) w.webContents.send('state', update);
-  bridge.sync(state.settings.connector);
+  bridge.sync(ids.length > 0);
   updateTray(state.entries.filter((e) => e.end === null).length);
   if (state.pending) showMain();
 }
@@ -717,7 +694,7 @@ function enableUpdates() {
           // remove the staged update and report the failure in the banner.
           quitting = false;
           backupTimer = setInterval(checkBackups, 30_000);
-          bridge.sync(service.snapshot().settings.connector);
+          bridge.sync(!!service.snapshot().clients?.length);
           throw error;
         }
         // An armed relaunch cannot be cancelled. Run the will-quit cleanup
@@ -851,9 +828,9 @@ function boot() {
   });
   bridge = new LocalBridge(dir, service, (error) => {
     const s = service.snapshot();
-    if (s.settings.connector) {
+    if (s.clients?.length) {
       try {
-        service.dispatch(s.revision, { kind: 'settings', key: 'connector', value: false });
+        service.dispatch(s.revision, { kind: 'disconnectAll' });
       } catch {
         /* Restore or concurrent state change will sync connector state. */
       }
@@ -876,19 +853,42 @@ function boot() {
     trusted(e);
     return (await shell.openPath(dir)) === '';
   });
-  ipcMain.handle('check-helper', (e) => {
+  ipcMain.handle('check-helper', async (e, client: number) => {
     trusted(e);
-    return checkHelper();
+    if (e.sender !== main.webContents) throw Error('Use the main window to test an assistant.');
+    const code = service.connectionCode(client);
+    saveProfile(dir, code);
+    const script = join(app.isPackaged ? process.resourcesPath : __dirname, 'connector.cjs');
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [script, '--profile', profileId(code), 'ping'],
+      {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CLOCKSTITCH_DATA_DIR: dir },
+        timeout: 8000,
+        windowsHide: true,
+      },
+    );
+    if (JSON.parse(stdout).ok !== true) throw Error('Invalid local response.');
   });
-  ipcMain.handle('copy', (e, key: unknown, client?: number) => {
+  ipcMain.handle('copy', (e, key: unknown, client: number) => {
     trusted(e);
     if (e.sender !== main.webContents) throw Error('Use the main window to copy setup instructions.');
-    const code = client === undefined ? undefined : service.connectionCode(client);
+    const code = service.connectionCode(client);
     const assistant = service.snapshot().clients?.find((c) => c.id === client)?.assistant;
     if (key === 'skill') clipboard.writeText(assistant === 'grok' ? skillRequest(skill) : skill);
     else if (key === 'mcp' || key === 'prompt' || key === 'helper') {
-      if (code) saveProfile(dir, code);
-      clipboard.writeText(setup(code, assistant)[key]);
+      saveProfile(dir, code);
+      const base = app.isPackaged ? process.resourcesPath : __dirname;
+      const instructions = assistantSetup(
+        mac,
+        base,
+        process.execPath,
+        dir,
+        code,
+        assistant,
+        process.env.LOCALAPPDATA,
+      );
+      clipboard.writeText(instructions[key]);
     } else throw Error('Unknown setup option.');
   });
   ipcMain.handle('act', (e, rev, action) => {

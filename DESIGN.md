@@ -42,7 +42,7 @@ Choose the theme and first day of the week in [Settings](screenshots/settings.pn
 
 ![A local request to create a new project](screenshots/permission.png)
 
-[Connect an assistant](docs/guide.md#connect-an-assistant) with a message to paste or a local MCP configuration. Each assistant starts with **Ask every time**. Review [recent activity](screenshots/assistant-activity.png) and undo automatic changes while the records are unchanged.
+[Connect an assistant](docs/guide.md#connect-an-assistant) with a message to paste or a local MCP configuration. [Review permissions](screenshots/assistant-choose.png) before connecting. **Ask every time** is selected by default. Access starts when you confirm and stops when you disconnect the last assistant. Review [recent activity](screenshots/assistant-activity.png) and undo automatic changes while the records are unchanged.
 
 ## Original concepts
 

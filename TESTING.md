@@ -96,7 +96,7 @@ GitHub's macOS 15 runner renders some text and icon edges differently from the l
 
 ## Desktop assistant setup
 
-`tests/desktop.mjs` intercepts clipboard writes in the temporary test profile. It selects Grok Bot and runs the exact setup command through PowerShell on Windows or the shell on macOS. It verifies the read-only response, skill text, second suggested name, time entry, undo and revocation. It separately exercises a named MCP server. `tests/assistant-setup.test.ts` checks quoting, account paths, credential separation and each installation command.
+`tests/desktop.mjs` intercepts clipboard writes in the temporary test profile. It verifies that opening and canceling setup leaves access off, that an unnamed helper cannot read data and that disconnecting the last assistant stops the local service. It selects Grok Bot and runs the exact setup command through PowerShell on Windows or the shell on macOS. It verifies the read-only response, skill text, second suggested name, time entry, undo and revocation. It separately exercises a named MCP server. `tests/assistant-setup.test.ts` checks quoting, account paths, credential separation and each installation command.
 
 For a live Windows acceptance check, use the [illustrated walkthrough](docs/grok-bot-windows.md) with sample data and a private bot. Verify Allow once, approve a first entry, then test routine access, undo and disconnection. Confirm the saved skill in Grok Bot and check for credentials or personal paths before reusing it. Automated local tests cannot verify the bot's interpretation, policy, approval UI or skill storage.
 

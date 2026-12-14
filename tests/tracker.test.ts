@@ -152,8 +152,9 @@ test('stale edits and invalid control actions leave stored data unchanged', (t) 
   assert.throws(() => tracker.apply({ ...save, id, projectId: 2 }), /Restore that project first/);
   assert.throws(() => tracker.apply({ kind: 'start', id: 99 }), /project no longer exists/);
   assert.throws(
+    // @ts-expect-error Legacy settings cannot grant access.
     () => tracker.apply({ kind: 'settings', key: 'control', value: true }),
-    /Enable local access/,
+    { name: 'ZodError' },
   );
   assert.throws(
     () => tracker.apply({ kind: 'answer', request: 'stale', decision: 'allow' }),
@@ -272,39 +273,45 @@ function connection(timeout = 1500, clock = Date.now) {
   const svc = new Service(tracker, () => {}, timeout, undefined, clock);
   const act = (a: Action) => svc.dispatch(svc.snapshot().revision, a);
   const enable = () => {
-    act({ kind: 'settings', key: 'connector', value: true });
-    act({ kind: 'settings', key: 'control', value: true });
+    act({ kind: 'connect', name: 'Work' });
+    return svc.connectionCode(1);
   };
   return { svc, act, enable };
 }
 test('read is opt-in and isolated from notes, writes are separately controlled', async () => {
   const { svc, act } = connection(),
     signal = new AbortController().signal;
-  await assert.rejects(svc.tool('Local MCP', { op: 'projects' }, signal), /Enable/);
-  act({ kind: 'settings', key: 'connector', value: true });
+  await assert.rejects(svc.tool('Local MCP', { op: 'projects' }, signal), /Connect an assistant/);
+  act({ kind: 'connect', name: 'Reader', access: 'read' });
+  const code = svc.connectionCode(1);
   act({ kind: 'save', projectId: 1, start: 1, end: 100, note: 'private-note' });
   act({ kind: 'start', id: 1 });
   for (const op of ['status', 'projects', 'report'] as const) {
-    const reply = await svc.tool('Local MCP', op === 'report' ? { op, period: 'today' } : { op }, signal);
+    const reply = await svc.tool(
+      'Local MCP',
+      op === 'report' ? { op, period: 'today' } : { op },
+      signal,
+      code,
+    );
     assert(!JSON.stringify(reply).includes('private-note'));
   }
-  await assert.rejects(svc.tool('Desktop helper', { op: 'stop', id: 1 }, signal), /disabled/);
+  await assert.rejects(svc.tool('Desktop helper', { op: 'stop', id: 1 }, signal, code), /disabled/);
   svc.close();
 });
 test('no client can provide its own overlap approval or replay a decision', async () => {
   const { svc, act, enable } = connection();
-  enable();
+  const code = enable();
   act({ kind: 'start', id: 1 });
   const signal = new AbortController().signal;
   await assert.rejects(
     // @ts-expect-error Clients are never allowed to supply a mode.
-    svc.tool('Local MCP', { op: 'start', id: 2, mode: 'switch' }, signal),
+    svc.tool('Local MCP', { op: 'start', id: 2, mode: 'switch' }, signal, code),
     /unrecognized_keys/,
   );
-  const changed = svc.tool('Desktop helper', { op: 'start', id: 2 }, signal);
+  const changed = svc.tool('Desktop helper', { op: 'start', id: 2 }, signal, code);
   const request = svc.snapshot().pending!.id;
   assert.throws(() => act({ kind: 'answer', request, decision: 'allow' }), /Choose/);
-  await assert.rejects(svc.tool('Local MCP', { op: 'stop', id: 1 }, signal), /waiting/);
+  await assert.rejects(svc.tool('Local MCP', { op: 'stop', id: 1 }, signal, code), /waiting/);
   assert.equal(svc.snapshot().entries.length, 1);
   act({ kind: 'answer', request, decision: 'parallel' });
   await changed;
@@ -318,19 +325,19 @@ test('no client can provide its own overlap approval or replay a decision', asyn
 test('a disconnected client cannot open an approval or cancel a later request', async (t) => {
   const { svc, act, enable } = connection();
   t.after(() => svc.close());
-  enable();
+  const code = enable();
   const before = svc.snapshot();
   const start = { op: 'start', id: 1 } as const;
-  await assert.rejects(svc.tool('Local MCP', start, AbortSignal.abort()), /Client disconnected/);
+  await assert.rejects(svc.tool('Local MCP', start, AbortSignal.abort(), code), /Client disconnected/);
   assert.deepEqual(svc.snapshot(), before);
 
   const first = new AbortController();
-  const denied = svc.tool('Local MCP', start, first.signal);
+  const denied = svc.tool('Local MCP', start, first.signal, code);
   const [disconnect] = getEventListeners(first.signal, 'abort');
   act({ kind: 'answer', request: svc.snapshot().pending!.id, decision: 'deny' });
   await assert.rejects(denied, /denied/);
   assert.deepEqual(getEventListeners(first.signal, 'abort'), []);
-  const second = svc.tool('Desktop helper', start, new AbortController().signal);
+  const second = svc.tool('Desktop helper', start, new AbortController().signal, code);
   const waiting = svc.snapshot();
   first.abort();
   // A disconnect callback already queued before cleanup belongs to the first request.
@@ -344,12 +351,12 @@ test('timeout, disconnect, denial, and revocation default to no change', async (
   for (const mode of ['timeout', 'abort', 'deny', 'disable', 'change', 'expiry']) {
     let now = 1000;
     const { svc, act, enable } = connection(mode === 'timeout' ? 30 : 60000, () => now);
-    enable();
+    const code = enable();
     const controller = new AbortController();
-    const result = svc.tool('Local MCP', { op: 'start', id: 1 }, controller.signal);
+    const result = svc.tool('Local MCP', { op: 'start', id: 1 }, controller.signal, code);
     if (mode === 'abort') controller.abort();
     if (mode === 'deny') act({ kind: 'answer', request: svc.snapshot().pending!.id, decision: 'deny' });
-    if (mode === 'disable') act({ kind: 'settings', key: 'connector', value: false });
+    if (mode === 'disable') act({ kind: 'disconnectAll' });
     if (mode === 'change') act({ kind: 'settings', key: 'seconds', value: false });
     if (mode === 'expiry') {
       now = 61000;
@@ -367,7 +374,7 @@ test('timeout, disconnect, denial, and revocation default to no change', async (
     );
     assert.equal(svc.snapshot().pending, null);
     assert.equal(svc.snapshot().entries.length, 0);
-    if (mode === 'disable') assert.equal(svc.snapshot().settings.control, false);
+    if (mode === 'disable') assert.equal(svc.snapshot().clients, undefined);
     svc.close();
   }
 });
@@ -403,9 +410,9 @@ test('SQLite lock waiting is already configured when the schema version is read'
 test('timer requests reject missing projects and skip approval for unchanged state', async (t) => {
   const { svc, act, enable } = connection();
   t.after(() => svc.close());
-  enable();
+  const code = enable();
   const signal = new AbortController().signal;
-  const request = (op: 'start' | 'stop', id = 1) => svc.tool('Local MCP', { op, id }, signal);
+  const request = (op: 'start' | 'stop', id = 1) => svc.tool('Local MCP', { op, id }, signal, code);
   await assert.rejects(request('start', 999), /Unknown or archived project/);
   for (const running of [false, true]) {
     if (running) act({ kind: 'start', id: 1 });
