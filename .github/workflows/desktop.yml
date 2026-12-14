@@ -143,6 +143,8 @@ jobs:
           fi
       - name: Build Windows Setup and universal Mac disk image
         run: npm run installers:ci
+      - name: Update and reopen a running Mac app with a signed test release
+        run: node tests/mac-one-click.mjs
       - name: Verify installer payloads and checksums
         run: |
           node tests/windows-package.mjs

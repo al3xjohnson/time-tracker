@@ -141,6 +141,9 @@ try {
   await currentPage('Timers');
   assert.equal(await sidebar.getByRole('group', { name: 'Appearance' }).count(), 0);
   await click('Settings');
+  const version = page.locator('main .setting').first().locator('.current-version');
+  await version.waitFor();
+  assert.equal(await version.innerText(), await app.evaluate(({ app }) => app.getVersion()));
   const appearance = page.getByRole('group', { name: 'Appearance' });
   const theme = async (name) => {
     await appearance.getByRole('button', { name, exact: true }).click();

@@ -4,13 +4,17 @@
 
 [Main pages](#main-pages) · [Mini tracker](#mini-tracker) · [Tracking](#tracking) · [Time entries](#time-entries) · [Data and access](#data-and-access)
 
-These 35 captures use the desktop renderer with example projects and a fixed clock. Review the full pages, the small window and six mini timer states. Settings, approvals and backups illustrate local test data. Select an image to see it at full size.
+These 36 captures use the desktop renderer with example projects and a fixed clock. Review the full pages, the small window and six mini timer states. Settings, approvals, updates and backups illustrate local test data. Select an image to see it at full size.
 
 ## Main pages
 
 ### Timers
 
 [![Timers](timers.png)](timers.png)
+
+### Update available
+
+[![Sample update banner below the navigation bar](update.png)](update.png)
 
 ### Time entries · List
 

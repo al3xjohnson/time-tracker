@@ -48,6 +48,7 @@ VIAddVersionKey "LegalCopyright" "Clockstitch contributors"
 
 Var Arch
 Var Mutex
+Var Updating
 !macro InstallPath
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Clockstitch Time Tracker"
 !macroend
@@ -224,6 +225,15 @@ SectionEnd
 
 Function .onInit
   !insertmacro Init
+  ; Only an explicit in-app update may relaunch. Leave ordinary /S installs alone.
+  IfSilent 0 ordinaryInstall
+    ${GetParameters} $0
+    ClearErrors
+    ${GetOptions} $0 "/CLOCKSTITCHUPDATE" $1
+    IfErrors ordinaryInstall
+    IfFileExists "$INSTDIR\App\clockstitch-install.id" 0 ordinaryInstall
+    StrCpy $Updating 1
+  ordinaryInstall:
   ${If} ${IsNativeARM64}
     StrCpy $Arch "arm64"
   ${ElseIf} ${IsNativeAMD64}
@@ -247,6 +257,21 @@ Function .onInit
       Abort
     ${EndIf}
   ${EndIf}
+FunctionEnd
+
+Function .onInstSuccess
+  StrCmp $Updating 1 0 done
+  SetOutPath "$INSTDIR\App"
+  Exec '"$INSTDIR\App\Clockstitch.exe"'
+  done:
+FunctionEnd
+
+Function .onInstFailed
+  StrCmp $Updating 1 0 done
+  IfFileExists "$INSTDIR\App\clockstitch-install.id" 0 done
+  SetOutPath "$INSTDIR\App"
+  Exec '"$INSTDIR\App\Clockstitch.exe" --update-failed'
+  done:
 FunctionEnd
 
 Section "Uninstall"

@@ -230,6 +230,12 @@ try {
   await click(await showMini(), 'Reports');
   await p.locator('.reporthead').waitFor();
   await click(await showMini(), 'Settings');
+  const installed = await app.evaluate(({ app }) => app.getVersion());
+  const currentVersion = p.locator('main .setting').first().locator('.current-version');
+  await currentVersion.waitFor();
+  assert.equal(await currentVersion.innerText(), installed);
+  assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
+  assert.ok(await currentVersion.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight));
   await p.getByRole('switch', { name: 'Number shortcuts' }).click();
   await p.getByRole('switch', { name: 'Show seconds' }).click();
   await p.locator('summary').click();
@@ -279,7 +285,8 @@ try {
   const size = await p.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   await p.setViewportSize({ width: 680, height: 520 });
   await audit('Expired update');
-  const updateRow = p.locator('.setting').filter({ hasText: 'Update information expired' });
+  const offer = p.getByRole('region', { name: 'Clockstitch update' });
+  const updateRow = p.locator('main .setting').first();
   assert.ok(
     await updateRow.evaluate((el) => {
       const text = el.querySelector('.stack').getBoundingClientRect();
@@ -287,27 +294,141 @@ try {
       return text.right <= actions.left && actions.right <= innerWidth && el.scrollWidth <= el.clientWidth;
     }),
   );
-  await go('Open releases');
+  for (const width of [404, 680, 1056]) {
+    await p.setViewportSize({ width, height: 520 });
+    assert.ok(
+      await offer.evaluate((el) => {
+        const text = el.querySelector('[role=status]').getBoundingClientRect();
+        const button = el.querySelector('button');
+        const actions = button.getBoundingClientRect();
+        return (
+          text.right <= actions.left &&
+          actions.right <= innerWidth &&
+          button.scrollWidth <= button.clientWidth &&
+          el.scrollWidth <= el.clientWidth
+        );
+      }),
+    );
+  }
+  assert.equal(await offer.getByRole('button', { name: 'Open releases' }).count(), 0);
+  await updateRow.getByRole('button', { name: 'Open releases' }).press('Enter');
   await p.setViewportSize(size);
   assert.ok((await calls()).includes('release page https://github.com/clockstitch/clockstitch/releases'));
   await app.evaluate(() => {
     globalThis.fetch = globalThis.validFetch;
   });
   await go('Check for updates');
-  await p.locator('.update-badge').waitFor();
-  await go('Install update');
-  assert.ok((await calls()).includes('Install Clockstitch 99.9.9?'));
-  assert.equal((await calls()).filter((c) => c.startsWith('https')).length, 1);
-  await app.evaluate(({ dialog }) => {
-    dialog.showMessageBox = async () => ({ response: 1 });
-  });
-  await go('Install update');
-  await p.getByText(/could not be verified or opened/).waitFor();
-  assert.ok(
-    (await calls()).includes(
-      process.platform === 'win32' ? 'opened Clockstitch-Setup.exe' : 'opened Clockstitch.dmg',
-    ),
+  await offer.getByText('Clockstitch 99.9.9 is ready.').waitFor();
+  assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
+  assert.equal(
+    await currentVersion.innerText(),
+    installed,
+    'Settings must show the running version even with an update available.',
   );
+  await go('Timers');
+  for (const colorScheme of ['light', 'dark']) {
+    await p.emulateMedia({ colorScheme });
+    for (const width of [404, 680, 1056]) {
+      await p.setViewportSize({ width, height: 520 });
+      assert.ok(
+        await offer.evaluate(
+          (el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= window.innerHeight,
+        ),
+      );
+      assert.equal(await p.getByRole('button', { name: 'Install update' }).count(), 1);
+    }
+    // Check the settled theme, not an intermediate frame of the button background transition.
+    await p.evaluate(async () => {
+      const transitions = document.getAnimations().filter((a) => a instanceof CSSTransition);
+      await Promise.allSettled(transitions.map((a) => a.finished));
+    });
+    await audit('Update banner ' + colorScheme);
+  }
+  await p.setViewportSize(size);
+  assert.equal((await calls()).filter((c) => c.startsWith('https')).length, 1);
+  // Hold a verified download halfway through and ensure one activation is enough.
+  await app.evaluate(() => {
+    globalThis.fetch = async (url) => {
+      const bytes = new Uint8Array(await (await globalThis.validFetch(url)).arrayBuffer());
+      const half = Math.floor(bytes.length / 2);
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes.slice(0, half));
+            globalThis.finishUpdate = () => {
+              controller.enqueue(bytes.slice(half));
+              controller.close();
+            };
+          },
+        }),
+        { headers: { 'content-length': String(bytes.length) } },
+      );
+    };
+  });
+  await offer.getByRole('button', { name: 'Install update' }).press('Enter');
+  await offer.getByRole('progressbar').waitFor();
+  assert.ok(await offer.getByRole('button').isDisabled());
+  assert.equal(
+    await p.evaluate(async () => (await window.clockstitch.updates('install')).stage),
+    'downloading',
+  );
+  await app.evaluate(() => globalThis.finishUpdate());
+  await offer.getByText(/Only installed copies/).waitFor();
+  assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
+  assert.equal((await calls()).filter((c) => c.startsWith('https')).length, 2);
+  assert.ok(
+    !(await calls()).some((c) => c.startsWith('Install Clockstitch') || /opened Clockstitch/.test(c)),
+  );
+  await offer.getByRole('button', { name: 'Retry update' }).waitFor();
+  // The signed offer expired while Timers was open. Recovery must stay here
+  // even after the main process clears the now-invalid version.
+  await app.evaluate((_, expires) => {
+    globalThis.realNow = Date.now;
+    Date.now = () => expires;
+  }, expires);
+  await offer.getByRole('button', { name: 'Retry update' }).press('Enter');
+  await offer.getByText(/expired.*GitHub Releases/).waitFor();
+  assert.equal(await offer.getByRole('button', { name: /Install update|Retry update/ }).count(), 0);
+  assert.equal(await p.locator('main').evaluate((el) => el.inert), false);
+  assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
+  await go('Settings');
+  await updateRow.getByRole('button', { name: 'Open releases' }).press('Enter');
+  assert.equal(
+    (await calls()).filter((c) => c === 'release page https://github.com/clockstitch/clockstitch/releases')
+      .length,
+    2,
+  );
+  await app.evaluate(({ dialog }) => {
+    Date.now = globalThis.realNow;
+    dialog.showMessageBox = async () => ({ response: 1 });
+    globalThis.fetch = globalThis.validFetch;
+  });
+  await go('Timers');
+  // A re-check started on Timers stays in the banner, even in Settings.
+  await app.evaluate(() => {
+    globalThis.fetch = () =>
+      new Promise((_, reject) => {
+        globalThis.failCheck = () => reject(Error('offline'));
+      });
+  });
+  await offer.getByRole('button', { name: 'Check for updates' }).press('Enter');
+  await offer.getByRole('button', { name: 'Checking…' }).waitFor();
+  await go('Settings');
+  await currentVersion.waitFor();
+  assert.equal(await p.getByRole('button', { name: 'Checking…' }).count(), 1);
+  assert.equal(await updateRow.getByRole('button').count(), 0);
+  await app.evaluate(() => globalThis.failCheck());
+  await offer.getByText(/Could not verify the latest version/).waitFor();
+  assert.equal(await p.getByText(/Could not verify the latest version/).count(), 1);
+  assert.equal(await p.getByRole('button', { name: 'Check for updates' }).count(), 1);
+  assert.equal(await updateRow.getByRole('button').count(), 0);
+  await go('Timers');
+  await offer.getByText(/Could not verify the latest version/).waitFor();
+  await app.evaluate(() => {
+    globalThis.fetch = globalThis.validFetch;
+  });
+  await offer.getByRole('button', { name: 'Check for updates' }).press('Enter');
+  await offer.getByRole('button', { name: 'Install update' }).waitFor();
   await go('Timers');
   await go('Start Studio');
   await go('New project');
