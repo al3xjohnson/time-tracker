@@ -1,8 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { readBackup } from '../src/backups';
+import { databasePath } from '../src/profile';
+import { Tracker } from '../src/store';
 import { BackupClient } from '../src/backup-client';
 
 test(
@@ -21,17 +25,101 @@ test(
       "const {parentPort}=require('node:worker_threads');parentPort.once('message',()=>{throw Error('simulated crash')})",
     );
     const logged = t.mock.method(console, 'error', () => {});
-    const replies = await Promise.all([client.run({ kind: 'create' }), client.run({ kind: 'automatic' })]);
+    const launched = once(process, 'worker');
+    const pending = Promise.all([client.run({ kind: 'create' }), client.run({ kind: 'automatic' })]);
+    const [worker] = await launched;
+    const [onExit] = worker.listeners('exit');
+    const replies = await pending;
     assert.deepEqual(logged.mock.calls[0].arguments, ['Backup worker', 'simulated crash']);
     for (const reply of replies) assert.match(reply.error!, /process stopped/);
     writeFileSync(
       file,
       "const {parentPort}=require('node:worker_threads');parentPort.on('message',({id})=>parentPort.postMessage({id,reply:{status:{items:[],warning:''}}}))",
     );
-    assert.deepEqual((await client.run({ kind: 'list' })).status, { items: [], warning: '' });
+    const list = client.run({ kind: 'list' });
+    // Replay a stale exit notification while the replacement worker owns the list job.
+    onExit(1);
+    assert.deepEqual((await list).status, { items: [], warning: '' });
     await assert.rejects(
       client.run({ kind: 'preview', file: (() => {}) as unknown as string, revision: 1 }),
       /cloned/,
     );
+  },
+);
+
+test(
+  'the backup worker refreshes cached snapshots after imports, restores and external writes',
+  { timeout: 15000 },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'clockstitch-jobs-'));
+    const client = new BackupClient(dir, join(import.meta.dirname, 'backup-worker.mjs'));
+    const store = new Tracker(databasePath(dir));
+    t.after(async () => {
+      await client.terminate();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    writeFileSync(client.folder, 'blocked');
+    const started = once(process, 'worker');
+    const initial = await client.run({ kind: 'list' });
+    const [worker] = await started;
+    const exited = once(worker, 'exit');
+    assert.match(initial.status!.warning, /Cannot open/);
+    rmSync(client.folder);
+    assert.deepEqual(await client.run({ kind: 'folder' }), {});
+    assert.deepEqual(await client.run({ kind: 'automatic' }), {});
+    store.apply({ kind: 'create', name: 'Original', color: 0, icon: 0, pinned: false, start: false });
+    const seen = new Set<string>();
+    const checkAutomatic = async () => {
+      const { status, error } = await client.run({ kind: 'automatic' });
+      assert.ifError(error);
+      const files = status!.items.filter((item) => item.kind === 'auto' && !seen.has(item.file));
+      assert.equal(files.length, 1);
+      seen.add(files[0].file);
+      assert.deepEqual(readBackup(join(client.folder, files[0].file)).data, store.snapshot());
+      assert.deepEqual(await client.run({ kind: 'automatic' }), {});
+    };
+    await checkAutomatic();
+
+    const csv = join(dir, 'data.csv');
+    assert.equal((await client.run({ kind: 'csv-write', file: csv })).transfer?.projects, 1);
+    assert.match(readFileSync(csv, 'utf8'), /Original/);
+    writeFileSync(csv, 'Project\nNew project');
+    const input = { kind: 'csv-read', file: csv } as const;
+    assert.equal((await client.run(input)).transfer?.projects, 1);
+    await client.run({ kind: 'csv-cancel' });
+    assert.match((await client.run({ kind: 'csv-commit' })).error!, /Choose the CSV again/);
+    assert.equal(store.snapshot().projects.length, 1);
+    await client.run(input);
+    const imported = await client.run({ kind: 'csv-commit' });
+    assert.equal(imported.transfer?.projects, 1);
+    assert.equal(store.snapshot().projects.length, 2);
+    const before = imported.status!.items.find((item) => item.kind === 'import')!;
+    await checkAutomatic();
+
+    const revision = 7;
+    const external = await client.run({ kind: 'external', file: join(client.folder, before.file), revision });
+    assert.equal(external.preview?.projects, 1);
+    const { preview } = await client.run({ kind: 'preview', file: before.file, revision });
+    assert.equal(preview?.revision, revision);
+    const restored = await client.run({ kind: 'restore', token: preview!.token, revision, resume: false });
+    assert.equal(restored.restored, true);
+    assert.deepEqual(
+      store.snapshot().projects.map((p) => p.name),
+      ['Original'],
+    );
+    await checkAutomatic();
+
+    const manual = await client.run({ kind: 'create' });
+    const file = manual.status!.items.find((item) => item.kind === 'manual')!.file;
+    const deleted = await client.run({ kind: 'delete', file });
+    assert.equal(
+      deleted.status!.items.some((item) => item.file === file),
+      false,
+    );
+    const disabled = await client.run({ kind: 'destination', folder: null, cleanup: false });
+    assert.equal(disabled.status!.destination, undefined);
+    assert.deepEqual(await client.run({ kind: 'close' }), {});
+    assert.deepEqual(await exited, [0]);
   },
 );

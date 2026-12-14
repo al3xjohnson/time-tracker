@@ -121,6 +121,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
   const [status, setStatus] = useState<BackupStatus>({ items: [], warning: '' });
   const [loaded, setLoaded] = useState(false);
   const sequence = useRef(0);
+  const inFlight = useRef(false);
   const [preview, setPreview] = useState<RestorePreview | null>(null);
   const [resume, setResume] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -160,7 +161,9 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
     };
   }, []);
   async function run(task: BackupTask) {
-    if (busy) return;
+    // A second action can arrive before React commits the disabled buttons.
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setNotice('');
     setError('');
@@ -191,6 +194,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
       setPreview(null);
       setError('Could not reach Clockstitch. Reopen the app and check your backups.');
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }

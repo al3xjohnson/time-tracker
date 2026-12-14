@@ -143,7 +143,6 @@ export class Service {
       );
       return { result: { projectId: this.data.projects.at(-1)!.id, created: true, running: false } };
     }
-    if (!('projectId' in request)) throw Error('Unknown request.');
     const id = request.projectId;
     if (request.op === 'add') {
       this.apply({ kind: 'save', projectId: id, start: request.start, end: request.end, note: '' }, change);

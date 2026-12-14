@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import {
+import fs, {
   mkdirSync,
   copyFileSync,
   mkdtempSync,
@@ -12,6 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -53,6 +54,14 @@ function fixture(t: TestContext) {
   return { b, store, svc, state, dir, external, file, auto, act, project, clock, advance };
 }
 
+test('a backup failure returns the current list and only exposes messages from errors', (t) => {
+  const { b } = fixture(t);
+  b.create('manual');
+  const status = b.status();
+  assert.deepEqual(b.failure(Error('disk full')), { error: 'disk full', status });
+  assert.deepEqual(b.failure({ message: 'unexpected details' }), { error: 'Backup failed.', status });
+});
+
 test('post-write verification rejects a valid SQLite file whose rows changed after hashing', (t) => {
   const { b, project, store } = fixture(t);
   project('Original');
@@ -66,6 +75,47 @@ test('post-write verification rejects a valid SQLite file whose rows changed aft
   assert.throws(() => b.create('manual'), /intact/);
   assert.deepEqual(readdirSync(b.folder), []);
   assert.equal(store.snapshot().projects[0].name, 'Original');
+});
+
+test('a different intact backup swapped in before verification is never published', (t) => {
+  const { b, project } = fixture(t);
+  const previous = b.create('manual');
+  project('New project');
+  const close = DatabaseSync.prototype.close;
+  t.mock.method(
+    DatabaseSync.prototype,
+    'close',
+    function (this: DatabaseSync) {
+      const file = this.location()!;
+      close.call(this);
+      copyFileSync(join(b.folder, previous.file), file);
+    },
+    { times: 1 },
+  );
+  assert.throws(() => b.create('manual'), /Backup verification failed/);
+  assert.deepEqual(readdirSync(b.folder), [previous.file]);
+});
+
+test('failed retention is retried without duplicating the verified automatic snapshot', (t) => {
+  const { b, store, project } = fixture(t);
+  project('Original', true);
+  const data = store.snapshot();
+  b.ensure();
+  // A folder check fails only after the new file has been published.
+  const check = t.mock.method(b, 'ensure', () => {
+    if (readdirSync(b.folder).length) throw Error('temporarily unavailable');
+  });
+  assert.equal(b.automatic(data), true);
+  check.mock.restore();
+  const saved = b.status();
+  assert.match(saved.warning, /Backup saved.*could not be removed/);
+  assert.equal(saved.items.length, 1);
+  assert.deepEqual(readBackup(join(b.folder, saved.items[0].file)).data, data);
+  assert.equal(b.automatic(data), true);
+  assert.equal(b.status().warning, '');
+  assert.equal(b.automatic(data), false);
+  assert.equal(b.automatic(store.snapshot()), false);
+  assert.deepEqual(b.status().items, saved.items);
 });
 
 test('automatic snapshots include committed WAL data and suppress idle duplicates across launches', (t) => {
@@ -173,6 +223,7 @@ test('rejects invalid files, path traversal, tampering and file replacement with
   const unchanged = store.snapshot();
   assert.throws(() => b.select('../' + saved.file, state()), /intact/);
   assert.throws(() => b.preview(file, state()), /intact/);
+  assert.throws(() => b.preview(b.folder, state()), /intact/);
   const preview = b.preview(external, state());
   const alternate = b.create('manual');
   copyFileSync(join(b.folder, alternate.file), external);
@@ -331,6 +382,54 @@ test('startup recovery preserves damaged SQLite files and ignores other startup 
   } finally {
     reopened.close();
   }
+});
+
+test('startup recovery rejects missing originals and non-file sidecars before staging a replacement', (t) => {
+  const { b, external } = fixture(t);
+  const backup = join(b.folder, b.create('manual').file);
+  const live = databasePath(external);
+  const recover = () => recoverDatabase(external, backup, () => 'resume');
+  assert.throws(recover, /original database is missing/);
+  assert.deepEqual(readdirSync(external), []);
+  writeFileSync(live, 'original');
+  mkdirSync(live + '-wal');
+  assert.throws(recover, /Cannot safely set aside/);
+  assert.equal(readFileSync(live, 'utf8'), 'original');
+  assert.ok(statSync(live + '-wal').isDirectory());
+  assert.equal(readdirSync(external).length, 2);
+});
+
+test('interrupted rollback reports where the original files and staged database can be recovered', (t) => {
+  const { b, project, external } = fixture(t);
+  project('Restored', true);
+  const backup = join(b.folder, b.create('manual').file);
+  const live = databasePath(external);
+  writeFileSync(live, 'original');
+  writeFileSync(live + '-wal', 'sidecar');
+  // Moving the originals succeeds, but neither installation nor rollback can write the live path.
+  const move: typeof renameSync = (from, to) => {
+    if (to === live) throw Error('locked');
+    renameSync(from, to);
+  };
+  assert.throws(
+    () => recoverDatabase(external, backup, () => 'resume', move),
+    (error: Error) => {
+      const folder = readdirSync(external).find((name) => name.startsWith('Recovery-'));
+      assert.ok(folder);
+      const saved = join(external, folder);
+      assert.match(error.message, /Recovery was interrupted/);
+      assert.ok(error.message.endsWith(saved));
+      assert.equal(readFileSync(databasePath(saved), 'utf8'), 'original');
+      assert.equal(readFileSync(live + '-wal', 'utf8'), 'sidecar');
+      const staged = new Tracker(join(saved, 'recovered.sqlite'));
+      try {
+        assert.equal(staged.snapshot().entries[0].end, null);
+      } finally {
+        staged.close();
+      }
+      return true;
+    },
+  );
 });
 
 test('a new installation can restore a copied backup, including its notes and archived projects', async (t) => {
@@ -550,7 +649,11 @@ test('backup discovery and interrupted backup cleanup only manage Clockstitch fi
   copyFileSync(join(b.folder, current), join(b.folder, other));
   const partial = '.' + other + '.partial';
   writeFileSync(join(b.folder, partial), 'unrelated');
+  const folder = current.replace('-auto-', '-manual-');
+  mkdirSync(join(b.folder, folder));
+  mkdirSync(join(b.folder, '.' + folder + '.partial'));
   b.clearInterrupted();
+  assert.ok(statSync(join(b.folder, '.' + folder + '.partial')).isDirectory());
   assert.deepEqual(
     b.status().items.map((i) => i.file),
     [current],
@@ -571,6 +674,9 @@ test('A private folder receives verified snapshots, never the active database or
   assert.throws(() => b.setDestination(dir), /outside/);
   assert.throws(() => b.setDestination(b.folder), /outside/);
   assert.throws(() => b.setDestination(nested), /outside/);
+  const regularFile = join(external, 'file');
+  writeFileSync(regularFile, 'not a directory');
+  assert.throws(() => b.setDestination(regularFile), /existing folder/);
   assert.throws(() => b.setDestination(''));
   assert.throws(() => b.setDestination(join(external, 'missing')));
   assert.equal(b.status().destination, undefined);
@@ -637,6 +743,84 @@ test('Offline destination retries after restart even without new changes, leavin
   assert.equal(readBackup(target).data.projects.length, 1);
   assert.equal(readdirSync(folder).length, 2);
   assert.equal(restarted.automatic(state()), false);
+});
+
+test('a queued copy never follows a redirected destination or overwrites a different valid backup', (t) => {
+  const { b, external, advance, auto } = fixture(t);
+  const folder = join(external, 'Drive');
+  const offline = join(external, 'offline');
+  const other = join(external, 'unrelated');
+  mkdirSync(folder);
+  mkdirSync(other);
+  b.setDestination(folder);
+  const [original] = readdirSync(folder);
+  renameSync(folder, offline);
+  symlinkSync(other, folder, 'junction');
+  advance(1);
+  const { file } = b.create('manual');
+  assert.match(b.status().destination!.warning, /retry/);
+  assert.deepEqual(readdirSync(other), []);
+  renameSync(folder, join(external, 'redirect'));
+  renameSync(offline, folder);
+
+  const source = join(b.folder, file);
+  const target = join(folder, file);
+  const bytes = readFileSync(source);
+  const previous = join(folder, original);
+  copyFileSync(previous, target);
+  auto();
+  assert.match(b.status().destination!.warning, /retry/);
+  assert.deepEqual(readFileSync(target), readFileSync(previous));
+  rmSync(target);
+  copyFileSync(previous, source);
+  auto();
+  assert.deepEqual(readdirSync(folder), [original]);
+  assert.match(b.status().destination!.warning, /retry/);
+
+  // A sync client has already delivered the expected bytes before the next retry.
+  writeFileSync(source, bytes);
+  writeFileSync(target, bytes);
+  const inode = statSync(target).ino;
+  assert.ok(auto());
+  assert.equal(b.status().destination?.warning, '');
+  assert.equal(statSync(target).ino, inode);
+  assert.deepEqual(readFileSync(target), bytes);
+});
+
+test('a replaced partial copy is never published and a cleanup error does not lose the retry', (t) => {
+  const { b, external, advance, auto } = fixture(t);
+  b.setDestination(external);
+  const [previous] = readdirSync(external);
+  advance(1);
+  const copy = fs.copyFileSync;
+  const remove = fs.rmSync;
+  let partial = '';
+  const swap: typeof copy = (source, target, mode) => {
+    copy(source, target, mode);
+    partial = String(target);
+    copy(join(external, previous), target);
+  };
+  const lock: typeof remove = (path, options) => {
+    if (path === partial) throw Error('sync client is holding the partial file');
+    remove(path, options);
+  };
+  const swapped = t.mock.method(fs, 'copyFileSync', swap);
+  const locked = t.mock.method(fs, 'rmSync', lock);
+  syncBuiltinESMExports();
+  let file: string;
+  try {
+    file = b.create('manual').file;
+  } finally {
+    swapped.mock.restore();
+    locked.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.match(b.status().destination!.warning, /retry/);
+  assert.ok(!readdirSync(external).includes(file));
+  assert.deepEqual(readFileSync(partial), readFileSync(join(external, previous)));
+  assert.ok(auto());
+  assert.equal(b.status().destination?.warning, '');
+  assert.deepEqual(readFileSync(join(external, file)), readFileSync(join(b.folder, file)));
 });
 
 test('An idle check retries a copy after a temporary queue write failure', (t) => {
@@ -710,6 +894,13 @@ test('A damaged destination configuration cannot redirect copies or prevent loca
   assert.match(withLink.status().destination!.warning, /Choose a folder/);
 });
 
+test('a linked local backup folder cannot redirect writes', (t) => {
+  const { b, external } = fixture(t);
+  symlinkSync(external, b.folder, 'junction');
+  assert.throws(() => b.create('manual'), /backup folder is unavailable/);
+  assert.deepEqual(readdirSync(external), []);
+});
+
 test('Status retains destination when the local Backups folder is unavailable', (t) => {
   const { b, external } = fixture(t);
   const folder = join(external, 'Cloud');
@@ -754,6 +945,25 @@ test('Synced cleanup keeps five recent and seven previous daily snapshots across
   );
   assert.equal(restarted.status().destination?.warning, '');
   assert.equal(restarted.status().items.filter((i) => i.kind === 'auto').length, 20);
+});
+
+test('synced retention breaks timestamp ties by filename and ignores non-automatic records', (t) => {
+  const { b, dir, external, store, clock } = fixture(t);
+  b.setDestination(external);
+  const [manual] = readdirSync(external);
+  const config = join(dir, 'backup-destination.json');
+  const settings = JSON.parse(readFileSync(config, 'utf8'));
+  settings.managed.push({ file: manual, checksum: readBackup(join(external, manual)).checksum });
+  writeFileSync(config, JSON.stringify(settings));
+  const restarted = new Backups(dir, store, clock);
+  const files = Array.from({ length: 6 }, () => restarted.create('auto').file);
+  assert.deepEqual(readdirSync(external).sort(), [manual, ...files.sort().slice(-5)].sort());
+  assert.equal(restarted.status().destination?.warning, '');
+  assert.ok(
+    !JSON.parse(readFileSync(config, 'utf8')).managed.some(
+      (record: { file: string }) => record.file === manual,
+    ),
+  );
 });
 
 test('Cleanup can be disabled and never deletes replaced backups', (t) => {
@@ -816,4 +1026,23 @@ test('Failed cleanup waits for the next backup instead of retrying on idle check
   b.create('manual');
   assert.equal(b.status().destination!.warning, '');
   assert.ok(!readdirSync(folder).includes(file));
+});
+
+test('retention preserves damaged and mislabeled files even after they expire', (t) => {
+  const { b, project, advance, auto } = fixture(t);
+  project('Keep');
+  const manual = b.create('manual').file;
+  const mislabeled = manual.replace('-manual-', '-auto-');
+  copyFileSync(join(b.folder, manual), join(b.folder, mislabeled));
+  advance(1);
+  assert.ok(auto(), 'a renamed manual file must not suppress the first automatic copy');
+  const damaged = 'Clockstitch-' + advance(1) + '-auto-00000000.sqlite';
+  writeFileSync(join(b.folder, damaged), 'corrupt');
+  for (let i = 0; i < 11; i++) {
+    advance(1);
+    b.create('auto');
+  }
+  assert.equal(readFileSync(join(b.folder, damaged), 'utf8'), 'corrupt');
+  assert.equal(readBackup(join(b.folder, mislabeled)).kind, 'manual');
+  assert.equal(b.status().items.length, 13);
 });

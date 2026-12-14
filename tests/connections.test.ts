@@ -9,7 +9,9 @@ import { Service } from '../src/service';
 import { Tracker } from '../src/store';
 import { Backups, readBackup } from '../src/backups';
 import { parseCommand } from '../src/commands';
-import type { Action, Tool } from '../src/model';
+import { receiveUpdate, type Action, type Tool } from '../src/model';
+import { Connections } from '../src/connections';
+import { migrate, schemaVersion } from '../src/migrations';
 
 function fixture(t: test.TestContext, path = ':memory:') {
   let now = new Date(2026, 11, 14, 14).getTime();
@@ -362,4 +364,73 @@ test('undoing sequential stops requires a separate decision for recorded and run
   assert.equal(state().entries.filter((e) => e.end === null).length, 1);
   act({ kind: 'undoAutomatic', id: second, overlap: 'running' });
   assert.equal(state().entries.filter((e) => e.end === null).length, 2);
+});
+
+test('migrating client defaults and request digests preserves failed migrations for retry', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT, code TEXT, access TEXT);
+      INSERT INTO clients VALUES(1, 'Home', 'fixture', 'read');
+      CREATE TABLE activity(id INTEGER PRIMARY KEY, request TEXT);
+      INSERT INTO activity VALUES(1, 'original');
+      CREATE TRIGGER blocked BEFORE UPDATE ON activity BEGIN SELECT RAISE(ABORT,'migration blocked'); END;`);
+    assert.throws(() => migrate(db, ':memory:'), /migration blocked/);
+    assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 0);
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='time_requests'").get(), undefined);
+    assert.equal(
+      db.prepare("SELECT 1 FROM pragma_table_info('clients') WHERE name='assistant'").get(),
+      undefined,
+    );
+    assert.equal(db.prepare('SELECT request FROM activity').get()!.request, 'original');
+    db.exec('DROP TRIGGER blocked');
+    migrate(db, ':memory:');
+    assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, schemaVersion);
+    const migrated = new Connections(db);
+    assert.equal(migrated.list()[0].assistant, 'other');
+    assert.throws(() => migrated.checkRequest('original'), /already added/);
+  } finally {
+    db.close();
+  }
+});
+
+test('the first timer request publishes its client and refuses activity for a no-op', async (t) => {
+  const { routine, act, call, state, db } = fixture(t);
+  const code = routine();
+  act({ kind: 'create', name: 'Studio', color: 0, icon: 0, pinned: false, start: false });
+  await call(code, { op: 'start', id: 1 });
+  assert.equal(state().clients![0].connected, true);
+  assert.equal(state().activity![0].op, 'start');
+  assert.throws(
+    () => db.commit({ kind: 'start', id: 1 }, { op: 'start', source: 'Work', automatic: true }),
+    /Nothing changed/,
+  );
+  assert.equal(db.connections.recent().length, 1);
+  const current = state();
+  assert.deepEqual(
+    receiveUpdate(current, { revision: current.revision + 1, pending: null, changed: [], activity: [] })
+      ?.activity,
+    [],
+  );
+});
+
+test('other local apps require approval for concurrent time and cannot make invalid edits', async (t) => {
+  const { call, act, state, answer, tick } = fixture(t);
+  act({ kind: 'settings', key: 'connector', value: true });
+  act({ kind: 'settings', key: 'control', value: true });
+  assert.equal(((await call(undefined, { op: 'check' })) as { access: string }).access, 'ask');
+  for (const name of ['Studio', 'Notes'])
+    act({ kind: 'create', name, color: 0, icon: 0, pinned: false, start: name === 'Studio' });
+  tick(60);
+  const attempt = call(undefined, { ...add, id: 2, date: '2026-12-14', minutes: 30 });
+  const pending = state().pending;
+  assert.ok(pending?.op === 'add' && pending.overlap);
+  answer('allow');
+  const { entryId } = (await attempt) as { entryId: number };
+  await assert.rejects(call(undefined, { op: 'edit', entryId, minutes: 31 }), /future/);
+  tick(60);
+  const start = new Date(2026, 11, 14, 15, 10).getTime();
+  act({ kind: 'save', projectId: 2, start, end: start + 60000, note: 'Adjacent' });
+  await assert.rejects(call(undefined, { op: 'edit', entryId, minutes: 45 }), /already has a time entry/);
+  assert.equal(state().pending, null);
+  assert.equal(state().entries.find((e) => e.id === entryId)!.end, new Date(2026, 11, 14, 15).getTime());
 });

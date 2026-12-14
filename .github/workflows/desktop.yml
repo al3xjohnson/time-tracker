@@ -122,6 +122,12 @@ jobs:
       - run: npm run build
       - if: runner.os == 'macOS'
         run: node tests/desktop-audit.mjs
+      - name: Exercise desktop recovery and failure paths
+        if: runner.os == 'macOS'
+        run: node tests/desktop-edges.mjs
+      - name: Exercise delayed renderer replies
+        if: runner.os == 'macOS'
+        run: node tests/renderer-cases.mjs
       - if: runner.os == 'macOS'
         run: npm run test:visual -- --macos-15-runner
       - if: runner.os == 'Windows'

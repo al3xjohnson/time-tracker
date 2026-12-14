@@ -1,0 +1,322 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
+import { join, win32 } from 'node:path';
+import { setImmediate as flush } from 'node:timers/promises';
+import test from 'node:test';
+import { desktop } from './main-fixture.mjs';
+
+const connector = { kind: 'settings', key: 'connector', value: true };
+const control = { ...connector, key: 'control' };
+
+test('Windows startup isolates the browser cache and repairs only our own shortcut', async (t) => {
+  const { calls, paths, process, invoke, act, time, main } = await desktop(t);
+  assert.equal(paths.userData, join(process.env.LOCALAPPDATA, 'Clockstitch Time Tracker'));
+  assert.equal(paths.sessionData, join(paths.userData, 'Browser'));
+  assert.match(main.config.icon, /mark\.ico$/);
+  assert.equal(calls.shortcuts.length, 1);
+  const [link, op, properties] = calls.shortcuts[0];
+  assert.ok(link.endsWith('Clockstitch.lnk'));
+  assert.equal(op, 'update');
+  assert.deepEqual(properties, { target: process.execPath, appUserModelId: 'app.clockstitch.timetracker' });
+  const other = await desktop(t, { shortcut: 'different-app.exe' });
+  assert.deepEqual(other.calls.shortcuts, []);
+  const setup = invoke('setup');
+  assert.match(setup.prompt, /Windows PC/);
+  assert.match(setup.helper, /^& '.*clockstitch\.cmd' status$/);
+  act(connector);
+  await assert.rejects(invoke('check-helper'), /Invalid local response/);
+  assert.deepEqual(calls.helper.args, [join(process.resourcesPath, 'connector.cjs'), 'status']);
+  const image = calls.tray.image;
+  time.take(100)();
+  assert.equal(calls.tray.image, image);
+  assert.ok(image.path.endsWith('tray-0.ico'));
+  assert.equal(calls.tray.tip, 'Clockstitch · 0 running');
+});
+
+test('a second instance, unreadable initial snapshot and canceled recovery all stop startup', async (t) => {
+  const second = await desktop(t, { locked: true });
+  assert.equal(second.calls.quits, 1);
+  assert.equal(second.windows.length, 0);
+  const failed = await desktop(t, { failure: 'snapshot' });
+  assert.deepEqual(failed.calls.errors, [['Unable to open Clockstitch', 'Unable to read history']]);
+  assert.equal(failed.calls.storeClosed, true);
+  assert.equal(failed.calls.quits, 1);
+  const canceled = await desktop(t, { failure: 'corrupt' });
+  assert.deepEqual(canceled.calls.prompt.buttons, ['Cancel', 'Restore backup']);
+  assert.doesNotMatch(canceled.calls.prompt.detail, /Running timers/);
+  assert.equal(canceled.calls.quits, 1);
+  assert.equal(canceled.windows.length, 0);
+});
+
+for (const platform of ['darwin', 'win32']) {
+  test(platform + ' menu actions, login visibility, permissions and delayed window events', async (t) => {
+    const { app, calls, main, menu, windows, nativeTheme, hasBounds, time } = await desktop(t, {
+      platform,
+      login: true,
+    });
+    app.emit('second-instance');
+    main.hide();
+    main.emit('ready-to-show');
+    assert.equal(main.isVisible(), platform !== 'darwin');
+    const session = main.webContents.session;
+    assert.equal(session.check(main.webContents, 'geolocation'), false);
+    const result = t.mock.fn();
+    session.request(main.webContents, 'media', result);
+    assert.deepEqual(result.mock.calls[0].arguments, [false]);
+    main.minimized = true;
+    main.emit('resize');
+    time.take(300)();
+    assert.equal(hasBounds(), false);
+    menu('Open timers');
+    assert.ok(main.visible && !main.minimized);
+    assert.deepEqual(calls.messages.at(-1), ['page', 'timers']);
+    for (const label of [
+      platform === 'darwin' ? 'Settings…' : 'Settings',
+      'Local backups and integrations',
+    ]) {
+      menu(label);
+      assert.deepEqual(calls.messages.at(-1), ['page', 'settings']);
+    }
+    nativeTheme.emit('updated');
+    assert.ok(main.color);
+    menu('Mini timer');
+    const first = windows[1];
+    menu('Mini timer');
+    first.emit('ready-to-show');
+    assert.equal(first.visible, false);
+    menu('Mini timer');
+    assert.ok(first.visible);
+    assert.ok(first.bounds.y + first.bounds.height < 890);
+    first.destroyed = true;
+    menu('Mini timer');
+    const stale = windows[2];
+    stale.destroyed = true;
+    menu('Mini timer');
+    const current = windows[3];
+    stale.emit('closed');
+    stale.emit('ready-to-show');
+    current.emit('ready-to-show');
+    assert.ok(current.visible && !stale.visible);
+    main.destroyed = true;
+    main.hide();
+    app.emit('activate');
+    assert.equal(main.visible, false);
+    main.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+    assert.deepEqual(calls.errors, []);
+  });
+}
+
+test('late local bridge errors revoke access once and preserve disabled state', async (t) => {
+  const { calls, act, invoke } = await desktop(t);
+  act(connector);
+  act(control);
+  calls.bridgeError(Error('listen failed'));
+  const before = invoke('snapshot');
+  assert.ok(!before.settings.control && !before.settings.connector && !calls.enabled);
+  calls.bridgeError(Error('late failure'));
+  assert.deepEqual(invoke('snapshot'), before);
+  assert.equal(calls.errors.length, 2);
+  t.mock.method(calls.service, 'dispatch', () => {
+    throw 'private';
+  });
+  assert.deepEqual(invoke('act', before.revision, connector), { error: 'Could not save changes.' });
+});
+
+test('worker errors preserve backup status and withhold unsafe details', async (t) => {
+  const { calls, invoke, time } = await desktop(t);
+  const check = time.take(30000);
+  // The update check and automatic copy interval have the same delay.
+  const automatic = time.take(30000);
+  check();
+  assert.deepEqual(calls.updates, ['check']);
+  const status = { items: [{ file: 'manual' }], destination: { folder: 'drive' } };
+  calls.worker.reply = () => ({ error: 'Drive offline', status });
+  await automatic();
+  assert.deepEqual(calls.messages.at(-1), ['backups', { ...status, warning: 'Drive offline' }]);
+  assert.deepEqual(await invoke('backup', { kind: 'delete', file: 'manual' }), { error: 'Drive offline' });
+  assert.deepEqual(await invoke('backup', { kind: 'folder' }), { error: 'Drive offline', status });
+  calls.worker.reply = () => {
+    throw 'worker failure';
+  };
+  await automatic();
+  assert.deepEqual(calls.messages.at(-1), [
+    'backups',
+    { items: [], warning: 'Automatic backups unavailable.', destination: undefined },
+  ]);
+  assert.deepEqual(await invoke('backup', { kind: 'create' }), { error: 'Backup operation failed.' });
+  calls.worker.reply = () => ({});
+  assert.deepEqual(await invoke('backup', { kind: 'restore', token: 'bad', resume: false }), {
+    error: 'Restore failed.',
+  });
+});
+
+test('a revoked CSV request cannot write after a picker or commit after preview', async (t) => {
+  const { calls, act, dialog } = await desktop(t);
+  const run = (op, signal) => calls.transfer(op, signal);
+  assert.deepEqual(await run('export', AbortSignal.abort()), { canceled: true });
+  act(connector);
+  act(control);
+  dialog.showSaveDialog = async () => {
+    act({ ...control, value: false });
+    return { filePath: 'not-written.csv' };
+  };
+  assert.deepEqual(await run('export', new AbortController().signal), { canceled: true });
+  act(control);
+  const controller = new AbortController();
+  calls.worker.reply = () => {
+    controller.abort();
+    return { transfer: { projects: 1 } };
+  };
+  assert.deepEqual(await run('import', controller.signal), { canceled: true });
+  assert.deepEqual(calls.jobs, ['csv-read', 'csv-cancel']);
+});
+
+test('import failure is reported even if clearing the preview also fails', async (t) => {
+  const { calls, invoke, dialog } = await desktop(t);
+  const transfer = () => invoke('transfer', 'import');
+  assert.deepEqual(await transfer(), { error: 'Cannot read this file.' });
+  for (const error of ['Disk full', undefined]) {
+    calls.worker.reply = ({ kind }) => {
+      if (kind === 'csv-read') return { transfer: { projects: 1, sessions: 0, skipped: 0 } };
+      if (kind === 'csv-cancel') throw Error('Disconnected');
+      return { error };
+    };
+    assert.deepEqual(await transfer(), { error: error ?? 'Import failed.' });
+    assert.deepEqual(calls.jobs.slice(-3), ['csv-read', 'csv-commit', 'csv-cancel']);
+  }
+  dialog.showOpenDialog = async () => {
+    throw 'system detail';
+  };
+  assert.deepEqual(await transfer(), { error: 'Could not complete transfer.' });
+});
+
+test('an update waits for transfers, flushes backups and schedules only the installed Windows copy', async (t) => {
+  const { calls, invoke, dialog, process, act } = await desktop(t);
+  const install = () => invoke('updates', 'install');
+  await assert.rejects(install(), /installed copy/);
+  process.execPath = win32.join(
+    process.env.LOCALAPPDATA,
+    'Programs',
+    'Clockstitch Time Tracker',
+    'App',
+    'Clockstitch.exe',
+  );
+  const hold = Promise.withResolvers();
+  dialog.showSaveDialog = () => hold.promise;
+  const exporting = invoke('transfer', 'export');
+  await assert.rejects(install(), /pending request/);
+  assert.deepEqual(calls.jobs, []);
+  hold.resolve({ canceled: true });
+  await exporting;
+  act(connector);
+  await assert.rejects(calls.updater.install('expired.exe', '2.0.0', Date.now() - 1), /expired/);
+  assert.equal(calls.relaunch, undefined);
+  assert.ok(calls.enabled);
+  await install();
+  assert.deepEqual(calls.jobs, ['close', 'close']);
+  assert.deepEqual(calls.relaunch, { execPath: 'verified.exe', args: ['/S', '/CLOCKSTITCHUPDATE'] });
+  assert.equal(calls.exitCode, 0);
+  assert.equal(calls.storeClosed, true);
+  assert.equal(calls.enabled, false);
+});
+
+test('portable installs stay open and a relaunch survives a final cleanup error', async (t) => {
+  const mac = await desktop(t, { platform: 'darwin' });
+  await assert.rejects(mac.invoke('updates', 'install'), /from Applications/);
+  assert.equal(mac.calls.exitCode, undefined);
+  const { calls, process, invoke } = await desktop(t);
+  delete process.env.LOCALAPPDATA;
+  await assert.rejects(invoke('updates', 'install'), /installed copy/);
+  process.env.LOCALAPPDATA = 'C:\\Local';
+  process.execPath = win32.join(
+    process.env.LOCALAPPDATA,
+    'Programs',
+    'Clockstitch Time Tracker',
+    'App',
+    'Clockstitch.exe',
+  );
+  calls.tray.destroy = () => {
+    throw Error('Tray disconnected');
+  };
+  await invoke('updates', 'install');
+  assert.equal(calls.exitCode, 0);
+  assert.match(calls.errors[0].message, /Tray disconnected/);
+});
+
+test('a stuck backup blocks edits during shutdown and is terminated at the deadline', async (t) => {
+  const { app, calls, invoke, menu, windows, powerMonitor, time, sleep } = await desktop(t);
+  menu('Mini timer');
+  const mini = windows[1];
+  const delayed = time.take(3000);
+  const check = time.take(6 * 3600000);
+  calls.worker.reply = () => new Promise(() => {});
+  const event = { preventDefault: t.mock.fn() };
+  app.emit('before-quit', event);
+  app.emit('before-quit', event);
+  assert.equal(event.preventDefault.mock.callCount(), 2);
+  const close = { preventDefault: t.mock.fn() };
+  windows[0].emit('close', close);
+  assert.equal(close.preventDefault.mock.callCount(), 1);
+  const sent = calls.messages.length;
+  mini.emit('blur');
+  powerMonitor.emit('shutdown');
+  time.take(100)();
+  delayed();
+  check();
+  calls.updater.change({ stage: 'current' });
+  await sleep();
+  assert.equal(calls.messages.length, sent);
+  assert.deepEqual(calls.updates, []);
+  assert.equal(calls.tray.tip, undefined);
+  assert.equal(calls.quits, 0);
+  assert.deepEqual(invoke('act', 0, connector), { error: 'Clockstitch is closing.' });
+  assert.deepEqual(invoke('backup', { kind: 'list' }), { error: 'Clockstitch is closing.' });
+  assert.deepEqual(calls.jobs, ['close']);
+  time.take(8000)();
+  await flush();
+  assert.equal(calls.terminated, true);
+  assert.equal(calls.quits, 1);
+});
+
+test('failed time review and failed shutdown flush are surfaced without blocking quit', async (t) => {
+  const { act, calls, app, paths, dialog, sleep } = await desktop(t);
+  act({ kind: 'create', name: 'Review', icon: 1, color: 0, pinned: false, start: true });
+  dialog.showMessageBox = async () => {
+    throw Error('Private failure');
+  };
+  await sleep();
+  const diagnostic = readFileSync(join(paths.userData, 'diagnostics.log'), 'utf8');
+  assert.match(diagnostic, /Unable to show the time review prompt/);
+  assert.doesNotMatch(diagnostic, /Private failure/);
+  calls.worker.reply = () => {
+    throw Error('Cannot flush');
+  };
+  app.emit('before-quit', { preventDefault() {} });
+  await flush();
+  assert.match(calls.errors[0].message, /Cannot flush/);
+  assert.equal(calls.quits, 1);
+});
+
+test('a synchronous worker failure during shutdown still completes quit', async (t) => {
+  const { app, calls } = await desktop(t);
+  calls.worker.run = () => {
+    throw Error('Worker not available');
+  };
+  app.emit('before-quit', { preventDefault() {} });
+  await flush();
+  assert.match(calls.errors[0].message, /Worker not available/);
+  assert.equal(calls.quits, 1);
+});
+
+test('profile cleanup retries on the next change if the profile was inaccessible', async (t) => {
+  const { act, calls, paths } = await desktop(t);
+  act(connector);
+  const stale = join(paths.userData, 'helper-' + 'a'.repeat(32) + '.key');
+  mkdirSync(stale);
+  act({ kind: 'connect', name: 'Work' });
+  assert.ok(calls.errors.includes('Could not clean up inactive helper profiles.'));
+  rmdirSync(stale);
+  writeFileSync(stale, 'stale');
+  act(control);
+  assert.equal(existsSync(stale), false);
+});
