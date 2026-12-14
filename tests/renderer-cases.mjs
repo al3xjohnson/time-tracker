@@ -326,16 +326,36 @@ try {
   const conflict = page.getByRole('dialog', { name: 'Time is still running' });
   await conflict.waitFor();
   const past = Date.parse('2026-05-18T14:00');
-  await reply('history', [
+  const historicalRows = [
     { id: 10, projectId: 3, start: past, end: past + 60000, note: 'One' },
     { id: 11, projectId: 4, start: past, end: past + 60000, note: 'Two' },
     { id: 12, projectId: 2, start: past, end: null, note: 'Outside the history window' },
-  ]);
+  ];
+  await reply('history', historicalRows);
   await conflict.getByRole('button', { name: 'Cancel' }).click();
   await go('Cancel');
   const rows = page.locator('.project.entry');
   assert.equal(await rows.count(), 2);
   assert.match(await rows.first().innerText(), /Two/);
+  // A refresh can finish after the user starts typing in an old week.
+  // Keep the draft through loading, failure and a retry of the same entry.
+  await page.getByText('One', { exact: true }).click();
+  const draft = dialog.locator('textarea');
+  await draft.fill('Unsubmitted note');
+  await update({});
+  assert.equal(await draft.inputValue(), 'Unsubmitted note');
+  await reply('history', Error('History unavailable'));
+  assert.equal(await draft.inputValue(), 'Unsubmitted note');
+  await update({});
+  await reply('history', historicalRows);
+  assert.equal(await draft.inputValue(), 'Unsubmitted note');
+  // Once the refreshed week confirms a conflicting edit, close the stale form.
+  await update({});
+  await reply('history', [{ ...historicalRows[0], end: past + 120000, note: 'Changed elsewhere' }]);
+  await gone(dialog);
+  await see('Changed elsewhere');
+  assert.deepEqual(await pending('actions'), []);
+
   await go('Today');
   console.log('Command ordering and stale history passed');
 
