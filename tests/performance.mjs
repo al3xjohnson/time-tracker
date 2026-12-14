@@ -1,4 +1,4 @@
-import { tempHome, openDesktop, click, clean } from './desktop-fixture.mjs';
+import { tempHome, openDesktop, click, clean, captureFailure } from './desktop-fixture.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createRequire } from 'node:module';
 import { appendFile } from 'node:fs/promises';
@@ -144,6 +144,9 @@ try {
   } finally {
     query.close();
   }
+} catch (err) {
+  await captureFailure('performance', app, err);
+  throw err;
 } finally {
   await clean(home, app);
 }
