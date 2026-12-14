@@ -227,18 +227,23 @@ export class Tracker {
         case 'save': {
           const old = a.id ? get('SELECT * FROM sessions WHERE id=?', a.id) : undefined;
           if (a.id && !old) throw Error('Session no longer exists.');
+          // Save & stop and ordinary Stop both take time from the store.
+          // The renderer's clock can be slightly ahead of this process.
+          if (a.end === 'now' && (old?.end !== null || old.projectId !== a.projectId))
+            throw Error('This timer is no longer running.');
+          const finish = a.end === 'now' ? t : a.end;
           if (project(a.projectId).archived && old?.projectId !== a.projectId)
             throw Error('Restore that project first.');
-          if (a.start > t || (a.end !== null && a.end > t)) throw Error('Times cannot be in the future.');
-          if (a.end !== null && a.end <= a.start) throw Error('The end must be after the start.');
-          if (a.end === null && (old?.end !== null || old.projectId !== a.projectId))
+          if (a.start > t || (finish !== null && finish > t)) throw Error('Times cannot be in the future.');
+          if (finish !== null && finish <= a.start) throw Error('The end must be after the start.');
+          if (finish === null && (old?.end !== null || old.projectId !== a.projectId))
             throw Error('Use Start to open a timer.');
           if (
             get(
               'SELECT id FROM sessions WHERE projectId=? AND id<>? AND start<? AND (end IS NULL OR end>?)',
               a.projectId,
               a.id ?? 0,
-              a.end ?? Number.MAX_SAFE_INTEGER,
+              finish ?? Number.MAX_SAFE_INTEGER,
               a.start,
             )
           )
@@ -248,7 +253,7 @@ export class Tracker {
               'UPDATE sessions SET projectId=?,start=?,end=?,note=? WHERE id=?',
               a.projectId,
               a.start,
-              a.end,
+              finish,
               a.note,
               a.id,
             );
@@ -257,7 +262,7 @@ export class Tracker {
               'INSERT INTO sessions(projectId,start,end,note) VALUES(?,?,?,?)',
               a.projectId,
               a.start,
-              a.end,
+              finish,
               a.note,
             );
           break;

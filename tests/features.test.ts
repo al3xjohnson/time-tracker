@@ -236,3 +236,28 @@ test('update transport rejects HTTP errors, empty and oversized manifests and st
   assert.ok(requests[0].endsWith('/time-tracker/releases/latest/download/tandem-update.json'));
   assert.ok(requests.at(-1)?.endsWith('/time-tracker/releases/download/v1.0.0/Tandem-Setup.exe'));
 });
+
+test('save and stop uses the store clock, rejects stale requests and keeps manual future times invalid', (t) => {
+  let now = 10000;
+  const db = new Tracker(':memory:', () => now);
+  t.after(() => db.close());
+  db.apply({ ...create, start: true });
+  now = 12000;
+  const edit = { kind: 'save', id: 1, projectId: 1, start: 9000, note: 'edited\nnote', end: 'now' } as const;
+  assert.throws(() => db.apply({ ...edit, end: now + 1 }), /future/);
+  assert.throws(() => db.apply({ ...edit, id: undefined }), /no longer running/);
+  assert.equal(db.snapshot().entries[0].end, null);
+  assert.deepEqual(
+    { ...db.apply(edit).entries[0] },
+    {
+      id: 1,
+      projectId: 1,
+      start: 9000,
+      note: edit.note,
+      end: now,
+    },
+  );
+  now += 5000;
+  assert.throws(() => db.apply(edit), /no longer running/);
+  assert.equal(db.snapshot().entries[0].end, 12000);
+});

@@ -284,7 +284,7 @@ function SessionEditor({
       return ms;
     }
     const begin = read('start', start),
-      finish = end === null ? (stop ? Date.now() : null) : read('end', end);
+      finish = end === null ? (stop ? 'now' : null) : read('end', end);
     if (!Number.isFinite(begin) || Number.isNaN(finish)) {
       setError('Choose a valid local time.');
       return;

@@ -110,7 +110,7 @@ export const schema = z.discriminatedUnion('kind', [
     id: id.optional(),
     projectId: id,
     start: instant,
-    end: instant.nullable(),
+    end: z.union([instant, z.literal('now')]).nullable(),
     note: z.string().trim().max(500),
   }),
   z.strictObject({ kind: z.literal('delete'), id }),

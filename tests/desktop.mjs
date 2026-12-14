@@ -41,8 +41,27 @@ async function open() {
 }
 const snap = async (name, w = page) => {
   await w.mouse.move(5, 5);
-  await w.waitForTimeout(100);
-  await w.screenshot({ path: join(captures, name + '.png'), scale: 'css' });
+  // Capture the native window surface once it is visible. A renderer can
+  // attach before the window has actually been presented on Intel Macs.
+  await w.waitForFunction(() => !document.hidden && document.fonts.status === 'loaded');
+  const win = await app.browserWindow(w);
+  let timer;
+  try {
+    const png = await Promise.race([
+      win.evaluate(async (win) => {
+        const shot = await win.capturePage();
+        if (shot.isEmpty()) throw Error('Empty window capture');
+        return shot.toPNG({ scaleFactor: 1 }).toString('base64');
+      }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error('Window capture timed out: ' + name)), 4800);
+      }),
+    ]);
+    await writeFile(join(captures, name + '.png'), Buffer.from(png, 'base64'));
+  } finally {
+    clearTimeout(timer);
+    await win.dispose();
+  }
 };
 const button = (name, w = page) => w.getByRole('button', { name, exact: true });
 const click = (name, w = page) => button(name, w).click();
@@ -79,7 +98,11 @@ const waitForState = async (select, expected) => {
     await page.waitForTimeout(40);
     actual = select(await data());
   }
-  assert.equal(actual, expected);
+  assert.equal(
+    actual,
+    expected,
+    'Unexpected state. Alerts: ' + (await page.getByRole('alert').allTextContents()).join(' '),
+  );
 };
 const count = (n) => waitForState((s) => s.entries.filter((e) => e.end === null).length, n);
 const make = async (name, start = false) => {
@@ -313,6 +336,25 @@ try {
   await page.getByLabel('Note (optional)').fill('Manual session');
   await page.locator('form button[type=submit]').click();
   await wait('Manual session');
+  await page.getByText('Manual session').click();
+  await page.locator('input[name=end]').fill(day + 'T12:00:00');
+  await click('Save');
+  await page.getByText('02:00:00', { exact: true }).waitFor();
+  await click('Reports');
+  await click('Day');
+  const totals = () => page.locator('.reporthead .stat strong').allTextContents();
+  await page.locator('.reporthead').waitFor();
+  assert.deepEqual(await totals(), ['02:00:00', '02:00:00']);
+  await click('History');
+  await page.getByText('Manual session').click();
+  await page.locator('input[name=start]').fill(day + 'T11:30:00');
+  await click('Save');
+  await page.getByText('00:30:00', { exact: true }).waitFor();
+  await click('Reports');
+  await page.locator('.reporthead').waitFor();
+  assert.deepEqual(await totals(), ['00:30:00', '00:30:00']);
+  console.log('Past session edited from 1h 45m to 2h to 30m with exact report totals.');
+  await click('History');
   await page.getByText('Manual session').click();
   await click('Delete');
   await click('Delete');
