@@ -4,13 +4,15 @@
 
 Track several projects at once on Windows or Mac. Clockstitch keeps your time entries and backups on this computer. You can work offline without an account or a separate database installation.
 
+**First Clockstitch release.** Version 0.5.0 installs separately from 0.4.0. It starts with new local storage and an independent update feed. [Transfer projects and time entries using CSV](docs/guide.md#moving-from-040). Earlier settings, backups and connector configurations stay with the earlier installation.
+
 ### Tracking time
 
 - Move between Timers, Time entries, Projects and Reports from the top of the window. Find your history under **Time entries → List**, or use **Timeline** to see overlapping work.
-- Open the mini timer from the system tray or menu bar. Select a project name to edit it. The chevron and Escape hide the panel while your timers continue.
+- Open the mini timer from the system tray or menu bar. Select a project name to edit it. The panel opens when its contents are ready. The chevron and Escape hide it while your timers continue.
 - Click the pencil by a running timer to write a note. Keep your draft when a timer stops elsewhere or a shortcut opens another view.
 - Use **Add time** to enter hours, such as `1.5` or `1:30`. Choose the start time, change the day or add a note when needed. Edit existing durations in hours and minutes or adjust exact times.
-- Choose an entry when short blocks crowd together on the timeline. Undo a recent deletion while the project is active and the data is unchanged.
+- Choose an entry when short blocks crowd together on the timeline. Cancel a deletion to keep your draft. Undo a recent deletion while the project is active and the data is unchanged.
 - Week arrows move seven days. Click the range to pick a week. Turn on **Settings → Start weeks on Sunday** to change the default Monday start in Reports and local connector summaries.
 
 ### Desktop and accessibility
@@ -19,11 +21,12 @@ Track several projects at once on Windows or Mac. Clockstitch keeps your time en
 - Restore window position and size, launch hidden at login when enabled, and review running timers after a long lock or sleep.
 - Use clearer keyboard focus, zoom commands, improved contrast and local time formats. The project list adapts to narrow windows.
 - The mini timer loads on first use. Windows Setup offers an optional desktop shortcut and remembers when you remove it.
+- Clockstitch waits for you to unlock the computer before asking about time tracked during sleep. Windows gives pending backups up to eight seconds to finish on exit.
 
 ### Data and updates
 
 - Preview a backup before restoring. Delete individual manual and safety copies with confirmation. Automatic copies follow retention rules.
-- Restore and CSV import keep safety copies. Invalid backup contents, incompatible databases and invalid CSV records are rejected before replacement.
+- CSV preserves entries that started and stopped in the same millisecond. Import skips matching running timers and records other exported timers as finished entries. Restore and CSV import keep safety copies. Invalid backup contents, incompatible databases and invalid CSV records are rejected before replacement.
 - Choose **Settings → Open data folder** to find your files. Clockstitch stores your data in SQLite under Local App Data on Windows and Application Support on macOS.
-- Follow installer download progress in Settings. Slow downloads can continue while data is arriving. Future update notices require a signed validity period, and platform-specific installer hashes are verified.
+- If your version is current, update checks keep working after the signed download window closes. An expired download prompts you to check again. Follow installer download progress in Settings. Slow downloads can continue while data is arriving. Future update notices require a signed validity period, and platform-specific installer hashes are verified.
 - Local connector requests expire even after sleep. Changes and CSV transfers require approval. Integration setup lives in **Settings → Integrations**.

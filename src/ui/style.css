@@ -890,7 +890,7 @@
     font-weight: 800;
   }
   .navitem .active-count {
-    color: var(--good);
+    color: light-dark(#06694d, var(--good));
     background: color-mix(in srgb, var(--good) 11%, var(--panel));
     display: inline-flex;
     align-items: center;

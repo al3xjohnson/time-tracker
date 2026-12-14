@@ -24,6 +24,7 @@ import {
   Brand,
   api,
   compact,
+  loadWeek,
   useClock,
   running,
   live,
@@ -35,12 +36,23 @@ import { ConfirmStart, EditorDialog, RequestDialog } from './Dialogs';
 function Navigation({ ui }: { ui: UI }) {
   const [backupWarning, setBackupWarning] = useState('');
   useEffect(() => {
-    const off = api.onBackup((status) => setBackupWarning(status.warning));
+    let pending = true;
+    const off = api.onBackup((status) => {
+      pending = false;
+      setBackupWarning(status.warning);
+    });
     void api
       .backup({ kind: 'list' })
-      .then((reply) => setBackupWarning(reply.status?.warning ?? reply.error ?? ''))
-      .catch(() => setBackupWarning('Check backups'));
-    return off;
+      .then((reply) => {
+        if (pending) setBackupWarning(reply.status?.warning ?? reply.error ?? '');
+      })
+      .catch(() => {
+        if (pending) setBackupWarning('Check backups');
+      });
+    return () => {
+      pending = false;
+      off();
+    };
   }, []);
   const count = running(ui.state).length;
   const attention = [backupWarning, ui.update?.latest && 'Update available'].filter(Boolean).join(' · ');
@@ -100,6 +112,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     return off;
   }, []);
   const [page, setPage] = useState<Page>('timers');
+  const [login, setLogin] = useState(!!setup.login);
+  const [csv, setCsv] = useState({ busy: false, failed: false, message: '' });
   const [preferencesVisit, visitPreferences] = useState(0);
   const [weekly, setWeekly] = useState(false);
   const [past, setPast] = useState<number | null>(null);
@@ -110,9 +124,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     (!past ||
       (page === 'reports' && weekly && weekStart(past, sundayStart) === weekStart(Date.now(), sundayStart)) ||
       page === 'projects');
-  const now = useClock(
-      !!state.pending || (visibleClock && state.settings.seconds && running(state).length > 0),
-    ),
+  const now = useClock(!!state.pending || (visibleClock && running(state).length > 0)),
     today = dayStart(now);
   const date = past ?? today;
   const week = weekStart(date, sundayStart);
@@ -127,10 +139,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   useEffect(() => {
     if (!needsHistory) return;
     let active = true;
-    void api
-      .history(week, revision)
-      .then((entries) => {
-        if (active) setHistory({ week, revision, entries });
+    void loadWeek(week, revision)
+      .then((loaded) => {
+        if (active) setHistory({ week, ...loaded });
       })
       .catch(() => {
         if (active) setHistory({ week, revision, entries: [], failed: true });
@@ -164,6 +175,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [error, setError] = useState('');
   const [message, notify] = useState('');
   const [undo, setUndo] = useState<{ entry: Entry; revision: number }>();
+  const stopping = useRef<number | null>(null);
   const submitting = useRef<number | null>(null);
   useEffect(() => {
     let current = initial;
@@ -188,8 +200,10 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         if (needsHistory && (!currentHistory || selected?.failed)) return current;
         const fresh = displayed.entries.find((e) => e.id === current.entry!.id);
         if (!fresh) return null;
-        if (current.entry.end === null && fresh.end !== null)
+        if (current.entry.end === null && fresh.end !== null) {
+          if (stopping.current === fresh.id) return current;
           return { ...current, entry: fresh, externallyStopped: true };
+        }
         if (fresh.end !== current.entry.end) return null;
       }
       if (current?.kind === 'stopAll' || current?.kind === 'delete') return null;
@@ -267,6 +281,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     // Suppress duplicate clicks only while showing the same revision.
     if (submitting.current === revision) return false;
     submitting.current = revision;
+    const stopId = a.kind === 'save' && a.end === 'now' ? a.id : undefined;
+    if (stopId) stopping.current = stopId;
     setError('');
     try {
       const r = await api.dispatch(revision, a);
@@ -315,6 +331,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       return false;
     } finally {
       if (submitting.current === revision) submitting.current = null;
+      if (stopId && stopping.current === stopId) stopping.current = null;
     }
   }
   async function act(a: Action) {
@@ -355,6 +372,10 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
             : 'refreshing',
     now,
     setup,
+    login,
+    setLogin,
+    csv,
+    setCsv,
     page,
     date,
     setDate: (n) => setPast(n === today ? null : n),
@@ -373,7 +394,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         e.altKey ||
         editor ||
         conflict ||
-        state.pending
+        state.pending ||
+        document.querySelector('dialog[open]')
       )
         return;
       if (e.key === 'Escape' && compact) {

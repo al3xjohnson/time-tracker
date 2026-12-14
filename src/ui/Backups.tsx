@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   DatabaseBackup,
@@ -10,7 +10,7 @@ import {
   TriangleAlert,
   Trash2,
 } from 'lucide-react';
-import type { BackupItem, BackupKind, BackupStatus, BackupTask, RestorePreview } from '../model';
+import type { BackupKind, BackupStatus, BackupTask, RestorePreview } from '../model';
 import { api, Heading, running, type UI } from './shared';
 import { Dialog } from './Dialogs';
 
@@ -36,7 +36,7 @@ const size = (bytes: number) =>
 export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
   const [status, setStatus] = useState<BackupStatus>({ items: [], warning: '' });
   const [loaded, setLoaded] = useState(false);
-  const [remove, setRemove] = useState<BackupItem | null>(null);
+  const sequence = useRef(0);
   const [preview, setPreview] = useState<RestorePreview | null>(null);
   const [resume, setResume] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -45,31 +45,32 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
   const active = running(ui.state).length;
   const latest = status.items.find((i) => i.kind === 'auto');
   useEffect(() => {
-    let mounted = true;
     const refresh = () => {
+      const request = ++sequence.current;
       void api
         .backup({ kind: 'list' })
         .then((reply) => {
-          if (mounted) {
+          if (request === sequence.current) {
             setStatus(reply.status ?? { items: [], warning: reply.error || 'Cannot read backups.' });
             setLoaded(true);
           }
         })
         .catch(() => {
-          if (mounted) {
+          if (request === sequence.current) {
             setStatus({ items: [], warning: 'Cannot read backups. Reopen this page to retry.' });
             setLoaded(true);
           }
         });
     };
     const off = api.onBackup((status) => {
+      sequence.current++;
       setStatus(status);
       setLoaded(true);
     });
     refresh();
     window.addEventListener('focus', refresh);
     return () => {
-      mounted = false;
+      sequence.current++;
       off();
       window.removeEventListener('focus', refresh);
     };
@@ -80,10 +81,16 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
     setNotice('');
     setError('');
     try {
+      const request = sequence.current;
       const result = await api.backup(task);
-      if (result.status) setStatus(result.status);
+      if (result.status && request === sequence.current) {
+        sequence.current++;
+        setStatus(result.status);
+      } else if (result.status && task.kind !== 'list') {
+        // A focus refresh or a pushed warning landed while the operation was running.
+        setStatus((previous) => ({ ...previous, items: result.status!.items }));
+      }
       if (task.kind === 'restore') setPreview(null);
-      if (task.kind === 'delete') setRemove(null);
       if (result.error) {
         setError(result.error);
         return;
@@ -92,13 +99,12 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
         setPreview(result.preview);
         setResume(false);
       }
-      if (task.kind === 'delete') setNotice('Backup deleted.');
+      if (task.kind === 'delete' && result.status) setNotice('Backup deleted.');
       if (task.kind === 'create') setNotice('Backup saved on this computer.');
       if (result.restored)
         setNotice('Backup restored. Choose the new “Before restore” copy to undo this change.');
     } catch {
       setPreview(null);
-      setRemove(null);
       setError('Could not reach Clockstitch. Reopen the app and check your backups.');
     } finally {
       setBusy(false);
@@ -199,7 +205,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
                 className="iconbutton danger"
                 title={'Delete ' + labels[item.kind] + ' backup ' + when(item.created)}
                 disabled={busy}
-                onClick={() => setRemove(item)}
+                onClick={() => run({ kind: 'delete', file: item.file })}
               >
                 <Trash2 />
               </button>
@@ -207,33 +213,6 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
           </div>
         );
       })}
-      {remove && (
-        <Dialog
-          title="Delete this backup?"
-          close={() => {
-            if (!busy) setRemove(null);
-          }}
-        >
-          <p className="dialogcopy">
-            {labels[remove.kind]} · {when(remove.created)}
-          </p>
-          <p>
-            This permanently deletes the backup file. Your current projects and time entries stay in place.
-          </p>
-          <div className="right">
-            <button className="ghost" disabled={busy} data-initial onClick={() => setRemove(null)}>
-              Cancel
-            </button>
-            <button
-              className="primary destructive"
-              disabled={busy}
-              onClick={() => run({ kind: 'delete', file: remove.file })}
-            >
-              Delete backup
-            </button>
-          </div>
-        </Dialog>
-      )}
       {preview && (
         <Dialog
           title="Restore this backup?"

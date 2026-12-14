@@ -2,14 +2,13 @@
 // Update hashes, paths and linkage together after reviewing a bottle update.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, copyFile, writeFile, symlink, chmod } from 'node:fs/promises';
+import { mkdir, copyFile, writeFile, symlink, chmod, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 if (process.platform !== 'darwin' || process.arch !== 'arm64') throw Error('Requires Apple silicon macOS.');
 const root = resolve('.cache/tools'),
   bin = join(root, 'bin');
-await mkdir(root, { recursive: true });
-await mkdir(bin);
+await mkdir(bin, { recursive: true });
 const bottles = [
   ['makensis', '02605964f5fb05003331867c10cf89dbfa0bf4eeeca7ee397787a4d8084837ac'],
   ['sevenzip', 'fa89c774500f79f27c4d50c5808f5c71b35343100781a0bceb8229c1f5097398'],
@@ -37,10 +36,12 @@ for (const [name, checksum] of bottles) {
   if (createHash('sha256').update(body).digest('hex') !== checksum)
     throw Error('Checksum mismatch for ' + name);
   const archive = join(root, checksum + '.tar.gz');
+  await rm(archive, { force: true });
   await writeFile(archive, body, { flag: 'wx' });
   execFileSync('tar', ['-xzf', archive, '-C', root]);
   console.log('Verified', name);
 }
+for (const name of ['7zz', 'makensis']) await rm(join(bin, name), { force: true });
 await symlink('../sevenzip/26.06_1/libexec/7zz', join(bin, '7zz'));
 await symlink('../makensis/3.13/bin/makensis', join(bin, 'makensis'));
 for (const path of [
@@ -50,6 +51,7 @@ for (const path of [
   'osslsigncode/2.16/bin/osslsigncode',
 ]) {
   const file = join(bin, path.split('/').at(-1));
+  await rm(file, { force: true });
   await copyFile(join(root, path), file);
   await chmod(file, 0o755);
   const args = [];

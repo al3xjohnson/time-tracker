@@ -62,6 +62,14 @@ async function verify(desktopShortcut = true) {
       "(New-Object -ComObject WScript.Shell).CreateShortcut('" + path.replaceAll("'", "''") + "').TargetPath",
     );
     assert.equal(target.toLowerCase(), exe.toLowerCase());
+    // Verify Setup itself, before opening the application can repair the link.
+    const appId = shell(
+      "$link=Get-Item -LiteralPath '" +
+        path.replaceAll("'", "''") +
+        "';" +
+        "(New-Object -ComObject Shell.Application).Namespace($link.DirectoryName).ParseName($link.Name).ExtendedProperty('System.AppUserModel.ID')",
+    );
+    assert.equal(appId, 'app.clockstitch.timetracker', path);
   }
   const bytes = await readFile(exe);
   assert.equal(bytes.readUInt16LE(bytes.readUInt32LE(60) + 4), process.arch === 'arm64' ? 0xaa64 : 0x8664);

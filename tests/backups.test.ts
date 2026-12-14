@@ -48,6 +48,26 @@ function fixture(t: TestContext) {
   return { b, store, svc, state, dir, file, auto, act, project, clock, advance };
 }
 
+test('post-write verification rejects a valid SQLite file whose rows changed after hashing', (t) => {
+  const { b, project, store } = fixture(t);
+  project('Original');
+  const read = Tracker.readData;
+  // Simulate a well-formed but inconsistent copy. The stored header hash and quick_check still pass.
+  t.mock.method(
+    Tracker,
+    'readData',
+    (db: DatabaseSync) => {
+      const rows = read(db);
+      db.exec("UPDATE projects SET name='Unexpected change'");
+      return rows;
+    },
+    { times: 1 },
+  );
+  assert.throws(() => b.create('manual'), /intact/);
+  assert.deepEqual(readdirSync(b.folder), []);
+  assert.equal(store.snapshot().projects[0].name, 'Original');
+});
+
 test('automatic snapshots include committed WAL data and suppress idle duplicates across launches', (t) => {
   const { b, auto, state, project, advance, act, dir, store, clock } = fixture(t);
   assert.equal(auto(), false);

@@ -38,6 +38,7 @@ import {
   span,
   duration,
   clock,
+  dateLabel,
   Tile,
   api,
 } from './shared';
@@ -291,9 +292,10 @@ export function Day({ ui }: { ui: UI }) {
               }}
             >
               <span className="cut">
-                {new Date(e.start).toLocaleTimeString()} · {e.note || 'Time entry'}
+                {dayStart(e.start) !== date && dateLabel(e.start, true) + ' '}
+                {clock(e.start, state.settings.seconds)} · {e.note || 'Time entry'}
               </span>
-              {e.end === null ? 'Running' : duration(e.end - e.start)}
+              {e.end === null ? 'Running' : duration(e.end - e.start, state.settings.seconds)}
             </button>
           ))}
         </Dialog>
@@ -322,6 +324,7 @@ export function Day({ ui }: { ui: UI }) {
                 {lanes.get(p.id)?.map(({ left, right, items }) => {
                   const e = items[0];
                   const multiple = items.length > 1;
+                  const elapsed = span(Math.min(until, e.end ?? now) - Math.max(date, e.start));
                   const title =
                     p.name +
                     ' · ' +
@@ -332,7 +335,7 @@ export function Day({ ui }: { ui: UI }) {
                     <button
                       key={e.id}
                       title={title}
-                      aria-label={title}
+                      aria-label={multiple ? title : title + ' · ' + elapsed}
                       className={
                         'block ' +
                         (items.some((e) => e.end === null) ? 'current ' : '') +
@@ -345,11 +348,7 @@ export function Day({ ui }: { ui: UI }) {
                           : ui.open({ kind: 'session', date, entry: e })
                       }
                     >
-                      {multiple ? (
-                        <b>{items.length}</b>
-                      ) : (
-                        <span>{span(Math.min(until, e.end ?? now) - Math.max(date, e.start))}</span>
-                      )}
+                      {multiple ? <b>{items.length}</b> : <span>{elapsed}</span>}
                     </button>
                   );
                 })}
@@ -481,22 +480,22 @@ function Switch({
   );
 }
 export function Settings({ ui }: { ui: UI }) {
-  const [login, setLogin] = useState(!!ui.setup.login);
+  const {
+    login,
+    setLogin,
+    csv: { busy, failed, message },
+    setCsv,
+  } = ui;
   const [loginError, setLoginError] = useState('');
   const [folderError, setFolderError] = useState(false);
   const [backups, setBackups] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
-  const [failed, setFailed] = useState(false);
   async function transfer(op: 'import' | 'export') {
-    setBusy(true);
-    setFailed(false);
-    setMessage('');
+    setCsv({ busy: true, failed: false, message: '' });
+    let result = { busy: false, failed: false, message: '' };
     try {
       const { counts, error } = await api.transfer(op);
       if (error) {
-        setFailed(true);
-        setMessage(error);
+        result = { ...result, failed: true, message: error };
       } else if (counts) {
         const { projects, sessions, skipped } = counts;
         const total =
@@ -513,16 +512,14 @@ export function Settings({ ui }: { ui: UI }) {
             : projects || sessions
               ? 'Imported ' + total + '.'
               : 'No new projects or entries.';
-        setMessage(
+        result.message =
           summary +
-            (skipped ? ' ' + skipped + ' ' + (skipped === 1 ? 'duplicate' : 'duplicates') + ' skipped.' : ''),
-        );
+          (skipped ? ' ' + skipped + ' ' + (skipped === 1 ? 'duplicate' : 'duplicates') + ' skipped.' : '');
       }
     } catch {
-      setFailed(true);
-      setMessage('Could not complete CSV transfer.');
+      result = { ...result, failed: true, message: 'Could not complete CSV transfer.' };
     } finally {
-      setBusy(false);
+      setCsv(result);
     }
   }
   if (backups) return <BackupSettings ui={ui} back={() => setBackups(false)} />;

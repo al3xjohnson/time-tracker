@@ -25,7 +25,6 @@ function readManifest(bytes: Buffer, keys: string[], now: number): Release {
     !Number.isSafeInteger(issued) ||
     !Number.isSafeInteger(expires) ||
     issued > now + 300000 ||
-    expires <= now ||
     expires <= issued ||
     expires - issued > 90 * day ||
     typeof proof !== 'string' ||
@@ -125,13 +124,18 @@ export class Updates {
       download: get = download,
     } = this.options;
     if (action === 'check') {
+      if (this.release && this.release.expires <= clock()) this.release = undefined;
       this.send('checking');
       try {
         const chunks: Uint8Array[] = [];
         await get(releases + '/latest/download/clockstitch-update.json', 65536, async (bytes) => {
           chunks.push(bytes);
         });
-        const next = readManifest(Buffer.concat(chunks), publicKeys, clock());
+        const now = clock();
+        const next = readManifest(Buffer.concat(chunks), publicKeys, now);
+        // An authenticated, already installed version cannot trigger a download.
+        if (next.expires <= now && newer(next.version, current))
+          return this.send('error', 'Update information expired. Check for updates again.');
         if (
           !this.release ||
           newer(next.version, this.release.version) ||
@@ -186,7 +190,10 @@ export class Updates {
       }
       if (digest.digest('hex') !== (windows ? release.windows : release.mac))
         throw Error('Checksum mismatch');
-      if (release.expires <= clock()) throw Error('Update information expired.');
+      if (release.expires <= clock()) {
+        this.release = undefined;
+        throw Error('Update information expired. Check for updates again.');
+      }
       await install(path);
       return this.send('opened');
     } catch (error) {
@@ -194,7 +201,7 @@ export class Updates {
       return this.send(
         'error',
         error instanceof Error &&
-          /^(Download timed out|Download unavailable|Unexpected download size|Checksum mismatch|Empty response)/.test(
+          /^(Download timed out|Download unavailable|Unexpected download size|Checksum mismatch|Empty response|Update information expired)/.test(
             error.message,
           )
           ? error.message + ' Your installed version is unchanged.'

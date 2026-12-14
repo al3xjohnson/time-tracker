@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { awayHandler } from '../src/away';
+
+test('background wakes preserve the whole locked interval until both states clear', async () => {
+  let now = 0;
+  const prompts: number[] = [];
+  const event = awayHandler(
+    async (since) => {
+      prompts.push(since);
+    },
+    () => now,
+  );
+  await event('resume');
+  await event('lock-screen');
+  now += 10 * 60000;
+  await event('suspend');
+  now += 20 * 60000;
+  await event('resume');
+  await event('resume');
+  assert.deepEqual(prompts, []);
+  await event('unlock-screen');
+  await event('unlock-screen');
+  assert.deepEqual(prompts, [0]);
+  await event('suspend');
+  await event('lock-screen');
+  now += 31 * 60000;
+  await event('unlock-screen');
+  assert.deepEqual(prompts, [0]);
+  await event('resume');
+  assert.deepEqual(prompts, [0, 30 * 60000]);
+});
+
+test('short sleeps and reentrant prompts are suppressed, including after dialog failure', async () => {
+  let now = 0,
+    count = 0;
+  let release!: () => void;
+  const event = awayHandler(
+    async () => {
+      count++;
+      if (count === 1)
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      else if (count === 2) throw Error('dialog closed');
+    },
+    () => now,
+  );
+  await event('suspend');
+  now += 100;
+  await event('resume');
+  assert.equal(count, 0);
+  const cycle = async () => {
+    await event('lock-screen');
+    now += 31 * 60000;
+    await event('unlock-screen');
+  };
+  const first = cycle();
+  await Promise.resolve();
+  await cycle();
+  assert.equal(count, 1);
+  release();
+  await first;
+  await assert.rejects(cycle(), /dialog closed/);
+  await cycle();
+  assert.equal(count, 3);
+});

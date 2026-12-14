@@ -251,8 +251,7 @@ export class Backups {
       } finally {
         copy.close();
       }
-      const verified = readBackupHeader(temporary);
-      verified.db.close();
+      const verified = readBackup(temporary);
       if (verified.checksum !== checksum) throw Error('Backup verification failed.');
       const fd = openSync(temporary, 'r+');
       try {

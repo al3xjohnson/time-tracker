@@ -112,6 +112,30 @@ test('CSV round trips projects, Unicode, multiline notes, quoting and active sna
   assert.throws(() => input.prepare(dir), /64 MB/);
   assert.ok(exportCSV(data, Date.now()).includes('Résumé'));
 });
+test('instant stops and just-started timers round-trip without fabricating time', (t) => {
+  const source = new Tracker(':memory:', () => 5000);
+  const dest = new Tracker(':memory:');
+  t.after(() => {
+    source.close();
+    dest.close();
+  });
+  source.apply({ ...create, start: true });
+  source.apply({ kind: 'stop', id: 1 });
+  source.apply({ ...create, name: 'Beta', start: true });
+  const data = source.snapshot();
+  const text = exportCSV(data, 5000);
+  assert.equal(planImport(text, data, 5000).skipped, 2);
+  const plan = planImport(text, dest.snapshot(), 5000);
+  assert.deepEqual(
+    plan.entries.map((e) => e.end - e.start),
+    [0, 0],
+  );
+  dest.append(plan);
+  assert.equal(planImport(text, dest.snapshot(), 5000).skipped, 2);
+  assert.ok(dest.snapshot().entries.every((e) => e.start === 5000 && e.end === 5000));
+  assert.throws(() => planImport(text, dest.snapshot(), 4999), /Invalid CSV/);
+});
+
 test('CSV import rejects malformed, overlapping or future data and rolls back partial writes', (t) => {
   const db = new Tracker(':memory:');
   t.after(() => db.close());
@@ -437,5 +461,64 @@ test('CSV text round-trips without a spreadsheet formula prefix', () => {
     }
   } finally {
     store.close();
+  }
+});
+
+test('a manifest expiring during download clears the offer and removes the installer', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-expiry-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  let now = Date.now();
+  const bytes = Buffer.from('dummy');
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const payload = JSON.stringify({ version: '1.0.0', windows: hash, mac: hash });
+  const proof = validity(payload, privateKey, now);
+  const manifest = JSON.stringify({
+    payload,
+    signature: sign(null, Buffer.from(payload), privateKey).toString('base64'),
+    ...proof,
+  });
+  const updates = new Updates({
+    current: '0.5.0',
+    windows: true,
+    publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
+    temp: dir,
+    clock: () => now,
+    change: () => {},
+    install: async () => assert.fail('Expired installer opened'),
+    download: async (url, _, consume) => {
+      if (url.endsWith('.json')) return consume(Buffer.from(manifest));
+      await consume(bytes);
+      now = proof.expires;
+    },
+  });
+  assert.equal((await updates.run('check')).stage, 'available');
+  const result = await updates.run('install');
+  assert.match(result.error!, /Update information expired/);
+  assert.equal(result.latest, undefined);
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test('A quiet release cycle does not invalidate an authenticated current version', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const payload = JSON.stringify({ version: '0.5.0', mac: 'a'.repeat(64), windows: 'b'.repeat(64) });
+  const signature = sign(null, Buffer.from(payload), privateKey).toString('base64');
+  const dates = validity(payload, privateKey, Date.now() - 100 * 86400000);
+  for (const current of ['0.5.0', '0.6.0', '0.4.0']) {
+    let fields = dates;
+    const updates = new Updates({
+      current,
+      publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
+      temp: tmpdir(),
+      windows: false,
+      change: () => {},
+      install: async () => assert.fail('Unexpected installation'),
+      download: async (_url, _limit, consume) =>
+        consume(Buffer.from(JSON.stringify({ payload, signature, ...fields }))),
+    });
+    assert.equal((await updates.run('check')).stage, current === '0.4.0' ? 'error' : 'current');
+    assert.equal((await updates.run('install')).latest, undefined);
+    fields = { ...dates, expires: dates.expires + 1 };
+    assert.equal((await updates.run('check')).stage, 'error');
   }
 });

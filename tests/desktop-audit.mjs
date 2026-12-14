@@ -106,6 +106,14 @@ try {
   await p.evaluate(async () =>
     window.clockstitch.dispatch((await window.clockstitch.get()).revision, { kind: 'stop', id: 1 }),
   );
+  const stoppedNote = p.getByRole('dialog', { name: 'Timer stopped' }).getByRole('textbox');
+  await stoppedNote.waitFor();
+  await p
+    .getByRole('dialog', { name: 'Timer stopped' })
+    .getByRole('alert')
+    .filter({ hasText: /while you were editing/ })
+    .waitFor();
+  assert.ok(await stoppedNote.evaluate((el) => document.activeElement === el));
   await go('Save note');
   await p.getByRole('dialog').waitFor({ state: 'detached' });
   assert.equal((await getState(p)).entries[0].note, 'Keep this draft1');
@@ -124,9 +132,30 @@ try {
     await mini.waitForFunction(() => !document.hidden && document.querySelector('.quickrows'), undefined, {
       timeout: 5000,
     });
+    await app.evaluate(() => globalThis.firstPaint);
     return mini;
   };
+  await app.evaluate(({ app }) => {
+    globalThis.miniEvents = [];
+    app.on('browser-window-created', (_, w) => {
+      w.prependOnceListener('ready-to-show', () => globalThis.miniEvents.push('ready'));
+      globalThis.firstPaint = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error('Mini window never became visible')), 5000);
+        w.once('show', () => {
+          clearTimeout(timer);
+          globalThis.miniEvents.push('show');
+          resolve();
+        });
+      });
+    });
+  });
+  const firstMini = await showMini();
+  const order = () => app.evaluate(() => globalThis.miniEvents);
+  const handle = await app.browserWindow(firstMini);
+  await Promise.all([firstMini.waitForEvent('close'), handle.evaluate((w) => w.destroy())]);
+  await handle.dispose();
   const mini = await showMini();
+  assert.deepEqual(await order(), ['ready', 'show', 'ready', 'show']);
   await audit('Mini timer', mini);
   await mini.getByTitle('Edit Studio', { exact: true }).click();
   await p.getByRole('dialog', { name: 'Edit project' }).waitFor();
@@ -157,6 +186,10 @@ try {
   await go('Timeline');
   const pair = p.getByRole('button', { name: 'Studio · 2 time entries' });
   await pair.click();
+  const beforeShortcut = await getState(p);
+  assert.equal(beforeShortcut.settings.shortcuts, true);
+  await p.keyboard.press('1');
+  assert.equal((await getState(p)).revision, beforeShortcut.revision);
   await p
     .getByRole('dialog', { name: 'Choose a time entry' })
     .getByText(/Keep this draft1/)
@@ -216,6 +249,84 @@ try {
       process.platform === 'win32' ? 'opened Clockstitch-Setup.exe' : 'opened Clockstitch.dmg',
     ),
   );
+  // An old week that failed in the list needs its own fetch in Add time.
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('history');
+    let reads = 0;
+    ipcMain.handle('history', (_, week) => {
+      if (!reads++) throw Error('Transient history error');
+      return [{ id: 1001, projectId: 1, start: week, end: week + 7 * 86400000, note: '' }];
+    });
+  });
+  await go('Time entries');
+  for (let n = 0; n < 16; n++) {
+    await p.getByTitle('Previous day').click();
+    if (await p.locator('.history-status').innerText()) break;
+  }
+  await p.getByText(/Could not load this week/).waitFor();
+  await go('Add time');
+  await p.getByRole('dialog', { name: 'Add time' }).getByRole('combobox').selectOption('1');
+  await p.getByLabel('Hours', { exact: true }).fill('1');
+  await p.getByText(/No free time fits/).waitFor();
+  await go('Cancel');
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('history');
+    globalThis.reads = 0;
+    ipcMain.handle('history', () => {
+      if (++globalThis.reads === 1) throw Error('History changed');
+      return [];
+    });
+  });
+  for (let n = 0; n < 7; n++) await p.getByTitle('Previous day').click();
+  await p.getByText('No entries this day').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.reads), 2);
+  // Keep the real renderer and preload. Stub startup and delayed replies without changing OS login items.
+  const setup = await p.evaluate(() => window.clockstitch.setup());
+  await app.evaluate(({ ipcMain }, setup) => {
+    for (const channel of ['setup', 'login', 'transfer', 'backup']) ipcMain.removeHandler(channel);
+    ipcMain.handle('setup', () => ({ ...setup, installed: true, login: false }));
+    ipcMain.handle('login', (_, on) => on);
+    ipcMain.handle(
+      'transfer',
+      () =>
+        new Promise((resolve) => {
+          globalThis.finishTransfer = () => resolve({ counts: { projects: 1, sessions: 2, skipped: 0 } });
+        }),
+    );
+    ipcMain.handle(
+      'backup',
+      (event) =>
+        new Promise((resolve) => {
+          globalThis.finishList = () => resolve({ status: { items: [], warning: '' } });
+          event.sender.send('backups', { items: [], warning: 'Newer backup warning' });
+        }),
+    );
+  }, setup);
+  await p.reload();
+  const warning = p.getByTitle(/Settings · Newer backup warning/);
+  await warning.waitFor();
+  await app.evaluate(() => globalThis.finishList());
+  await go('Settings');
+  const login = p.getByRole('switch', { name: 'Open at login' });
+  await login.click();
+  await p.getByRole('switch', { name: 'Open at login', checked: true }).waitFor();
+  await go('Import CSV');
+  await go('Timers');
+  await go('Settings');
+  assert.ok(await login.isChecked());
+  assert.ok(await p.getByRole('button', { name: 'Import CSV', exact: true }).isDisabled());
+  await go('Timers');
+  await app.evaluate(() => globalThis.finishTransfer());
+  await go('Settings');
+  await p.getByText('Imported 1 project and 2 entries.').waitFor();
+  await go('Manage backups');
+  await p.getByText('Newer backup warning').waitFor();
+  await app.evaluate(() => globalThis.finishList());
+  await p.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  assert.ok(await p.getByText('Newer backup warning').isVisible());
+  assert.ok(await warning.isVisible());
   const win = await app.browserWindow(p);
   await win.evaluate((w) => w.loadURL('about:blank'));
   await assert.rejects(

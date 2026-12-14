@@ -152,9 +152,9 @@ These 35 captures use the desktop renderer with example projects and a fixed clo
 
 [![Restore a backup](restore.png)](restore.png)
 
-### Delete a backup
+### Resume timers from a backup
 
-[![Delete a backup](delete-backup.png)](delete-backup.png)
+[![Resume timers from a backup](restore-running.png)](restore-running.png)
 
 ## Refresh the gallery
 

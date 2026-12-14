@@ -85,8 +85,11 @@ test(
     assert.deepEqual((await send(JSON.stringify(message) + '\n')).result, { running: [] });
     for (const op of ['import', 'export'])
       assert.match((await send(JSON.stringify({ ...message, input: { op } }) + '\n')).error, /unavailable/);
-    assert.equal(await send('x'.repeat(4097)), null);
-    assert.equal(await send('ø'.repeat(2100)), null);
+    for (const payload of ['x'.repeat(4097), 'ø'.repeat(2100)]) {
+      const start = performance.now();
+      assert.equal(await send(payload), null);
+      assert.ok(performance.now() - start < 1000, 'Oversized input must close before the idle timeout');
+    }
     const socket = createConnection(address);
     socket.write(JSON.stringify({ ...message, input: { op: 'create', name: 'Discard' } }) + '\n');
     for (let i = 0; i < 200 && !svc.snapshot().pending; i++) await wait(10);

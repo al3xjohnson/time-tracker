@@ -2,6 +2,14 @@
 
 [Back to Clockstitch](../README.md) · [Release notes](../CHANGELOG.md) · [Screenshots](../screenshots/README.md)
 
+## Moving from 0.4.0
+
+Clockstitch 0.5.0 is a fresh installation. The earlier updater will not offer it.
+
+1. Stop your timers in the earlier app and export a CSV. Keep the original files until you have checked your data.
+2. Install Clockstitch manually, then choose **Settings → Import CSV**. Check your projects and time entries.
+3. Review your preferences, create a new backup and reconnect any clients through **Settings → Integrations**. Earlier backups and connector configurations are incompatible with this release.
+
 ## Local backups and restore
 
 Open **Settings → Manage backups**. Clockstitch saves your work immediately in SQLite. It checks for changes at launch, every 30 seconds while running and when you quit. While a timer is active, it also makes an hourly backup. Backups require no account, network or background service. Each computer has its own history.
@@ -20,7 +28,7 @@ Clockstitch verifies the backup again and saves a **Before restore** copy of you
 
 ## Move projects and entries with CSV
 
-**Settings → Export CSV** saves all projects, including archived and empty ones, and their time entries. It includes notes. Running timers export through the time of export. New CSV and manual entries need a positive duration. Use a full backup to preserve instantaneous stops. The file uses UTF-8, quoted fields and UTC timestamps. Protect it like a backup.
+**Settings → Export CSV** saves all projects, including archived and empty ones, and their time entries. It includes notes. Running timers export through the time of export. Exports preserve instant stops and timers started in the same millisecond as the export. Keep the `Running` column to import zero-length snapshots. Manually added entries need a positive duration. The file uses UTF-8, quoted fields and UTC timestamps. Protect it like a backup.
 
 **Settings → Import CSV** lets you pick a file up to 64 MB and review counts before merging. Clockstitch matches projects by name, preserves existing settings, skips duplicate entries and imports sessions as stopped. It rejects invalid dates, future entries and conflicts within a project. A failed import leaves the history intact. To undo a merge, open **Manage backups** and restore the **Before import** copy. Use a full backup to move preferences and active timers.
 

@@ -100,6 +100,7 @@ try {
   await take('adjust-time');
   await go('Delete');
   await take('delete-time');
+  await p.keyboard.press('Escape');
   await close();
   await go('Timeline');
   await show('day');
@@ -135,9 +136,8 @@ try {
   await take('backups');
   await p.locator('.backup-entry button').first().click();
   await take('restore');
-  await close();
-  await p.locator('.backup-entry .danger').first().click();
-  await take('delete-backup');
+  await p.getByLabel('Keep running and count the time since this backup').check();
+  await take('restore-running');
   await close();
   await go('Settings');
   await go('Integrations');

@@ -498,13 +498,27 @@ try {
   console.log('Past session edited from 1h 45m to 2h to 30m with exact report totals.');
   await click('Time entries');
   await page.getByText('Manual session').click();
+  const confirmDelete = page.getByRole('dialog', { name: 'Delete time entry?' });
+  const draftNote = page.getByLabel('Note (optional)');
+  await draftNote.fill('Unsaved note');
+  await click('Adjust times');
+  const exactStart = page.locator('input[name=start]');
+  await exactStart.fill(day + 'T11:20:00');
+  for (const cancel of ['Cancel', 'Escape']) {
+    await click('Delete');
+    if (cancel === 'Cancel') await click('Cancel', confirmDelete);
+    else await page.keyboard.press('Escape');
+    assert.equal(await draftNote.inputValue(), 'Unsaved note');
+    assert.ok((await exactStart.inputValue()).startsWith(day + 'T11:20'));
+  }
   await click('Delete');
-  await click('Delete');
+  await click('Delete', confirmDelete);
   await wait('No entries this day');
+  await page.waitForFunction(() => document.activeElement === document.querySelector('main h1'));
   await click('Undo');
   await page.getByText('Manual session').click();
   await click('Delete');
-  await click('Delete');
+  await click('Delete', confirmDelete);
   await wait('No entries this day');
   await click('Add time');
   const hours = page.getByLabel('Hours', { exact: true }),
@@ -537,7 +551,7 @@ try {
   await click('Adjust times');
   assert.equal(await page.locator('input[name=start]').inputValue(), initialStart);
   await click('Delete');
-  await click('Delete');
+  await click('Delete', confirmDelete);
   await wait('No entries this day');
   console.log(
     'Duration entry, decimal hours, longer and shorter edits, fixed start and exact time controls OK',
@@ -553,8 +567,19 @@ try {
   await page.getByTitle('Edit Admin time entry', { exact: true }).first().click();
   const note = 'First line\nSecond line';
   await page.getByLabel('Note (optional)').fill(note);
+  await page.evaluate(() => {
+    window.stopNotices = 0;
+    new MutationObserver((mutations) => {
+      for (const m of mutations)
+        for (const el of m.addedNodes)
+          if (el instanceof HTMLDialogElement && el.getAttribute('aria-label') === 'Timer stopped')
+            window.stopNotices++;
+    }).observe(document.body, { subtree: true, childList: true });
+  });
   await click('Save & stop');
   await count(0);
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.stopNotices), 0);
   assert.ok((await data()).entries.some((e) => e.note === note && e.end !== null));
   console.log('Onboarding, week navigation, Projects controls and save while stopping OK');
   console.log('Switch, pin, archive, restore, manual entry and delete OK');
@@ -574,11 +599,30 @@ try {
   assert.ok(manual);
   await click('Back up now');
   const removeBackup = page.getByRole('button', { name: /^Delete Manual backup/ }).first();
+  // Only stub the native response. The real main process owns the file lookup and decision.
+  await app.evaluate(({ dialog, BrowserWindow }) => {
+    const original = dialog.showMessageBox;
+    globalThis.deletions = [];
+    dialog.showMessageBox = async (owner, options) => {
+      globalThis.deletions.push({
+        parent: BrowserWindow.getAllWindows().includes(owner) && owner.webContents.getURL().endsWith('#main'),
+        ...options,
+      });
+      if (globalThis.deletions.length === 1) return { response: 0 };
+      dialog.showMessageBox = original;
+      return { response: 1 };
+    };
+  });
   await removeBackup.click();
-  await click('Cancel');
+  await page.waitForFunction(() => !document.querySelector('.backup-entry .danger')?.disabled);
+  const [prompt] = await app.evaluate(() => globalThis.deletions);
+  assert.ok(prompt.parent);
+  assert.match(prompt.detail, /Clockstitch-\d+-manual-.*\.sqlite/);
+  assert.equal(prompt.message, 'Delete this backup?');
+  assert.equal(prompt.defaultId, 0);
+  assert.equal(prompt.cancelId, 0);
   assert.equal((await backupItems()).filter((item) => item.kind === 'manual').length, 2);
   await removeBackup.click();
-  await click('Delete backup');
   await wait('Backup deleted.');
   assert.equal((await backupItems()).filter((item) => item.kind === 'manual').length, 1);
   assert.equal(await page.getByRole('button', { name: /^Delete Automatic/ }).count(), 0);
@@ -652,6 +696,20 @@ try {
   await click('Settings');
   await click('Manage backups');
   await page.getByRole('heading', { name: 'Local backups' }).waitFor();
+  // Distinguish a navigation request or a click on the interactive desktop from a failed refresh.
+  await page.evaluate(() => {
+    window.backupNavigation = [];
+    const onClick = (event) => {
+      const target = event.target.closest('.navitem');
+      if (target) window.backupNavigation.push('navigation click ' + target.getAttribute('aria-label'));
+    };
+    document.addEventListener('click', onClick, true);
+    const off = window.clockstitch.onShow((page) => window.backupNavigation.push('show ' + page));
+    window.stopNavigationTrace = () => {
+      off();
+      document.removeEventListener('click', onClick, true);
+    };
+  });
   await page
     .waitForFunction(
       (old) => {
@@ -666,12 +724,14 @@ try {
     .catch(async (err) => {
       console.error(
         'Periodic check',
+        await page.evaluate(() => window.backupNavigation),
         previous,
         (await backupItems()).map((i) => i.file),
         await page.locator('main').innerText(),
       );
       throw err;
     });
+  await page.evaluate(() => window.stopNavigationTrace());
   const latest = (await backupItems()).find((item) => item.kind === 'auto');
   assert.notEqual(latest.file, previous);
   const latestRow = page

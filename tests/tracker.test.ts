@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -259,4 +260,16 @@ test('Updates and creation agree on ASCII case, Unicode names, future starts and
   assert.equal(db.apply(rename).projects[0].name, 'NEW');
   assert.throws(() => db.apply({ ...rename, id: 2, name: 'new' }), /already in use/);
   assert.throws(() => db.apply(create('NeW')), /already in use/);
+});
+
+test('SQLite lock waiting is already configured when the schema version is read', (t) => {
+  const prepare = DatabaseSync.prototype.prepare;
+  let observed;
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (this: DatabaseSync, sql: string) {
+    if (sql === 'PRAGMA user_version') observed = prepare.call(this, 'PRAGMA busy_timeout').get()?.timeout;
+    return prepare.call(this, sql);
+  });
+  const store = new Tracker(':memory:');
+  store.close();
+  assert.equal(observed, 2000);
 });

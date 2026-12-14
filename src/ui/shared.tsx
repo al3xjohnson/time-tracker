@@ -45,6 +45,16 @@ declare global {
   }
 }
 export const api = window.clockstitch;
+export async function loadWeek(week: number, revision: number) {
+  try {
+    return { revision, entries: await api.history(week, revision) };
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes('History changed')) throw error;
+    // A concurrent timer change won the race. Tag the retry with its own revision.
+    const latest = await api.get();
+    return { revision: latest.revision, entries: await api.history(week, latest.revision) };
+  }
+}
 export const compact = location.hash === '#tray';
 export const pages = {
   timers: ['Timers', Timer],
@@ -69,6 +79,10 @@ export type UI = {
   state: State;
   now: number;
   setup: Setup;
+  login: boolean;
+  setLogin: (enabled: boolean) => void;
+  csv: { busy: boolean; failed: boolean; message: string };
+  setCsv: (result: UI['csv']) => void;
   historyStatus?: 'error' | 'loading' | 'refreshing';
   theme: Theme;
   setTheme: (theme: Theme) => void;
@@ -95,11 +109,13 @@ export const style = (color: number) =>
   ({ '--light': colors[color][1], '--dark': colors[color][2] }) as CSSProperties;
 import { duration, span, local } from '../time-format';
 export { duration, span, local } from '../time-format';
-let clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-window.addEventListener('focus', () => {
-  clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const preciseClock = new Intl.DateTimeFormat(undefined, {
+  hour: 'numeric',
+  minute: '2-digit',
+  second: '2-digit',
 });
-export const clock = (ms: number) => clockFormat.format(ms);
+export const clock = (ms: number, seconds = false) => (seconds ? preciseClock : clockFormat).format(ms);
 export const dateLabel = (t: number, short = false) =>
   new Date(t).toLocaleDateString(undefined, {
     weekday: short ? 'short' : 'long',
@@ -233,7 +249,10 @@ function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number 
     rows.push(
       <button
         key={start}
-        aria-label={rangeTitle(start)}
+        aria-label={
+          rangeTitle(start) +
+          (start === weekStart(today, sundayStart) ? ', today is ' + dateLabel(today, true) : '')
+        }
         aria-pressed={start === first}
         disabled={start > today}
         className="weekrow"

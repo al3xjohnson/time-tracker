@@ -3,6 +3,8 @@
 import { openDesktop, tempHome, clean } from './desktop-fixture.mjs';
 import { mkdtemp, mkdir, readFile, readdir, rename, rm } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
+import { homedir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 
@@ -15,7 +17,12 @@ const oldBundle = resolve(process.argv[2]),
 await mkdir('.cache', { recursive: true });
 const root = await mkdtemp(resolve('.cache/check-upgrade-'));
 const installed = join(root, 'Applications', 'Clockstitch.app');
-const data = await tempHome();
+// Only a disposable CI user may exercise the actual default profile.
+const useProfile = process.env.RUNNER_ENVIRONMENT === 'github-hosted';
+const data = useProfile
+  ? join(homedir(), 'Library', 'Application Support', 'Clockstitch Time Tracker')
+  : await tempHome();
+if (useProfile && existsSync(data)) throw Error('Refusing to test over an existing Mac profile.');
 let app, page;
 async function launch(bundle) {
   console.log('Copying and verifying', bundle);
@@ -28,7 +35,10 @@ async function launch(bundle) {
     { encoding: 'utf8' },
   ).trim();
   assert.equal(bundleId, 'app.clockstitch.timetracker');
-  ({ app, main: page } = await openDesktop(data, join(installed, 'Contents/MacOS/Clockstitch')));
+  ({ app, main: page } = await openDesktop(data, join(installed, 'Contents/MacOS/Clockstitch'), {
+    useProfile,
+  }));
+  assert.ok(existsSync(join(data, 'clockstitch.sqlite')));
   console.log('Opened Clockstitch', await app.evaluate(({ app }) => app.getVersion()));
 }
 async function replace(name) {
@@ -77,8 +87,13 @@ try {
   await replace('first-install.app');
   assert.deepEqual(await state(), prior);
   for (const [name, bytes] of saved) assert.deepEqual(await readFile(join(folder, name)), bytes);
-  console.log('Upgrade and reinstall retained both timers, historical note, settings and all backup bytes.');
+  console.log(
+    oldBundle === newBundle ? 'Same-version replacement' : 'Upgrade',
+    'and reinstall retained both timers, historical note, settings and all backup bytes.',
+    useProfile ? 'Default profile verified.' : 'Temporary profile.',
+  );
 } finally {
-  await clean(data, app);
+  if (useProfile) await app?.close();
+  else await clean(data, app);
   await rm(root, { recursive: true, force: true, maxRetries: 3 });
 }

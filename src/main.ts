@@ -1,3 +1,4 @@
+import { awayHandler } from './away';
 import { profileDir, databasePath } from './profile';
 import {
   app,
@@ -77,6 +78,12 @@ let backups: BackupClient;
 let backupTimer: ReturnType<typeof setInterval> | undefined;
 let quitting = false;
 let miniBlurredAt = 0;
+let miniReady = false;
+let miniRequested = false;
+function hideMini() {
+  miniRequested = false;
+  if (mini && !mini.isDestroyed()) mini.hide();
+}
 const themeColor = () => (nativeTheme.shouldUseDarkColors ? '#131722' : '#f6f7fb');
 const boundsFile = join(dir, 'window-state.json');
 function loadMainBounds() {
@@ -215,7 +222,7 @@ async function checkHelper() {
 }
 function showMain(view?: string) {
   if (!main || main.isDestroyed()) return;
-  mini?.hide();
+  hideMini();
   if (main.isMinimized()) main.restore();
   main.show();
   main.focus();
@@ -226,12 +233,33 @@ function showMini(fromTray = false) {
     showMain();
     return;
   }
-  if (mini?.isVisible()) {
-    mini.hide();
+  if (mini && !mini.isDestroyed() && (miniRequested || mini.isVisible())) {
+    hideMini();
     return;
   }
   if (fromTray && Date.now() - miniBlurredAt < 250) return;
-  mini ??= windowFor(true);
+  if (!mini || mini.isDestroyed()) {
+    miniReady = false;
+    const panel = windowFor(true);
+    mini = panel;
+    panel.once('closed', () => {
+      if (mini === panel) {
+        mini = undefined;
+        miniRequested = false;
+      }
+    });
+    panel.once('ready-to-show', () => {
+      if (quitting || mini !== panel || panel.isDestroyed()) return;
+      miniReady = true;
+      if (!miniRequested) return;
+      miniRequested = false;
+      showMini();
+    });
+  }
+  if (!miniReady) {
+    miniRequested = true;
+    return;
+  }
   const rect = tray.getBounds();
   const point = rect.width
     ? { x: rect.x + Math.round(rect.width / 2), y: rect.y + Math.round(rect.height / 2) }
@@ -406,14 +434,42 @@ async function checkBackups() {
   if ((status || error) && !quitting && !main.isDestroyed())
     main.webContents.send('backups', error ? { items: status?.items ?? [], warning: error } : status);
 }
+let confirmingDelete = false;
 async function handleBackup(task: BackupTask): Promise<BackupReply> {
   try {
     switch (task.kind) {
       case 'list':
       case 'create':
         return await backups.run({ kind: task.kind });
-      case 'delete':
-        return await backups.run({ kind: 'delete', file: task.file });
+      case 'delete': {
+        if (confirmingDelete) throw Error('Finish the current deletion first.');
+        confirmingDelete = true;
+        try {
+          const { status, error } = await backups.run({ kind: 'list' });
+          if (error) return { error };
+          const item = status?.items.find((row) => row.file === task.file);
+          if (!item || item.kind === 'auto') throw Error('Choose a manual or safety backup.');
+          const labels = { manual: 'Manual', safety: 'Before restore', import: 'Before import' };
+          const { response } = await dialog.showMessageBox(main, {
+            type: 'warning',
+            message: 'Delete this backup?',
+            detail:
+              labels[item.kind] +
+              ' · ' +
+              new Date(item.created).toLocaleString() +
+              '\n' +
+              item.file +
+              '\n\nThis permanently deletes the backup file. Your current projects and time entries stay in place.',
+            buttons: ['Cancel', 'Delete backup'],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          if (response !== 1 || quitting) return {};
+          return await backups.run({ kind: 'delete', file: item.file });
+        } finally {
+          confirmingDelete = false;
+        }
+      }
       case 'folder': {
         const result = await backups.run({ kind: 'folder' });
         if (result.error) return result;
@@ -766,7 +822,9 @@ function boot() {
   });
   ipcMain.on('hide', (e) => {
     trusted(e);
-    BrowserWindow.fromWebContents(e.sender)?.hide();
+    const window = BrowserWindow.fromWebContents(e.sender);
+    if (window === mini) hideMini();
+    else window?.hide();
   });
   ipcMain.on('quit', (e) => {
     trusted(e);
@@ -860,17 +918,12 @@ function boot() {
   };
   powerMonitor.on('shutdown', shutdown);
   // Keep counting by default. Never rewrite time in response to a power event.
-  let asleep: number | undefined;
-  const pause = () => {
-    asleep ??= Date.now();
-  };
-  const resume = async () => {
-    const from = asleep;
-    asleep = undefined;
-    if (quitting || !from || Date.now() - from < 30 * 60000 || service.snapshot().pending) return;
+  const power = awayHandler(async (from) => {
+    if (quitting || main.isDestroyed() || service.snapshot().pending) return;
     const active = service.snapshot().entries.filter((e) => e.end === null && e.start <= from);
     if (!active.length) return;
-    const result = await dialog.showMessageBox({
+    showMain();
+    const result = await dialog.showMessageBox(main, {
       type: 'question',
       message: 'Keep the time while you were away?',
       detail:
@@ -881,12 +934,15 @@ function boot() {
       defaultId: 0,
       cancelId: 0,
     });
-    if (result.response === 1) showMain('history');
+    if (!quitting && result.response === 1) showMain('history');
+  });
+  const trackPower = (event: Parameters<typeof power>[0]) => () => {
+    void power(event).catch(() => recordFailure('Unable to show the time review prompt'));
   };
-  powerMonitor.on('suspend', pause);
-  powerMonitor.on('lock-screen', pause);
-  powerMonitor.on('unlock-screen', resume);
-  powerMonitor.on('resume', resume);
+  powerMonitor.on('suspend', trackPower('suspend'));
+  powerMonitor.on('resume', trackPower('resume'));
+  powerMonitor.on('lock-screen', trackPower('lock-screen'));
+  powerMonitor.on('unlock-screen', trackPower('unlock-screen'));
   main.on('session-end', shutdown);
   app.on('activate', () => showMain());
 }
@@ -902,10 +958,13 @@ app.on('before-quit', (event) => {
   void Promise.race([
     backups.run({ kind: 'close' }).catch((e) => console.error(e)),
     new Promise<void>((resolve) => {
-      timer = setTimeout(() => {
-        void backups.terminate();
-        resolve();
-      }, 3000);
+      timer = setTimeout(
+        () => {
+          void backups.terminate();
+          resolve();
+        },
+        process.platform === 'win32' ? 8000 : 3000,
+      );
     }),
   ]).finally(() => {
     clearTimeout(timer);

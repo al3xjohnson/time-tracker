@@ -23,6 +23,8 @@ VIAddVersionKey "LegalCopyright" "Clockstitch contributors"
 !include "x64.nsh"
 !include "WordFunc.nsh"
 !include "payload.nsh"
+!include "Win\COM.nsh"
+!include "Win\Propkey.nsh"
 !define REMOVE_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClockstitchTimeTracker"
 !define MUI_ICON "mark.ico"
 !define MUI_UNICON "mark.ico"
@@ -34,7 +36,7 @@ VIAddVersionKey "LegalCopyright" "Clockstitch contributors"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Clockstitch is ready"
-!define MUI_FINISHPAGE_TEXT "You can open Clockstitch from the Start menu or your desktop. Manage local backups in Settings."
+!define MUI_FINISHPAGE_TEXT "You can open Clockstitch from the Start menu. Manage local backups in Settings."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\App\Clockstitch.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Open Clockstitch"
 !insertmacro MUI_PAGE_FINISH
@@ -92,6 +94,40 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; Create both shortcuts with the same identity as the running app, even before
+; first launch. The caller supplies the destination in $9 and checks IfErrors.
+Function CreateAppLink
+  ClearErrors
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ".r5"
+  StrCmp $5 0 0 failed
+  ${IShellLink::SetPath} $0 '("$INSTDIR\App\Clockstitch.exe").r5'
+  StrCmp $5 0 0 releaseLink
+  ${IShellLink::SetWorkingDirectory} $0 '("$INSTDIR\App").r5'
+  StrCmp $5 0 0 releaseLink
+  ${IUnknown::QueryInterface} $0 '("${IID_IPropertyStore}",.r1).r5'
+  StrCmp $5 0 0 releaseLink
+  System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r2'
+  System::Call '*(&w64 "app.clockstitch.timetracker")p.r4'
+  System::Call '*${SYSSTRUCT_PROPVARIANT}(${VT_LPWSTR},,r4)p.r3'
+  ${IPropertyStore::SetValue} $1 '($2,$3).r5'
+  System::Free $3
+  System::Free $4
+  System::Free $2
+  ${IUnknown::Release} $1 ""
+  StrCmp $5 0 0 releaseLink
+  ; Persist the shell link and its in-memory properties together.
+  ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1).r5'
+  StrCmp $5 0 0 releaseLink
+  ${IPersistFile::Save} $1 '("$9",1).r5'
+  ${IUnknown::Release} $1 ""
+  releaseLink:
+  ${IUnknown::Release} $0 ""
+  StrCmp $5 0 done
+  failed:
+    SetErrors
+  done:
+FunctionEnd
+
 Section "Clockstitch"
   SectionIn RO
   ; Use the same fixed path even if /D was passed on the command line.
@@ -140,7 +176,9 @@ Section "Clockstitch"
 
   ClearErrors
   SetOutPath "$INSTDIR\App"
-  CreateShortCut "$SMPROGRAMS\Clockstitch.lnk" "$INSTDIR\App\Clockstitch.exe"
+  StrCpy $9 "$SMPROGRAMS\Clockstitch.lnk"
+  Call CreateAppLink
+  IfErrors registrationFailed
 
   WriteRegStr HKCU "${REMOVE_KEY}" "DisplayName" "Clockstitch"
   WriteRegStr HKCU "${REMOVE_KEY}" "Publisher" "Clockstitch"
@@ -150,6 +188,7 @@ Section "Clockstitch"
   WriteRegStr HKCU "${REMOVE_KEY}" "UninstallString" '"$INSTDIR\App\Uninstall Clockstitch.exe"'
   WriteRegStr HKCU "${REMOVE_KEY}" "QuietUninstallString" '"$INSTDIR\App\Uninstall Clockstitch.exe" /S'
   WriteRegStr HKCU "${REMOVE_KEY}" "URLInfoAbout" "https://github.com/clockstitch/clockstitch"
+  IfErrors registrationFailed
   ${GetSize} "$INSTDIR\App" "/S=0K" $0 $1 $2
   WriteRegDWORD HKCU "${REMOVE_KEY}" "EstimatedSize" $0
   WriteRegDWORD HKCU "${REMOVE_KEY}" "NoModify" 1
@@ -174,7 +213,13 @@ Section "Clockstitch"
 SectionEnd
 
 Section "Create desktop shortcut" DesktopShortcut
-  CreateShortCut "$DESKTOP\Clockstitch.lnk" "$INSTDIR\App\Clockstitch.exe"
+  ClearErrors
+  StrCpy $9 "$DESKTOP\Clockstitch.lnk"
+  Call CreateAppLink
+  IfErrors 0 shortcutDone
+    MessageBox MB_ICONEXCLAMATION|MB_OK "Clockstitch is installed, but Windows could not create the desktop shortcut. Open Clockstitch from the Start menu." /SD IDOK
+    SetErrorLevel 1
+  shortcutDone:
 SectionEnd
 
 Function .onInit

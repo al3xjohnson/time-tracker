@@ -29,6 +29,7 @@ export class Tracker {
   ) {
     this.db = new DatabaseSync(file);
     try {
+      this.db.exec('PRAGMA busy_timeout=2000');
       const schemaVersion = Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
       if (schemaVersion > 1)
         throw Error(
@@ -36,7 +37,6 @@ export class Tracker {
         );
       this.db.exec(`
       PRAGMA foreign_keys=ON;
-      PRAGMA busy_timeout=2000;
       PRAGMA journal_mode=WAL;
       PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS projects(
@@ -261,12 +261,12 @@ export class Tracker {
           break;
         case 'delete': {
           if (!run('DELETE FROM sessions WHERE id=? AND end IS NOT NULL', a.id).changes)
-            throw Error('Stop the timer before deleting this session.');
+            throw Error('Stop the timer before deleting this time entry.');
           break;
         }
         case 'save': {
           const old = a.id ? get('SELECT * FROM sessions WHERE id=?', a.id) : undefined;
-          if (a.id && !old) throw Error('Session no longer exists.');
+          if (a.id && !old) throw Error('Time entry no longer exists.');
           // Save & stop and ordinary Stop both take time from the store.
           // The renderer's clock can be slightly ahead of this process.
           if (a.end === 'now' && (old?.end !== null || old.projectId !== a.projectId))
@@ -298,7 +298,7 @@ export class Tracker {
               endLimit,
             )
           )
-            throw Error('This project already has a session during that time.');
+            throw Error('This project already has a time entry during that time.');
           if (a.id)
             run(
               'UPDATE sessions SET projectId=?,start=?,end=?,note=? WHERE id=?',

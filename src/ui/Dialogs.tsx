@@ -11,6 +11,7 @@ import {
   symbols,
   symbolNames,
   local,
+  loadWeek,
   running,
   clock,
   dateLabel,
@@ -37,6 +38,10 @@ export function Dialog({
     return () => {
       el.close();
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+      queueMicrotask(() => {
+        if (document.activeElement === document.body && !document.querySelector('dialog[open]'))
+          document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
+      });
     };
   }, []);
   return (
@@ -45,6 +50,7 @@ export function Dialog({
       ref={ref}
       className={'panel ' + (warning ? 'warning' : '')}
       onCancel={(e) => {
+        e.stopPropagation();
         e.preventDefault();
         close();
       }}
@@ -280,15 +286,16 @@ function AddEntry({ ui, projectId, date, close, error }: Props & { projectId?: n
   const [submitted, setSubmitted] = useState(false);
   const { sundayStart } = ui.state.settings;
   const week = weekStart(day, sundayStart);
-  const past = week < (ui.state.since ?? -Infinity) && week !== weekStart(ui.date, sundayStart);
+  const past =
+    week < (ui.state.since ?? -Infinity) && (week !== weekStart(ui.date, sundayStart) || !!ui.historyStatus);
   const [older, setOlder] = useState<{ week: number; revision: number; entries?: Entry[] }>();
   const revision = ui.state.revision;
   useEffect(() => {
     if (!past) return;
     let current = true;
-    void window.clockstitch.history(week, revision).then(
-      (entries) => {
-        if (current) setOlder({ week, revision, entries });
+    void loadWeek(week, revision).then(
+      (loaded) => {
+        if (current) setOlder({ week, ...loaded });
       },
       () => {
         if (current) setOlder({ week, revision });
@@ -460,16 +467,17 @@ function SessionEditor({
 }: Props & { entry?: Entry; externallyStopped?: boolean; projectId?: number; date: number }) {
   const live = e?.end === null;
   const [draft, setDraft] = useState(e?.note ?? '');
+  const [deleteRevision, confirmDelete] = useState<number>();
   const stoppedDialog =
     externallyStopped && e ? (
-      <Dialog title="Timer stopped" close={close}>
-        <p>
+      <Dialog key="stopped" title="Timer stopped" close={close}>
+        <p role="alert">
           Your timer stopped while you were editing. Save your note to the finished entry? Its recorded times
           will stay unchanged.
         </p>
         <label>
           Note (optional)
-          <textarea value={draft} maxLength={500} onChange={(ev) => setDraft(ev.target.value)} />
+          <textarea data-initial value={draft} maxLength={500} onChange={(ev) => setDraft(ev.target.value)} />
         </label>
         <ErrorLine error={error} />
         <div className="right">
@@ -733,11 +741,7 @@ function SessionEditor({
         <ErrorLine error={localError || error} />
         <div className="toolbar">
           {e && e.end !== null && (
-            <button
-              type="button"
-              className="ghost danger"
-              onClick={() => ui.open({ kind: 'delete', id: e.id })}
-            >
+            <button type="button" className="ghost danger" onClick={() => confirmDelete(ui.state.revision)}>
               Delete
             </button>
           )}
@@ -756,6 +760,14 @@ function SessionEditor({
           </div>
         </div>
       </form>
+      {e && deleteRevision === ui.state.revision && (
+        <EditorDialog
+          editor={{ kind: 'delete', id: e.id }}
+          ui={ui}
+          close={() => confirmDelete(undefined)}
+          error={error}
+        />
+      )}
     </Dialog>
   );
 }

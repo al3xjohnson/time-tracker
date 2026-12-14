@@ -99,9 +99,13 @@ export function planImport(text: string, data: Data, now: number): ImportPlan {
       throw bad();
     const start = Date.parse(from),
       end = Date.parse(to);
-    if (!(start >= 0 && start < end && end <= now)) throw bad();
+    // The exported Running flag distinguishes timer snapshots (which can be
+    // instantaneous) from hand-entered intervals requiring a positive duration.
+    const flag = cell('running');
+    if (!/^[01]?$/.test(flag) || !(start >= 0 && start <= end && end <= now) || (start === end && !flag))
+      throw bad();
     const live = active.get(k);
-    if (cell('running') === '1' && live?.start === start && live.note === note) {
+    if (flag === '1' && live?.start === start && live.note === note) {
       plan.skipped++;
       continue;
     }
