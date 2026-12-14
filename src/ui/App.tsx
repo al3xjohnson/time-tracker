@@ -190,7 +190,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     today = dayStart(now);
   const date = past ?? today;
   const week = weekStart(date, sundayStart);
-  const needsHistory = week < (state.since ?? -Infinity) && ['reports', 'day', 'history'].includes(page);
+  const since = state.since ?? -Infinity;
+  const needsHistory = week < since && ['reports', 'day', 'history'].includes(page);
   const [history, setHistory] = useState<{
     week: number;
     revision: number;
@@ -222,13 +223,11 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
             ...state,
             entries: [
               ...state.entries,
-              ...selected.entries.filter(
-                (e) => projectIds.has(e.projectId) && (e.end ?? Infinity) < (state.since ?? Infinity),
-              ),
+              ...selected.entries.filter((e) => projectIds.has(e.projectId) && (e.end ?? Infinity) < since),
             ].sort((a, b) => b.start - a.start || b.id - a.id),
           }
         : state,
-    [state, selected, projectIds],
+    [state, selected, projectIds, since],
   );
   const [editor, setEditor] = useState<Editor | null>(null);
   const [conflict, setConflict] = useState<{ action: StartAction; name: string; revision: number } | null>(
@@ -258,9 +257,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   useEffect(() => {
     // A connector asking for permission must not discard an unsaved form.
     setEditor((current) => {
-      if (current?.kind === 'session' && current.entry) {
+      if (current?.kind === 'session') {
         if (needsHistory && (!currentHistory || selected?.failed)) return current;
-        const fresh = displayed.entries.find((e) => e.id === current.entry!.id);
+        const fresh = displayed.entries.find((e) => e.id === current.entry.id);
         if (!fresh) return null;
         if (current.entry.end === null && fresh.end !== null) {
           if (stopping.current === fresh.id) return current;
@@ -329,11 +328,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   function open(value: Editor) {
     setError('');
     notify('');
-    setEditor(
-      value.kind === 'session' && !value.entry && !ordered(state.projects).length
-        ? { kind: 'project' }
-        : value,
-    );
+    setEditor(value);
   }
   function close() {
     setEditor(null);
@@ -376,12 +371,10 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         ) {
           const count = undo?.revision === revision ? undo.count + 1 : 1;
           setUndo({ entry, revision: revision + 1, count });
-          // The undo notice only renders in Time entries, so acknowledge the delete elsewhere.
-          if (page !== 'day' && page !== 'history') notify('Time entry deleted');
         } else notify('Time entry deleted');
       }
       if (a.kind === 'undoAutomatic') notify('Automatic change undone');
-      if (a.kind === 'answer') {
+      if (a.kind === 'answer' && state.pending) {
         const messages = {
           start: 'Timer started',
           stop: 'Timer stopped',
@@ -393,7 +386,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           export: 'CSV export approved',
         };
         if (a.decision === 'deny') notify('Request denied');
-        else if (state.pending) notify(messages[state.pending.op]);
+        else notify(messages[state.pending.op]);
       }
       return true;
     } catch {
@@ -539,7 +532,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     </div>
   );
 }
-const root = createRoot(document.getElementById('root')!);
+export const root = createRoot(document.getElementById('root')!);
 Promise.all([
   api.get(),
   compact ? { theme: 'system' as const, path: '', mcp: '', helper: '', prompt: '' } : api.setup(),

@@ -1,0 +1,366 @@
+// Run the actual main entry point with deterministic platform callbacks. The
+// native Electron suites exercise the real window, worker and IPC boundaries.
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setImmediate as flush } from 'node:timers/promises';
+import { compileFunction } from 'node:vm';
+import { transformSync } from 'esbuild';
+import * as profiles from '../src/helper-profiles.ts';
+import * as assistantSetup from '../src/assistant-setup.ts';
+import * as installation from '../src/install-update.ts';
+import { InstallError, ManualInstallError } from '../src/updates.ts';
+import * as profile from '../src/profile.ts';
+import * as recovery from '../src/recovery.ts';
+import { Service } from '../src/service.ts';
+import { Tracker } from '../src/store.ts';
+import { awayHandler } from '../src/away.ts';
+
+const entry = resolve('src/main.ts');
+const load = createRequire(entry);
+const { code } = transformSync(readFileSync(entry, 'utf8'), {
+  loader: 'ts',
+  format: 'cjs',
+  target: 'node22',
+});
+const start = compileFunction(code, [
+  'require',
+  '__dirname',
+  'process',
+  'setTimeout',
+  'setInterval',
+  'clearTimeout',
+  'clearInterval',
+  'console',
+]);
+
+// Keep separate clocks for callbacks and wall time. A queued callback may
+// still arrive after its interval has been cleared or a window destroyed.
+function scheduler() {
+  const tasks = new Set();
+  function schedule(callback, ms) {
+    const timer = { ms, callback, unref() {} };
+    tasks.add(timer);
+    return timer;
+  }
+  function take(ms) {
+    const task = [...tasks].find((task) => task.ms === ms);
+    if (!task) throw Error('No timer scheduled at ' + ms + 'ms');
+    tasks.delete(task);
+    return task.callback;
+  }
+  return { schedule, take, clear: (task) => tasks.delete(task) };
+}
+
+export async function desktop(t, options = {}) {
+  const { platform = 'win32', locked = false, login = false, failure, shortcut } = options;
+  const home = mkdtempSync(join(tmpdir(), 'clockstitch-main-'));
+  const paths = { appData: home, temp: home };
+  const calls = { messages: [], errors: [], jobs: [], updates: [], launches: [], shortcuts: [], quits: 0 };
+  const windows = [];
+  const time = scheduler();
+  const handlers = new Map();
+  const clock = { now: Date.now() };
+  const process = {
+    platform,
+    argv: [],
+    resourcesPath: join(home, 'Resources'),
+    execPath: join(home, 'Clockstitch.exe'),
+    env: { LOCALAPPDATA: join(home, 'Local') },
+    umask() {},
+  };
+  const app = Object.assign(new EventEmitter(), {
+    isPackaged: true,
+    setName(name) {
+      this.name = name;
+    },
+    setAppUserModelId() {},
+    setPath(key, value) {
+      paths[key] = value;
+    },
+    getPath(key) {
+      return paths[key];
+    },
+    getVersion: () => '1.0.0',
+    getLoginItemSettings: () => ({ wasOpenedAtLogin: login, openAtLogin: login }),
+    requestSingleInstanceLock: () => !locked,
+    whenReady: () => Promise.resolve(),
+    relaunch(options) {
+      calls.relaunch = options;
+    },
+    exit(code) {
+      calls.exitCode = code;
+    },
+    quit() {
+      calls.quits++;
+    },
+  });
+  t.after(() => {
+    if (calls.exitCode === undefined) app.emit('will-quit');
+    rmSync(home, { recursive: true, force: true });
+  });
+  class BrowserWindow extends EventEmitter {
+    visible = false;
+    destroyed = false;
+    minimized = false;
+    webContents = Object.assign(new EventEmitter(), {
+      mainFrame: {},
+      send: (...args) => calls.messages.push(args),
+      setWindowOpenHandler(handler) {
+        this.open = handler;
+      },
+      session: {
+        setPermissionCheckHandler(handler) {
+          this.check = handler;
+        },
+        setPermissionRequestHandler(handler) {
+          this.request = handler;
+        },
+      },
+    });
+    constructor(config) {
+      super();
+      this.config = config;
+      windows.push(this);
+    }
+    isDestroyed() {
+      return this.destroyed;
+    }
+    isMinimized() {
+      return this.minimized;
+    }
+    isVisible() {
+      return this.visible;
+    }
+    isFullScreen() {
+      return false;
+    }
+    restore() {
+      this.minimized = false;
+    }
+    focus() {}
+    show() {
+      this.visible = true;
+    }
+    hide() {
+      this.visible = false;
+    }
+    loadURL(url) {
+      this.webContents.mainFrame.url = url;
+    }
+    setBounds(value) {
+      this.bounds = value;
+    }
+    setBackgroundColor(value) {
+      this.color = value;
+    }
+    setVisibleOnAllWorkspaces() {}
+    setAlwaysOnTop() {}
+  }
+  class Tray extends EventEmitter {
+    constructor(image) {
+      super();
+      calls.tray = this;
+      this.image = image;
+    }
+    setImage(value) {
+      this.image = value;
+    }
+    setToolTip(value) {
+      this.tip = value;
+    }
+    setTitle(value) {
+      this.title = value;
+    }
+    getBounds() {
+      return { width: 0 };
+    }
+    isDestroyed() {
+      return !!this.destroyed;
+    }
+    destroy() {
+      this.destroyed = true;
+    }
+  }
+  const dialog = {
+    showErrorBox: (...args) => calls.errors.push(args),
+    showOpenDialog: async () => ({ filePaths: ['input.csv'] }),
+    showSaveDialog: async () => ({ filePath: 'output.csv' }),
+    showMessageBox: async (_, options) => {
+      calls.prompt = options;
+      return { response: 1 };
+    },
+    showMessageBoxSync: (options) => {
+      calls.prompt = options;
+      return options.type === 'error' ? 1 : 0;
+    },
+    showOpenDialogSync: () => ['example.sqlite'],
+  };
+  const shell = {
+    openPath: async (path) => {
+      calls.launches.push(path);
+      return '';
+    },
+    readShortcutLink: () => ({ target: shortcut ?? process.execPath.toUpperCase() }),
+    writeShortcutLink: (...args) => calls.shortcuts.push(args),
+  };
+  const nativeTheme = new EventEmitter();
+  const powerMonitor = new EventEmitter();
+  const ipcMain = Object.assign(new EventEmitter(), { handle: (name, fn) => handlers.set(name, fn) });
+  const electron = {
+    app,
+    BrowserWindow,
+    dialog,
+    ipcMain,
+    nativeTheme,
+    powerMonitor,
+    shell,
+    Tray,
+    protocol: { registerSchemesAsPrivileged() {}, handle() {} },
+    Menu: {
+      buildFromTemplate: (menu) => menu,
+      setApplicationMenu(menu) {
+        calls.menu = menu;
+      },
+    },
+    nativeImage: { createFromPath: (path) => ({ path, setTemplateImage() {} }) },
+    screen: {
+      getCursorScreenPoint: () => ({ x: 780, y: 890 }),
+      getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1000, height: 900 } }),
+    },
+  };
+  class BackupClient {
+    constructor() {
+      calls.worker = this;
+    }
+    async run(job) {
+      calls.jobs.push(job.kind);
+      return this.reply?.(job) ?? {};
+    }
+    terminate() {
+      calls.terminated = true;
+    }
+  }
+  class LocalBridge {
+    constructor(_, service, error) {
+      calls.service = service;
+      calls.bridgeError = error;
+    }
+    sync(value) {
+      calls.enabled = value;
+    }
+    stop() {
+      calls.enabled = false;
+    }
+  }
+  class Updates {
+    constructor(options) {
+      calls.updater = options;
+    }
+    status() {
+      return { latest: '2.0.0' };
+    }
+    async run(op) {
+      calls.updates.push(op);
+      if (op === 'install') await calls.updater.install('verified.exe', '2.0.0', Date.now() + 60000);
+    }
+  }
+  class TestTracker extends Tracker {
+    constructor(file) {
+      if (failure === 'corrupt') throw Object.assign(Error('damaged'), { errcode: 26 });
+      super(file);
+    }
+    current() {
+      if (failure === 'snapshot') throw Error('Unable to read history');
+      return super.current();
+    }
+    close() {
+      calls.storeClosed = true;
+      super.close();
+    }
+  }
+  const modules = {
+    electron,
+    './profile': profile,
+    './helper-profiles': profiles,
+    './assistant-setup': assistantSetup,
+    '../skills/clockstitch/SKILL.md': readFileSync('skills/clockstitch/SKILL.md', 'utf8'),
+    './recovery': recovery,
+    './backup-client': { BackupClient },
+    './bridge': { LocalBridge },
+    './updates': { Updates, InstallError, ManualInstallError },
+    './install-update': installation,
+    'node:original-fs': load('node:fs'),
+    './store': { Tracker: TestTracker },
+    './service': {
+      Service: class extends Service {
+        constructor(...args) {
+          super(...args);
+          calls.transfer = args[3];
+        }
+      },
+    },
+    './away': { awayHandler: (review) => awayHandler(review, () => clock.now) },
+    'node:child_process': {
+      execFile(command, args, options, done) {
+        calls.helper = { command, args, options };
+        done(null, { stdout: JSON.stringify({ running: 'invalid' }) });
+      },
+    },
+  };
+  if (failure === 'corrupt') {
+    modules['./recovery'] = {
+      isDamagedDatabase: recovery.isDamagedDatabase,
+      recoverDatabase: (_, __, confirm) =>
+        confirm({ created: clock.now, data: { projects: [], entries: [] } }) !== 'cancel',
+    };
+  }
+  start(
+    (id) => modules[id] ?? load(id),
+    resolve('build'),
+    process,
+    time.schedule,
+    time.schedule,
+    time.clear,
+    time.clear,
+    { error: (error) => calls.errors.push(error) },
+  );
+  await flush();
+  const main = windows[0];
+  const invoke = (name, ...args) =>
+    handlers.get(name)({ sender: main.webContents, senderFrame: main.webContents.mainFrame }, ...args);
+  function menu(label) {
+    const item = calls.menu.flatMap((item) => item.submenu ?? []).find((item) => item.label === label);
+    item.click();
+  }
+  function act(action) {
+    const service = calls.service;
+    service.dispatch(service.snapshot().revision, action);
+  }
+  async function sleep() {
+    clock.now = Date.now();
+    powerMonitor.emit('suspend');
+    clock.now += 31 * 60000;
+    powerMonitor.emit('resume');
+    await flush();
+  }
+  return {
+    app,
+    calls,
+    dialog,
+    main,
+    windows,
+    paths,
+    time,
+    invoke,
+    menu,
+    act,
+    process,
+    sleep,
+    nativeTheme,
+    powerMonitor,
+    hasBounds: () => existsSync(join(paths.userData, 'window-state.json')),
+  };
+}

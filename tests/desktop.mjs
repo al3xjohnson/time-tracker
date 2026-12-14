@@ -1,5 +1,5 @@
 import { _electron as electron } from 'playwright';
-import { desktopWindows, captureFailure, actionTimeout } from './desktop-fixture.mjs';
+import { desktopWindows, captureFailure, actionTimeout, saveWindowCoverage } from './desktop-fixture.mjs';
 import { mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -420,9 +420,15 @@ try {
     assert.equal(await creating, true);
     assert.equal((await data()).projects.length, 5);
   }
-  const deniedWhileEditing = call('stop_timer', { projectId: 2 });
+  const deniedByButton = call('stop_timer', { projectId: 2 });
   await wait('Timer request');
   await click('Deny');
+  assert((await deniedByButton).isError);
+  assert.equal(await page.getByLabel('Project name').inputValue(), 'Unsaved project');
+  const deniedWhileEditing = call('stop_timer', { projectId: 2 });
+  await wait('Timer request');
+  await page.evaluate(() => window.clockstitch.show('tray'));
+  await page.keyboard.press('Escape');
   assert((await deniedWhileEditing).isError);
   assert.equal(await page.getByLabel('Project name').inputValue(), 'Unsaved project');
   await click('Cancel');
@@ -593,6 +599,7 @@ try {
   await client.close();
   client = null;
   console.log('Local helper, packaged configuration, MCP read, denial, approval and revocation OK');
+  await saveWindowCoverage(app);
   await app.close();
   app = null;
   await open();
@@ -868,6 +875,7 @@ try {
   await count(1);
   assert.equal((await data()).projects.length, 5);
   await tray.getByRole('button', { name: 'Stop Coverling' }).waitFor();
+  await saveWindowCoverage(app);
   await app.close();
   app = null;
   await open();
@@ -994,6 +1002,29 @@ try {
     },
     { input, output },
   );
+  await app.evaluate(({ dialog }) => {
+    const save = dialog.showSaveDialog;
+    const open = dialog.showOpenDialog;
+    dialog.showSaveDialog = async () => {
+      dialog.showSaveDialog = save;
+      return { canceled: true };
+    };
+    dialog.showOpenDialog = async () => {
+      dialog.showOpenDialog = open;
+      return { canceled: false, filePaths: [process.env.CLOCKSTITCH_DATA_DIR] };
+    };
+  });
+  const cancelled = call('export_csv');
+  await wait('File request');
+  await click('Allow once');
+  assert.deepEqual(JSON.parse((await cancelled).content[0].text), { canceled: true });
+  const invalid = call('import_csv');
+  await wait('File request');
+  await click('Allow once');
+  const refused = await invalid;
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0].text, /CSV transfer failed/);
+  assert.ok(!refused.content[0].text.includes(home));
   const csv = call('export_csv');
   await wait('File request');
   await click('Allow once');
@@ -1036,6 +1067,7 @@ try {
   await click('Check for updates');
   await page.getByText(/Could not verify the latest version/).waitFor();
   console.log('MCP and desktop project creation, live UI, CSV merge, export and invalid update rejection OK');
+  await saveWindowCoverage(app);
   const exited = app.waitForEvent('close', { timeout: 10000 });
   await click('Quit Clockstitch');
   await exited;

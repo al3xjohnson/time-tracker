@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { tempHome, clean, click, getState, actionTimeout } from './desktop-fixture.mjs';
+import { tempHome, clean, click, getState, actionTimeout, saveWindowCoverage } from './desktop-fixture.mjs';
 
 const home = await tempHome();
 let app;
@@ -161,6 +161,7 @@ try {
   const firstMini = await showMini();
   const order = () => app.evaluate(() => globalThis.miniEvents);
   const handle = await app.browserWindow(firstMini);
+  await saveWindowCoverage(app, 'tray');
   await Promise.all([firstMini.waitForEvent('close'), handle.evaluate((w) => w.destroy())]);
   await handle.dispose();
   const mini = await showMini();
@@ -354,6 +355,16 @@ try {
   await updateRow.getByRole('button', { name: 'Open releases' }).press('Enter');
   await p.setViewportSize(size);
   assert.ok((await calls()).includes('release page https://github.com/clockstitch/clockstitch/releases'));
+  await app.evaluate(({ shell, dialog }) => {
+    const open = shell.openExternal;
+    shell.openExternal = async () => {
+      shell.openExternal = open;
+      throw Error('Browser unavailable');
+    };
+    dialog.showErrorBox = (title) => globalThis.calls.push(title);
+  });
+  await p.evaluate(() => window.clockstitch.updates('releases'));
+  assert.ok((await calls()).includes('Could not open GitHub Releases'));
   // Hold the automatic download halfway through. Tracking must stay interactive.
   await app.evaluate(() => {
     globalThis.fetch = async (url) => {
@@ -583,6 +594,7 @@ try {
         }),
     );
   }, setup);
+  await saveWindowCoverage(app, 'main');
   await p.reload();
   const warning = p.getByTitle(/Settings · Newer backup warning/);
   await warning.waitFor();
@@ -609,6 +621,7 @@ try {
   assert.ok(await p.getByText('Newer backup warning').isVisible());
   assert.ok(await warning.isVisible());
   const win = await app.browserWindow(p);
+  await saveWindowCoverage(app);
   await win.evaluate((w) => w.loadURL('about:blank'));
   await assert.rejects(
     p.evaluate(() => window.clockstitch.get()),

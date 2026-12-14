@@ -333,7 +333,7 @@ export function Bot({ ui }: { ui: UI }) {
       for (let n = 2; used.has(projectKey(candidate)); n++) candidate = base + ' ' + n;
       return candidate;
     };
-    if (!name.trim() || name === suggestion(assistant || 'other')) setName(suggestion(next));
+    if (!name.trim() || (assistant && name === suggestion(assistant))) setName(suggestion(next));
     setAssistant(next);
   }
   const [opened, setOpened] = useState<string>();
@@ -430,10 +430,7 @@ export function Bot({ ui }: { ui: UI }) {
                 onSubmit={async (e) => {
                   e.preventDefault();
                   const chosen = name.trim();
-                  if (
-                    chosen &&
-                    (await ui.act({ kind: 'connect', name: chosen, assistant: assistant || 'other' }))
-                  ) {
+                  if (chosen && assistant && (await ui.act({ kind: 'connect', name: chosen, assistant }))) {
                     setOpened(chosen);
                     setName('');
                     setAssistant('');
