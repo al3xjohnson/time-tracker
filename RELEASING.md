@@ -32,26 +32,31 @@ Check the [workflow runs](https://github.com/clockstitch/clockstitch/actions/wor
 
 ### Approve a release on GitHub
 
-1. Update the version in both package files and add its changelog section. Merge through the normal PR checks.
-2. After **Clockstitch desktop** passes on `main`, open [Publish Clockstitch](https://github.com/clockstitch/clockstitch/actions/workflows/publish.yml). Only a version newer than every stable `vX.Y.Z` tag requests approval. Check the proposed version, tested commit, workflow and publishing scripts before approving.
-3. Choose **Review deployments**, select **release**, then **Approve and deploy**. Approve while both installer artifacts are available. The publisher rechecks the tested push, current head and tags, verifies the two downloads and signs the update. Check all five files on the resulting release.
+1. Open [Actions → Publish Clockstitch](https://github.com/clockstitch/clockstitch/actions/workflows/publish.yml) and click **Run workflow**. Keep **main**, select **Publish** and choose **patch**, **minor** or **major**. Start the run whenever the changes you want are on main.
+2. Review the proposed version and notes in the run summary. GitHub builds both installers from the selected main commit with the proposed version and runs the full desktop checks, including Windows x64 and ARM64 and both Mac architectures.
+3. Once the installers and their provenance pass verification, review the final notes, source and workflow. Choose **Review deployments → release → Approve and deploy**. Check the five files on the resulting GitHub release.
 
-A push to `main` with an already tagged or superseded version runs quality and visual checks only. To exercise both installers without a version bump, trigger **Actions → Clockstitch desktop → Run workflow**. These manual test builds cannot publish.
+**Verify only** is the default. It builds and tests the same candidate and previews the notes without requesting approval, using the signing key, pushing a tag or publishing. To publish later, start a fresh **Publish** run. A merge by itself never creates a release.
 
-To start from GitHub, open **Actions → Publish Clockstitch → Run workflow** and keep the branch on **main**. Wait for the latest desktop push to pass, including the **attest** job. No run ID is needed.
+The workflow calculates the next version from the highest stable `vX.Y.Z` tag. For example, from `v0.5.0`, patch gives `0.5.1`, minor gives `0.6.0` and major gives `1.0.0`. Every job checks the same Git tree. After approval the publisher rechecks main, the last tag, installer hashes and attestations. It pushes a new tag pointing to a child of the tested main commit. Only that child carries the new version in both package files and the accumulated changelog. The workflow never pushes to main or opens a version PR.
 
-- **Verify only** is the default. It uses read-only access and no signing secret to check the changelog, download the tested installers and verify their checksums and GitHub build provenance. It can verify an already tagged version while its full push build is still current and the artifacts are available. A push that skipped installers has nothing to verify.
-- **Publish** requests your approval for a new version. Review the run summary for a link to the tested build or the reason no release was requested. If a deployment is already waiting, approve that run directly. The publisher checks the version again before creating a tag.
+Regular pushes to main with an already tagged or superseded version run only quality and visual checks. A manual **Clockstitch desktop** run exercises both installers without publishing.
 
-A newer push makes an old candidate ineligible. Use the new successful run. If the installers have expired and the version is still new, rerun the full desktop **push** run for the current commit. Pull requests and manually dispatched desktop builds cannot publish. If publication fails, check for a partial draft or existing tag before retrying. Never overwrite an existing release.
+If main or the previous release changes, start a new run to publish. Installer artifacts are available for seven days. After a publishing failure, inspect tags, drafts and uploads before retrying. If a tag was created, verify its tree and recover the matching draft and assets before starting another release. Never move or reuse a release tag.
+
+### Release notes
+
+No PR title convention or label is required. For a user-facing highlight, add one bullet under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md). Use a heading such as `### Added`, `### Changed` or `### Fixed`. Include the PR number in parentheses, for example `(#123)`, to replace its automatic entry. Keep each bullet on one line. Unchanged bullets from the previous release are omitted.
+
+For changes without a highlight, Git supplies up to ten recent first-parent commit titles touching `src/` or `assets/` since the previous release source. A comparison link covers every change, including dependencies, packaging and CI. Mention important changes outside those directories explicitly in the changelog. The preview and published notes share the installation instructions, signing warning, screenshots and test link.
+
+### Approval and credentials
 
 Maintain the `release` environment with only the `main` branch allowed, the release owner as required reviewer and administrator bypass disabled. Allow self-review so the owner can approve their own merge. Store the PEM as the environment secret `CLOCKSTITCH_UPDATE_PRIVATE_KEY`. For an encrypted PEM, also set `CLOCKSTITCH_PUBLISH_PASSPHRASE`. Keep a secure offline recovery copy. Only the approved publisher step receives those values. It runs without installing dependencies or writing a key file. This signs the update manifest. Windows and Apple signing remain separate.
 
 ### Local publishing and rehearsal
 
-Keep upcoming changes under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md). When bumping the version, move those changes into exactly one heading matching the package version, for example `## 0.5.0`. Run `npm test` to check the section. Both publisher modes read the notes from the tested commit and stop on a missing, empty or duplicate section. The script adds the installation instructions, signing warning, screenshots and CI link.
-
-Use an untagged numeric version and commit the package files with the matching changelog entry. A push runs CI. To make that version available to users, run the following from the trusted publishing checkout at the successful main commit, using GitHub CLI with release access. Replace `RUN_ID` with the Actions run number from the end of its URL. Use the run within seven days while the `main` installer artifacts are available.
+The optional local path uses a normal desktop push build. It requires a manually committed, untagged numeric version in both package files and exactly one corresponding non-empty version section in the changelog. A push runs CI. To make that version available to users, run the following from the trusted publishing checkout at the successful main commit, using GitHub CLI with release access. Replace `RUN_ID` with the Actions run number from the end of its URL. Use the run within seven days while the `main` installer artifacts are available.
 
 ```sh
 npm run release:publish -- RUN_ID --publish

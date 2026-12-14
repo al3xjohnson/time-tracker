@@ -1,7 +1,8 @@
 Unicode true
 RequestExecutionLevel user
 ManifestDPIAware true
-SetCompressor /SOLID lzma
+; Let Setup skip compressed files for the unused architecture.
+SetCompressor lzma
 SetDatablockOptimize on
 CRCCheck force
 Name "Clockstitch"

@@ -18,3 +18,33 @@ export function releaseChanges(changelog, version) {
     throw Error('Expected one non-empty CHANGELOG.md section for ' + version + '.');
   return body;
 }
+
+// Identify new bullets within each heading. A heading can recur across releases
+// even though the source changelog on main never gets a version-bump commit.
+export function pendingChanges(current, previous, subjects, compare) {
+  const consumed = new Set(previous.split('\n'));
+  const blocks = current.split(/^(?=### )/m).flatMap((section) => {
+    const lines = section.split('\n');
+    const heading = lines[0].startsWith('### ') ? lines.shift() : '';
+    const body = lines
+      .filter((line) => !consumed.has(line) || !line.trim())
+      .join('\n')
+      .trim();
+    return body ? [heading ? heading + '\n\n' + body : body] : [];
+  });
+  const covered = new Set(blocks.join('\n').match(/\(#\d+\)/g));
+  // Use the squash subject as plain text when there's no editorial note for a PR.
+  const other = subjects.filter((subject) => !covered.has(subject.match(/\(#\d+\)$/)?.[0]));
+  if (other.length) {
+    const items = other
+      .slice(0, 10)
+      .map(
+        (subject) =>
+          '- ' + subject.slice(0, 240).replace(/[&<>@*_`[\]\\]/g, (c) => '&#' + c.charCodeAt(0) + ';'),
+      );
+    blocks.push((blocks.length ? '### Other changes' : '### Changes') + '\n\n' + items.join('\n'));
+  }
+  if (!blocks.length) blocks.push('Updated the Clockstitch installers and signed update information.');
+  blocks.push('[View all changes on GitHub](' + compare + ')');
+  return blocks.join('\n\n');
+}
