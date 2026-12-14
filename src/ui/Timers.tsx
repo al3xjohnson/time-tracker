@@ -94,7 +94,9 @@ export function Timers({ ui }: { ui: UI }) {
           </div>
         </header>
         <main className="quick">
-          <h1 className="sr-only">Mini timer</h1>
+          <h1 className="sr-only" tabIndex={-1}>
+            Mini timer
+          </h1>
           <div className="spread">
             <Running ui={ui} />
             <small>Today</small>

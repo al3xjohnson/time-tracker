@@ -1783,8 +1783,6 @@ select {
   .reporthead strong {
     font-size: 29px;
   }
-}
-#root .tray {
   .sr-only {
     position: absolute;
     width: 1px;
@@ -1793,6 +1791,8 @@ select {
     clip-path: inset(50%);
     white-space: nowrap;
   }
+}
+#root .tray {
   .popup {
     height: 100%;
     display: flex;
@@ -1976,15 +1976,20 @@ select {
     .panel input[type='radio'] {
       appearance: auto;
       box-shadow: none;
+      width: 16px;
+      height: 16px;
     }
     .toggle {
-      border: 1px solid CanvasText;
+      border: 2px solid CanvasText;
     }
     /* Keep the selected state visible underneath the keyboard focus outline. */
     :is(button[aria-pressed='true'], button[aria-current='page']) {
       border: 2px solid Highlight;
     }
-    :is(.toggle:checked, .block, .slice) {
+    .toggle:checked {
+      border-color: Highlight;
+    }
+    :is(.block, .slice) {
       outline: 2px solid Highlight;
       outline-offset: -2px;
     }
@@ -1996,12 +2001,15 @@ select {
       outline-offset: -4px;
     }
     .toggle::before {
-      top: 2px;
-      left: 2px;
+      top: 1px;
+      left: 1px;
       background: CanvasText;
     }
     .toggle:checked::before {
       background: Highlight;
+    }
+    .undo-notice {
+      border: 1px solid CanvasText;
     }
     .slice,
     .block {

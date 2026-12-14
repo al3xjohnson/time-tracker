@@ -185,7 +185,10 @@ function EntriesHeader({ ui }: { ui: UI }) {
         <NewProject ui={ui} />
         <AddTime ui={ui} />
       </Heading>
-      <div role="status">{ui.undo && <UndoNotice {...ui.undo} />}</div>
+      <div role="status" className="sr-only">
+        {ui.undo ? 'Time entry deleted. Undo is available.' : ''}
+      </div>
+      {ui.undo && <UndoNotice {...ui.undo} />}
       <div className="spread entry-toolbar">
         <Picker ui={ui} />
         <Segment
@@ -205,7 +208,12 @@ export function History({ ui }: { ui: UI }) {
   const es = state.entries.filter((e) => e.start < until && (e.end ?? now) > date);
   const total = summary(es, date, until, now);
   const byId = useMemo(() => new Map(state.projects.map((p) => [p.id, p])), [state.projects]);
-  if (ui.historyStatus === 'loading' || ui.historyStatus === 'error') return <EntriesHeader ui={ui} />;
+  if (ui.historyStatus === 'loading' || ui.historyStatus === 'error')
+    return (
+      <>
+        <EntriesHeader ui={ui} />
+      </>
+    );
   return (
     <>
       <EntriesHeader ui={ui} />
@@ -265,7 +273,12 @@ export function Day({ ui }: { ui: UI }) {
     observer.observe(el);
     return () => observer.disconnect();
   }, [ui.historyStatus]);
-  if (ui.historyStatus === 'loading' || ui.historyStatus === 'error') return <EntriesHeader ui={ui} />;
+  if (ui.historyStatus === 'loading' || ui.historyStatus === 'error')
+    return (
+      <>
+        <EntriesHeader ui={ui} />
+      </>
+    );
   const ref = today ? now : date + 12 * hour;
   const first = es.reduce((t, e) => Math.min(t, e.start), ref - 3 * hour),
     last = es.reduce((t, e) => Math.max(t, e.end ?? now), ref + hour);

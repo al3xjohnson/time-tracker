@@ -305,7 +305,6 @@ try {
       process.platform === 'win32' ? 'opened Clockstitch-Setup.exe' : 'opened Clockstitch.dmg',
     ),
   );
-  await checkUndo(p, audit);
   await go('Timers');
   await go('Start Studio');
   await go('New project');
@@ -315,8 +314,12 @@ try {
   await go('Run both');
   await p.getByRole('button', { name: 'Timers', exact: true, description: '2 running' }).waitFor();
   await audit('Parallel timers');
-  await go('Stop all');
-  await p.getByRole('dialog').getByRole('button', { name: 'Stop all' }).click();
+  await click(await showMini(), 'Stop all');
+  await mini
+    .getByRole('dialog', { name: 'Stop all timers?' })
+    .getByRole('button', { name: 'Stop all' })
+    .press('Enter');
+  await mini.locator('main h1:focus').waitFor();
   await p.getByRole('button', { name: 'Start Studio' }).waitFor();
   // An old week that failed in the list needs its own fetch in Add time.
   await app.evaluate(({ ipcMain }) => {
@@ -349,6 +352,7 @@ try {
   for (let n = 0; n < 7; n++) await p.getByTitle('Previous day').click();
   await p.getByText('No entries this day').waitFor();
   assert.equal(await app.evaluate(() => globalThis.reads), 2);
+  await checkUndo(p, audit);
   // Keep the real renderer and preload. Stub startup and delayed replies without changing OS login items.
   const setup = await p.evaluate(() => window.clockstitch.setup());
   await app.evaluate(({ ipcMain }, setup) => {

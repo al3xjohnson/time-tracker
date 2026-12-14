@@ -9,7 +9,10 @@ export async function checkProjectColors(page) {
     for (const radio of await radios.all()) {
       const label = await radio.getAttribute('aria-label');
       assert.ok(
-        await radio.evaluate((el) => getComputedStyle(el).appearance !== 'none'),
+        await radio.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return style.appearance !== 'none' && parseFloat(style.width) <= 20;
+        }),
         label + ' needs a visible native radio',
       );
       assert.ok(await page.getByText(label, { exact: true }).isVisible(), label + ' needs a visible name');
@@ -36,6 +39,7 @@ export async function checkSwitches(page) {
         const style = getComputedStyle(el);
         return [style.outline, style.outlineOffset];
       });
+    const borderColors = [];
     for (const checked of [false, true]) {
       assert.equal(await toggle.isChecked(), checked);
       assert.ok(
@@ -55,9 +59,15 @@ export async function checkSwitches(page) {
       await page.keyboard.press('Shift+Tab');
       assert.ok(await toggle.evaluate((el) => el.matches(':focus-visible')));
       assert.notDeepEqual(await ring(), unfocused, 'Keyboard focus must differ from switch state');
+      borderColors.push(await toggle.evaluate((el) => getComputedStyle(el).borderColor));
       await toggle.press('Space');
       await page.getByRole('switch', { name: 'Show seconds', checked: !checked }).waitFor();
     }
+    assert.notEqual(
+      borderColors[0],
+      borderColors[1],
+      'Checked switch border must stay distinct while focused',
+    );
   } finally {
     await page.emulateMedia({ forcedColors: 'none' });
   }
@@ -136,6 +146,19 @@ export async function checkUndo(page, audit) {
   await page.clock.fastForward(15000);
   assert.ok(await undo.isVisible(), 'Undo expired while focused');
   await audit('Delete recovery');
+  assert.equal(await page.locator('[role="status"] button').count(), 0);
+  await page.emulateMedia({ forcedColors: 'active' });
+  try {
+    assert.ok(
+      await page.locator('.undo-notice').evaluate((el) => {
+        const style = getComputedStyle(el);
+        return parseFloat(style.borderWidth) > 0 && style.borderStyle === 'solid';
+      }),
+      'Undo notice needs a visible border in forced colors',
+    );
+  } finally {
+    await page.emulateMedia({ forcedColors: 'none' });
+  }
   await page.keyboard.press('Enter');
   await page.getByText(note, { exact: true }).waitFor();
   await page.locator('main h1:focus').waitFor();
