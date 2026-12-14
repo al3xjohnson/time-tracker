@@ -11,6 +11,10 @@
 - Choose an assistant and its permissions before enabling access. Older setups without a named connection need fresh instructions from **Settings → Integrations**. (#26)
 - Clockstitch downloads updates in the background. Choose **Restart to update** when you’re ready. Timers keep counting. (#25)
 
+### Fixed
+
+- Windows now waits briefly if another program is using the Clockstitch executable during uninstall. If Windows still blocks removal, the app stays installed so you can try again. (#29)
+
 ## 0.7.0
 
 ### Added

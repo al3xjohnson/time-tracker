@@ -273,6 +273,7 @@ jobs:
           $token = [guid]::NewGuid().ToString('N')
           $env:CLOCKSTITCH_LIFECYCLE_TOKEN = $token
           node tests/windows-lifecycle.mjs --keep-installed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = (Get-Content .cache/installed-windows-exe -Raw).Trim()
           Add-Content -Path $env:GITHUB_ENV -Value "APP_EXE=$exe"
           Add-Content -Path $env:GITHUB_ENV -Value "CLOCKSTITCH_LIFECYCLE_TOKEN=$token"
