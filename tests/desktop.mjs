@@ -161,7 +161,7 @@ try {
   await click('New project');
   assert.equal(await page.getByLabel('Project name').evaluate((el) => document.activeElement === el), true);
   assert.equal(await page.getByLabel('Pin to top').isVisible(), false);
-  await page.getByText('Color, icon and pin').click();
+  await page.getByText('Color, icon and pin').click({ timeout: 12000 });
   await page.getByLabel('Pin to top').check();
   await snap('new-project');
   await page.keyboard.press('Escape');
@@ -710,28 +710,37 @@ try {
       document.removeEventListener('click', onClick, true);
     };
   });
-  await page
-    .waitForFunction(
-      (old) => {
-        if (document.querySelector('main h1')?.textContent !== 'Local backups')
-          throw Error('Left the backup view before its periodic refresh');
-        const title = document.querySelector('.backup-entry .tile.auto + .stack')?.getAttribute('title');
-        return !!title && title !== old;
-      },
-      previous,
-      { timeout: 37500, polling: 500 },
-    )
-    .catch(async (err) => {
-      console.error(
-        'Periodic check',
-        await page.evaluate(() => window.backupNavigation),
+  // Keep the real backup screen visible while waiting for the timer. A Windows
+  // test window can receive desktop input during this otherwise idle period.
+  const win = process.platform === 'win32' ? await app.browserWindow(page) : null;
+  try {
+    await win?.evaluate((w) => w.setEnabled(false));
+    await page
+      .waitForFunction(
+        (old) => {
+          if (document.querySelector('main h1')?.textContent !== 'Local backups')
+            throw Error('Left the backup view before its periodic refresh');
+          const title = document.querySelector('.backup-entry .tile.auto + .stack')?.getAttribute('title');
+          return !!title && title !== old;
+        },
         previous,
-        (await backupItems()).map((i) => i.file),
-        await page.locator('main').innerText(),
-      );
-      throw err;
-    });
-  await page.evaluate(() => window.stopNavigationTrace());
+        { timeout: 37500, polling: 500 },
+      )
+      .catch(async (err) => {
+        console.error(
+          'Periodic check',
+          await page.evaluate(() => window.backupNavigation),
+          previous,
+          (await backupItems()).map((i) => i.file),
+          await page.locator('main').innerText(),
+        );
+        throw err;
+      });
+  } finally {
+    await win?.evaluate((w) => w.setEnabled(true));
+    await win?.dispose();
+    await page.evaluate(() => window.stopNavigationTrace());
+  }
   const latest = (await backupItems()).find((item) => item.kind === 'auto');
   assert.notEqual(latest.file, previous);
   const latestRow = page

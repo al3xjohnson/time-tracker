@@ -8,7 +8,8 @@ const update = process.argv.includes('--update');
 const hosted = process.argv.includes('--macos-15-runner');
 if (update && (process.env.CI || hosted)) throw Error('Baseline updates are local only.');
 // Choose one reviewed image set before capture. Never fall back on a mismatch.
-const baselines = resolve('tests/baselines', hosted ? 'macos-15-runner' : '.'),
+const platform = hosted ? 'macos-15-runner' : process.platform === 'win32' ? 'windows' : '.';
+const baselines = resolve('tests/baselines', platform),
   actual = resolve('.cache/visual');
 console.log('Comparing against', baselines);
 await mkdir(actual, { recursive: true });
