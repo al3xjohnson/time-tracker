@@ -33,11 +33,8 @@ export async function icons() {
     'build/mark.icns',
     chunk('icns', Buffer.concat(Object.entries(mac).map(([type, size]) => chunk(type, png(mark, size))))),
   );
-  const template = mark
-    .replace(/<defs>.*<\/defs>/, '')
-    .replace(/<rect .*\/>/, '')
-    .replace('#fff', '#000')
-    .replace('opacity=".7"', 'opacity="1"');
+  // macOS tints the alpha mask, so the dial has no tile or inactive tracks here.
+  const template = await readFile('assets/trayTemplate.svg', 'utf8');
   await writeFile('build/trayTemplate.png', png(template, 20));
   await writeFile('build/trayTemplate@2x.png', png(template, 40));
   for (let i = 0; i <= 10; i++) {
