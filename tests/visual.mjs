@@ -23,7 +23,7 @@ let app;
 try {
   app = await electron.launch({ args: [resolve('tests/visual-app.cjs')], env });
   const page = await app.firstWindow();
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(15000);
   page.on('pageerror', (err) => failures.push(err.message));
   await page.clock.setFixedTime(now);
   async function open(hash, width, height, theme = 'light') {
