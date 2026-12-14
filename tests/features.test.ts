@@ -201,14 +201,18 @@ test('updates require a newer signed manifest, correct installer and explicit in
       tamper = false,
       installed = 0;
     const events: UpdateStatus[] = [];
-    const updates = new Updates({
+    const updates: Updates = new Updates({
       temp,
       current: '0.5.0',
       windows,
       publicKeys: [publicKey.export({ type: 'spki', format: 'pem' }).toString()],
       change: (state) => events.push(state),
-      install: async (path) => {
+      install: async (path, target, expires) => {
         assert.equal(basename(path), file);
+        assert.equal(target, version);
+        assert.ok(expires > Date.now());
+        assert.equal((await updates.run('install')).stage, 'installing');
+        assert.equal((await updates.run('check')).stage, 'installing');
         assert.equal(readFileSync(path, 'utf8'), file);
         installed++;
       },
@@ -255,14 +259,15 @@ test('updates require a newer signed manifest, correct installer and explicit in
     assert.equal((await updates.run('install')).stage, 'error');
     assert.equal(readdirSync(temp).length, 0);
     tamper = false;
-    assert.equal((await updates.run('install')).stage, 'opened');
+    assert.equal((await updates.run('install')).stage, 'restarting');
+    assert.equal((await updates.run('install')).stage, 'restarting');
     assert.equal(installed, 1);
     assert.deepEqual(
       events
         .filter((e) => e.stage === 'downloading')
         .slice(-3)
         .map((e) => e.progress),
-      [0, Math.floor(300 / file.length), 99],
+      [undefined, Math.floor(300 / file.length), 99],
     );
     assert.ok(events.some((s) => s.stage === 'available'));
     assert.equal(updates.status().latest, '0.10.0');
@@ -312,7 +317,7 @@ test('update transport rejects HTTP errors, empty and oversized manifests and st
   for (let i = 0; i < 3; i++) assert.equal((await updates.run('check')).stage, 'error');
   assert.equal((await updates.run('check')).stage, 'available');
   assert.equal(opened, false);
-  assert.equal((await updates.run('install')).stage, 'opened');
+  assert.equal((await updates.run('install')).stage, 'restarting');
   assert.equal(opened, true);
   const releases = 'https://github.com/clockstitch/clockstitch/releases';
   assert.equal(requests[0], releases + '/latest/download/clockstitch-update.json');

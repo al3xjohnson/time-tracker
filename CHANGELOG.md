@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- See the current version at the top of Settings. Click **Install update** below the navigation bar to download, verify, install and restart Clockstitch on Windows and Mac. Active timers keep counting.
+
 ## 0.5.0
 
 Track several projects at once on Windows or Mac. Clockstitch keeps your time entries and backups on this computer. You can work offline without an account or a separate database installation.

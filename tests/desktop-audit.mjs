@@ -227,6 +227,11 @@ try {
   await click(await showMini(), 'Reports');
   await p.locator('.reporthead').waitFor();
   await click(await showMini(), 'Settings');
+  const installed = await app.evaluate(({ app }) => app.getVersion());
+  const currentVersion = p.locator('main .setting').first().locator('.current-version');
+  await currentVersion.waitFor();
+  assert.equal(await currentVersion.innerText(), installed);
+  assert.ok(await currentVersion.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight));
   await p.getByRole('switch', { name: 'Number shortcuts' }).click();
   await p.getByRole('switch', { name: 'Show seconds' }).click();
   await p.locator('summary').click();
@@ -291,20 +296,71 @@ try {
     globalThis.fetch = globalThis.validFetch;
   });
   await go('Check for updates');
-  await p.locator('.update-badge').waitFor();
-  await go('Install update');
-  assert.ok((await calls()).includes('Install Clockstitch 99.9.9?'));
+  const offer = p.getByRole('region', { name: 'Clockstitch update' });
+  await offer.getByText('Clockstitch 99.9.9 is ready.').waitFor();
+  assert.equal(
+    await currentVersion.innerText(),
+    installed,
+    'Settings must show the running version even with an update available.',
+  );
+  await go('Timers');
+  for (const colorScheme of ['light', 'dark']) {
+    await p.emulateMedia({ colorScheme });
+    for (const width of [404, 680, 1056]) {
+      await p.setViewportSize({ width, height: 520 });
+      assert.ok(
+        await offer.evaluate(
+          (el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= window.innerHeight,
+        ),
+      );
+      assert.equal(await p.getByRole('button', { name: 'Install update' }).count(), 1);
+    }
+    // Check the settled theme, not an intermediate frame of the button background transition.
+    await p.evaluate(async () => {
+      const transitions = document.getAnimations().filter((a) => a instanceof CSSTransition);
+      await Promise.allSettled(transitions.map((a) => a.finished));
+    });
+    await audit('Update banner ' + colorScheme);
+  }
+  await p.setViewportSize(size);
   assert.equal((await calls()).filter((c) => c.startsWith('https')).length, 1);
+  // Hold a verified download halfway through and ensure one activation is enough.
+  await app.evaluate(() => {
+    globalThis.fetch = async (url) => {
+      const bytes = new Uint8Array(await (await globalThis.validFetch(url)).arrayBuffer());
+      const half = Math.floor(bytes.length / 2);
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes.slice(0, half));
+            globalThis.finishUpdate = () => {
+              controller.enqueue(bytes.slice(half));
+              controller.close();
+            };
+          },
+        }),
+        { headers: { 'content-length': String(bytes.length) } },
+      );
+    };
+  });
+  await offer.getByRole('button', { name: 'Install update' }).press('Enter');
+  await offer.getByRole('progressbar').waitFor();
+  assert.ok(await offer.getByRole('button').isDisabled());
+  assert.equal(
+    await p.evaluate(async () => (await window.clockstitch.updates('install')).stage),
+    'downloading',
+  );
+  await app.evaluate(() => globalThis.finishUpdate());
+  await offer.getByText(/Only installed copies/).waitFor();
+  assert.equal((await calls()).filter((c) => c.startsWith('https')).length, 2);
+  assert.ok(
+    !(await calls()).some((c) => c.startsWith('Install Clockstitch') || /opened Clockstitch/.test(c)),
+  );
+  await offer.getByRole('button', { name: 'Retry update' }).waitFor();
   await app.evaluate(({ dialog }) => {
     dialog.showMessageBox = async () => ({ response: 1 });
+    globalThis.fetch = globalThis.validFetch;
   });
-  await go('Install update');
-  await p.getByText(/could not be verified or opened/).waitFor();
-  assert.ok(
-    (await calls()).includes(
-      process.platform === 'win32' ? 'opened Clockstitch-Setup.exe' : 'opened Clockstitch.dmg',
-    ),
-  );
   await go('Timers');
   await go('Start Studio');
   await go('New project');

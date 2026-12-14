@@ -477,7 +477,7 @@ export function Reports({ ui }: { ui: UI }) {
     </>
   );
 }
-function Setting({ label, sub, children }: { label: string; sub: string; children: ReactNode }) {
+function Setting({ label, sub, children }: { label: ReactNode; sub: string; children: ReactNode }) {
   return (
     <div className="setting">
       <div className="stack">
@@ -567,10 +567,44 @@ export function Settings({ ui }: { ui: UI }) {
   }
   if (backups) return <BackupSettings ui={ui} back={() => setBackups(false)} />;
   const update = ui.update;
-  const pending = update?.stage === 'checking' || update?.stage === 'downloading';
   return (
     <>
       <Heading title={pages.settings[0]} />
+      {update && (
+        <Setting
+          label={
+            <>
+              Current version <span className="current-version">{update.current}</span>
+            </>
+          }
+          sub={
+            update.latest || update.restartFailed
+              ? 'Updating keeps your projects, timers and backup settings in place.'
+              : (update.error ??
+                (update.stage === 'current'
+                  ? 'You have the latest version.'
+                  : 'Clockstitch checks for updates automatically every six hours.'))
+          }
+        >
+          <div className="update-actions">
+            {update.manualDownload && (
+              <button className="outline" onClick={() => void api.updates('releases')}>
+                Open releases
+                <ArrowUpRight />
+              </button>
+            )}
+            {!update.latest && !update.restartFailed && (
+              <button
+                className="outline"
+                disabled={update.stage === 'checking'}
+                onClick={() => void api.updates('check')}
+              >
+                {update.stage === 'checking' ? 'Checking…' : 'Check for updates'}
+              </button>
+            )}
+          </div>
+        </Setting>
+      )}
       <Setting label="Appearance" sub="System follows your computer’s light or dark mode.">
         <Appearance ui={ui} />
       </Setting>
@@ -583,43 +617,6 @@ export function Settings({ ui }: { ui: UI }) {
           <ChevronRight />
         </button>
       </Setting>
-      {update && (
-        <Setting
-          label={'Clockstitch ' + update.current}
-          sub={
-            update.error ??
-            (update.stage === 'downloading'
-              ? 'Downloading and verifying the installer…'
-              : update.latest
-                ? 'Version ' + update.latest + ' is ready. Your projects and backups stay on this computer.'
-                : update.stage === 'current'
-                  ? 'You have the latest version.'
-                  : 'Checks GitHub for updates automatically. No time entries are sent.')
-          }
-        >
-          <div className="update-actions">
-            {update.manualDownload && (
-              <button className="outline" onClick={() => void api.updates('releases')}>
-                Open releases
-                <ArrowUpRight />
-              </button>
-            )}
-            <button
-              className={update.latest ? 'primary' : 'outline'}
-              disabled={pending}
-              onClick={() => void api.updates(update.latest ? 'install' : 'check')}
-            >
-              {update.stage === 'checking'
-                ? 'Checking…'
-                : update.stage === 'downloading'
-                  ? 'Downloading…' + (update.progress === undefined ? '' : ' ' + update.progress + '%')
-                  : update.latest
-                    ? 'Install update'
-                    : 'Check for updates'}
-            </button>
-          </div>
-        </Setting>
-      )}
       <Setting label="Local backups" sub="Save a copy or restore a backup from this computer or a file.">
         <button ref={manageBackups} className="outline" onClick={() => setBackups(true)}>
           Manage backups

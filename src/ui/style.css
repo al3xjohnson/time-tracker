@@ -626,6 +626,20 @@
     flex: none;
     gap: 8px;
   }
+  .setting:has(.current-version) {
+    padding-top: 12px;
+  }
+  .current-version {
+    user-select: all;
+    font: 650 13px var(--num);
+    background: var(--tint);
+    color: var(--brand);
+    padding: 4px 9px;
+    border-radius: 7px;
+    margin-left: 6px;
+    letter-spacing: 0;
+    overflow-wrap: anywhere;
+  }
   .setting > .row {
     flex-shrink: 0;
   }
@@ -858,6 +872,56 @@
   .navigation .brand {
     gap: 8px;
     font-size: 19px;
+  }
+  .update-banner {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: none;
+    padding: 10px clamp(24px, 4cqw, 48px);
+    min-height: 56px;
+    background: var(--tint);
+    border-bottom: 1px solid color-mix(in srgb, var(--brand) 23%, var(--paper));
+  }
+  .update-banner > svg {
+    flex: none;
+    width: 21px;
+    height: 21px;
+    color: var(--brand);
+  }
+  .update-banner strong {
+    font-weight: 800;
+  }
+  .update-banner span {
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .update-banner button {
+    margin-left: auto;
+    font-weight: 770;
+    min-width: 138px;
+    min-height: 34px;
+  }
+  .update-banner button:disabled {
+    opacity: 1;
+    background: transparent;
+    color: var(--brand);
+    box-shadow: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .update-banner progress {
+    position: absolute;
+    inset: auto 0 -1px;
+    width: 100%;
+    height: 3px;
+    appearance: none;
+  }
+  .update-banner progress::-webkit-progress-bar {
+    background: transparent;
+  }
+  .update-banner progress::-webkit-progress-value {
+    background: var(--brand);
   }
   .appnav {
     flex: 1;
@@ -2093,8 +2157,25 @@ select {
     margin-right: auto;
   }
 }
+@container stage (max-width: 800px) {
+  #root .td.list .update-banner span {
+    display: block;
+    font-size: 12px;
+  }
+}
 @container stage (max-width: 590px) {
   #root .td.list {
+    .update-banner {
+      padding: 10px 16px;
+      gap: 8px;
+    }
+    .update-banner > svg {
+      display: none;
+    }
+    .update-banner button {
+      min-width: 0;
+      padding-inline: 9px;
+    }
     .main {
       padding: 18px 16px;
     }

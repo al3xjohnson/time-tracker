@@ -102,6 +102,8 @@ jobs:
           python3 -m pip install --require-hashes --target .cache/tools/pylib -r scripts/installers/requirements.txt
       - name: Package both architectures for each platform
         run: npm run package:all
+      - name: Update and reopen a running Mac app with a signed test release
+        run: node tests/mac-one-click.mjs
       - name: Sign and compress Windows Setup
         run: npm run installers:windows
       - name: Build the universal Mac disk image
