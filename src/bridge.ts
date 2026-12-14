@@ -89,7 +89,7 @@ export class LocalBridge {
           throw Error('Unauthorized.');
         // After the 45-second request, the user may still be choosing a file in a native dialog.
         if (msg.input?.op === 'import' || msg.input?.op === 'export') socket.setTimeout(181000);
-        const result = await this.service.tool(msg.source, msg.input, controller.signal);
+        const result = await this.service.tool(msg.source, msg.input, controller.signal, msg.connection);
         finish({ result });
       } catch (e) {
         finish({ error: e instanceof Error ? e.message : 'Invalid request' });

@@ -42,7 +42,7 @@ Choose the theme and first day of the week in [Settings](screenshots/settings.pn
 
 ![A local request to create a new project](screenshots/permission.png)
 
-The app and connector share the same local data. Review each request to change a timer, create a project or transfer CSV data. [Connection instructions and privacy](docs/guide.md#connect-grok-bot) cover both local MCP clients and Grok Bot. The illustrated request uses sample data.
+[Connect an assistant](docs/guide.md#connect-an-assistant) with a message to paste or a local MCP configuration. Each assistant starts with **Ask every time**. Review [recent activity](screenshots/assistant-activity.png) and undo automatic changes while the records are unchanged.
 
 ## Original concepts
 
