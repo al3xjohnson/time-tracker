@@ -206,18 +206,21 @@ h1 {
   display: grid;
 }
 .benefits {
+  margin-block: 0;
+  padding-inline: 0;
+  list-style: none;
   grid-template-columns: repeat(3, 1fr);
   border-block: 1px solid var(--rule);
   padding-block: 2.7rem;
 }
-.benefits div {
+.benefits li {
   display: flex;
   justify-content: center;
   align-items: center;
   gap: 1.25rem;
   padding-inline: 12px;
 }
-.benefits div + div {
+.benefits li + li {
   border-left: 1px solid var(--rule);
 }
 .benefits svg {
@@ -615,7 +618,7 @@ h1 em {
   .wrap {
     width: 90%;
   }
-  .benefits div {
+  .benefits li {
     gap: 0.8rem;
   }
   header,
@@ -641,7 +644,7 @@ h1 em {
   .wordmark img {
     width: 36px;
   }
-  .benefits div {
+  .benefits li {
     flex-direction: column;
     text-align: center;
   }
@@ -713,14 +716,14 @@ h1 em {
     padding: 1.8rem 0;
     gap: 1.5rem;
   }
-  .benefits div {
+  .benefits li {
     flex-direction: row;
     text-align: left;
     justify-content: start;
     padding-inline: 0;
     gap: 1.5rem;
   }
-  .benefits div + div {
+  .benefits li + li {
     border-left: 0;
   }
   .benefits p {
@@ -739,7 +742,8 @@ h1 em {
     padding-block: 2.5rem;
     gap: 1.2rem;
   }
-  footer .wordmark {
+  footer .wordmark,
+  footer small {
     width: 100%;
   }
   footer a:not(.wordmark) {
@@ -866,4 +870,16 @@ h1 em {
     text-align: center;
     color: var(--muted);
   }
+}
+
+.about {
+  max-width: 40rem;
+  padding-block: clamp(3rem, 8vw, 6rem);
+}
+.about h1 {
+  font-size: clamp(2.25rem, 5vw, 3.35rem);
+}
+.about p {
+  margin-top: 1.25rem;
+  line-height: 1.65;
 }

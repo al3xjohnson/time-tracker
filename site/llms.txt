@@ -1,0 +1,10 @@
+# Clockstitch
+
+> Clockstitch is a free, open-source time tracker for Mac and Windows. It works offline without an account.
+
+## Documentation
+
+- [How it works](https://clockstitch.com/#tour): Review time entries and see how overlapping timers affect daily totals.
+- [Frequently asked questions](https://clockstitch.com/#faq): Running timers, correcting entries and working offline.
+- [User guide](https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md): Local backups, CSV transfers and assistant permissions.
+- [Connect a local MCP client](https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#connect-a-local-mcp-client): Set up a connection and review approval requirements.
