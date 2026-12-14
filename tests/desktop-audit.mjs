@@ -2,20 +2,18 @@
 // key, OS side effects and download transport are replaced. No runtime bypass.
 import { _electron as electron } from 'playwright';
 import axe from 'axe-core';
-import { checkDateField, checkProjectColors, checkSwitches, checkUndo } from './accessibility.mjs';
+import {
+  captureAuditFailure,
+  checkDateField,
+  checkProjectColors,
+  checkSwitches,
+  checkUndo,
+} from './accessibility.mjs';
 import { join } from 'node:path';
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import assert from 'node:assert/strict';
-import {
-  captureFailure,
-  tempHome,
-  clean,
-  click,
-  getState,
-  actionTimeout,
-  saveWindowCoverage,
-} from './desktop-fixture.mjs';
+import { tempHome, clean, click, getState, actionTimeout, saveWindowCoverage } from './desktop-fixture.mjs';
 
 const home = await tempHome();
 let app;
@@ -95,6 +93,9 @@ try {
     });
     if (issues.length) {
       console.log(name, JSON.stringify(issues));
+      // The final assertion runs after navigation to about:blank. Capture
+      // the first failing view now, and keep auditing the remaining views.
+      if (!violations.length) await captureAuditFailure(app, JSON.stringify(issues, null, 2), name);
       violations.push(name);
     }
   };
@@ -673,7 +674,7 @@ try {
     'Navigation, controls, focus, stopped draft, signed update, rejected IPC sender and axe checks passed.',
   );
 } catch (error) {
-  await captureFailure('desktop-audit', app, error);
+  await captureAuditFailure(app, error);
   throw error;
 } finally {
   await clean(home, app);
