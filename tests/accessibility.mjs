@@ -127,6 +127,7 @@ export async function checkUndo(page, audit) {
   await click(page, 'Time entries');
   await page.getByTitle('Previous day').click();
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  const announcement = page.getByRole('status').filter({ hasText: 'Undo' });
   async function remove(note) {
     await page.getByText(note, { exact: true }).click();
     await click(page, 'Delete');
@@ -134,6 +135,7 @@ export async function checkUndo(page, audit) {
       .getByRole('dialog', { name: 'Delete time entry?' })
       .getByRole('button', { name: 'Delete' })
       .press('Enter');
+    await page.locator('main').getByText(note, { exact: true }).waitFor({ state: 'detached' });
     await undo.waitFor();
     await page.locator('main h1:focus').waitFor();
   }
@@ -170,6 +172,15 @@ export async function checkUndo(page, audit) {
   assert.ok(!(await undo.count()));
   await page.locator('main h1:focus').waitFor();
   await remove('Keyboard sample 1');
+  assert.equal(await announcement.textContent(), 'Time entry deleted. Undo is available.');
+  await remove('Keyboard sample 2');
+  assert.equal(await announcement.textContent(), '2 time entries deleted. Undo restores the last entry.');
+  await undo.press('Enter');
+  await page.getByText('Keyboard sample 2', { exact: true }).waitFor();
+  assert.equal(await page.getByText('Keyboard sample 1', { exact: true }).count(), 0);
+  assert.equal(await undo.count(), 0);
+  await remove('Keyboard sample 2');
+  assert.equal(await announcement.textContent(), 'Time entry deleted. Undo is available.');
   await click(page, 'Add time');
   await click(page, 'Cancel');
   await undo.waitFor();

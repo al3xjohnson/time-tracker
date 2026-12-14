@@ -84,7 +84,7 @@ export type UI = {
   setLogin: (enabled: boolean) => void;
   csv: { busy: boolean; failed: boolean; message: string };
   setCsv: (result: UI['csv']) => void;
-  undo?: { restore: () => void; dismiss: () => void };
+  undo?: { count: number; restore: () => void; dismiss: () => void };
   historyStatus?: 'error' | 'loading' | 'refreshing';
   theme: Theme;
   setTheme: (theme: Theme) => void;
@@ -407,7 +407,7 @@ export function Running({ ui }: { ui: UI }) {
   const n = running(ui.state).length;
   return (
     <div className="row">
-      <span className={'runinfo ' + (!n ? 'idle' : '')}>
+      <span className={'runinfo ' + (!n ? 'idle' : '')} tabIndex={compact ? -1 : undefined}>
         {n ? (
           <>
             <span className="dot" />

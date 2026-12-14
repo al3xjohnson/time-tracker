@@ -314,12 +314,35 @@ try {
   await go('Run both');
   await p.getByRole('button', { name: 'Timers', exact: true, description: '2 running' }).waitFor();
   await audit('Parallel timers');
-  await click(await showMini(), 'Stop all');
-  await mini
-    .getByRole('dialog', { name: 'Stop all timers?' })
-    .getByRole('button', { name: 'Stop all' })
-    .press('Enter');
-  await mini.locator('main h1:focus').waitFor();
+  await showMini();
+  const stopAll = mini.getByRole('button', { name: 'Stop all', exact: true });
+  const confirmation = mini.getByRole('dialog', { name: 'Stop all timers?' });
+  await stopAll.press('Enter');
+  await confirmation.waitFor();
+  await mini.keyboard.press('Escape');
+  await confirmation.waitFor({ state: 'detached' });
+  assert.ok(await stopAll.evaluate((el) => el === document.activeElement));
+  await stopAll.press('Enter');
+  await confirmation.getByRole('button', { name: 'Stop all' }).press('Enter');
+  await confirmation.waitFor({ state: 'detached' });
+  const idle = mini.getByText('No timers running', { exact: true });
+  await idle.waitFor();
+  assert.ok(
+    await idle.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return (
+        el.matches(':focus-visible') &&
+        style.clipPath === 'none' &&
+        style.outlineStyle !== 'none' &&
+        parseFloat(style.outlineWidth) > 0
+      );
+    }),
+    'Stopping all timers must leave keyboard focus on the visible idle status',
+  );
+  await mini.keyboard.press('Tab');
+  assert.ok(
+    await mini.getByTitle('Edit Studio', { exact: true }).evaluate((el) => el === document.activeElement),
+  );
   await p.getByRole('button', { name: 'Start Studio' }).waitFor();
   // An old week that failed in the list needs its own fetch in Add time.
   await app.evaluate(({ ipcMain }) => {
@@ -331,11 +354,13 @@ try {
     });
   });
   await go('Time entries');
+  const previousDay = p.getByTitle('Previous day');
   for (let n = 0; n < 16; n++) {
-    await p.getByTitle('Previous day').click();
+    await previousDay.press('Enter');
     if (await p.locator('.history-status').innerText()) break;
   }
   await p.getByText(/Could not load this week/).waitFor();
+  assert.ok(await previousDay.evaluate((el) => el === document.activeElement));
   await go('Add time');
   await p.getByRole('dialog', { name: 'Add time' }).getByRole('combobox').selectOption('1');
   await p.getByLabel('Hours', { exact: true }).fill('1');
@@ -349,9 +374,15 @@ try {
       return [];
     });
   });
-  for (let n = 0; n < 7; n++) await p.getByTitle('Previous day').click();
+  for (let n = 0; n < 7; n++) await previousDay.press('Enter');
   await p.getByText('No entries this day').waitFor();
   assert.equal(await app.evaluate(() => globalThis.reads), 2);
+  assert.ok(await previousDay.evaluate((el) => el === document.activeElement));
+  await go('Timeline');
+  const nextDay = p.getByTitle('Next day');
+  await nextDay.press('Enter');
+  await p.locator('.day .axis').waitFor();
+  assert.ok(await nextDay.evaluate((el) => el === document.activeElement));
   await checkUndo(p, audit);
   // Keep the real renderer and preload. Stub startup and delayed replies without changing OS login items.
   const setup = await p.evaluate(() => window.clockstitch.setup());

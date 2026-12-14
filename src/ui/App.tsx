@@ -178,7 +178,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   );
   const [error, setError] = useState('');
   const [message, notify] = useState('');
-  const [undo, setUndo] = useState<{ entry: Entry; revision: number }>();
+  const [undo, setUndo] = useState<{ entry: Entry; revision: number; count: number }>();
   const stopping = useRef<number | null>(null);
   const submitting = useRef<number | null>(null);
   useEffect(() => {
@@ -310,14 +310,15 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         notify(a.archived ? 'Project archived. Time entries kept.' : 'Project restored');
       if (a.kind === 'delete') {
         const entry = displayed.entries.find((e) => e.id === a.id);
-        const undoable =
+        if (
           entry &&
           entry.end !== null &&
           entry.end > entry.start &&
-          !displayed.projects.find((p) => p.id === entry.projectId)?.archived;
-        if (undoable) setUndo({ entry, revision: revision + 1 });
-        // The undo notice only renders in Time entries, so acknowledge the delete elsewhere.
-        if (!undoable || (page !== 'day' && page !== 'history')) notify('Time entry deleted');
+          !displayed.projects.find((p) => p.id === entry.projectId)?.archived
+        ) {
+          const count = undo?.revision === revision ? undo.count + 1 : 1;
+          setUndo({ entry, revision: revision + 1, count });
+        } else notify('Time entry deleted');
       }
       if (a.kind === 'answer') {
         const messages = {
@@ -370,6 +371,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     undo:
       undo?.revision === revision
         ? {
+            count: undo.count,
             restore: () => {
               const { projectId, start, end, note } = undo.entry;
               void send({ kind: 'save', projectId, start, end, note }, undo.revision);

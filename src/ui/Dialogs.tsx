@@ -6,6 +6,7 @@ import { readLocal } from '../time-format';
 import {
   type UI,
   type Editor,
+  compact,
   style,
   colors,
   symbols,
@@ -39,8 +40,10 @@ export function Dialog({
       el.close();
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
       queueMicrotask(() => {
-        if (document.activeElement === document.body && !document.querySelector('dialog[open]'))
-          document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
+        if (document.activeElement === document.body && !document.querySelector('dialog[open]')) {
+          const fallback = compact ? 'main .runinfo' : 'main h1';
+          document.querySelector<HTMLElement>(fallback)?.focus({ preventScroll: true });
+        }
       });
     };
   }, []);

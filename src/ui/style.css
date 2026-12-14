@@ -1993,7 +1993,7 @@ select {
       outline: 2px solid Highlight;
       outline-offset: -2px;
     }
-    :is(button, .toggle):focus-visible {
+    :is(button, .toggle, .runinfo):focus-visible {
       outline: 2px dashed CanvasText;
       outline-offset: 2px;
     }
