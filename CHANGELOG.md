@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Skip releases and keep your time entries. Clockstitch saves a verified **Before update** backup before upgrading the database and rolls back the changes if an upgrade fails. (#27)
+
 ### Changed
 
 - Choose an assistant and its permissions before enabling access. Older setups without a named connection need fresh instructions from **Settings → Integrations**. (#26)

@@ -101,7 +101,7 @@ export type Setup = {
   theme: Theme;
   path: string;
 };
-export type BackupKind = 'auto' | 'manual' | 'safety' | 'import';
+export type BackupKind = 'auto' | 'manual' | 'safety' | 'import' | 'upgrade';
 export type BackupItem = { file: string; created: number; kind: BackupKind; size: number };
 export type CopyStatus = { folder: string; cleanup: boolean; copiedAt?: number; warning: string };
 export type BackupStatus = { items: BackupItem[]; warning: string; destination?: CopyStatus };

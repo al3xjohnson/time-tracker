@@ -10,49 +10,16 @@ export type Change = {
 };
 
 const shown = 30;
-const requestDigest = (key: string) => createHash('sha256').update(key).digest();
+export const requestDigest = (key: string) => createHash('sha256').update(key).digest();
 
-// These tables belong to this computer. They are stripped from portable backups.
+export function pruneActivity(db: DatabaseSync) {
+  db.prepare(
+    'DELETE FROM activity WHERE id <= (SELECT id FROM activity ORDER BY id DESC LIMIT 1 OFFSET ?)',
+  ).run(shown);
+}
+
 export class Connections {
-  constructor(private db: DatabaseSync) {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS clients(
-        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE COLLATE NOCASE NOT NULL,
-        code TEXT UNIQUE NOT NULL, access TEXT NOT NULL CHECK(access IN ('read','ask','routine')),
-        assistant TEXT NOT NULL DEFAULT 'other'
-      );
-      CREATE TABLE IF NOT EXISTS activity(
-        id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, source TEXT NOT NULL,
-        op TEXT NOT NULL, projectId INTEGER NOT NULL, project TEXT NOT NULL,
-        entryId INTEGER, start INTEGER, end INTEGER, automatic INTEGER NOT NULL,
-        undone INTEGER NOT NULL DEFAULT 0, fingerprint TEXT
-      );
-      CREATE TABLE IF NOT EXISTS time_requests(digest BLOB PRIMARY KEY) WITHOUT ROWID;
-    `);
-    // Profiles created by earlier builds of this feature lack the assistant column.
-    if (!db.prepare("SELECT 1 FROM pragma_table_info('clients') WHERE name='assistant'").get())
-      db.exec("ALTER TABLE clients ADD COLUMN assistant TEXT NOT NULL DEFAULT 'other'");
-    // Preserve every surviving request before trimming older builds' activity logs.
-    if (db.prepare("SELECT 1 FROM pragma_table_info('activity') WHERE name='request'").get()) {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const save = db.prepare('INSERT OR IGNORE INTO time_requests(digest) VALUES(?)');
-        for (const row of db.prepare('SELECT request FROM activity WHERE request IS NOT NULL').iterate())
-          save.run(requestDigest(String(row.request)));
-        db.exec('UPDATE activity SET request=NULL WHERE request IS NOT NULL');
-        this.prune();
-        db.exec('COMMIT');
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
-    }
-  }
-  private prune() {
-    this.db
-      .prepare('DELETE FROM activity WHERE id <= (SELECT id FROM activity ORDER BY id DESC LIMIT 1 OFFSET ?)')
-      .run(shown);
-  }
+  constructor(private db: DatabaseSync) {}
   list() {
     return this.db
       .prepare('SELECT id,name,access,assistant FROM clients ORDER BY id')
@@ -125,7 +92,7 @@ export class Connections {
         +change.automatic,
         change.automatic ? this.fingerprint(projectId, entryId) : null,
       );
-    this.prune();
+    pruneActivity(this.db);
   }
   checkRequest(request: string) {
     if (this.db.prepare('SELECT 1 FROM time_requests WHERE digest=?').get(requestDigest(request)))

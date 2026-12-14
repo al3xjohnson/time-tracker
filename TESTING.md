@@ -2,13 +2,14 @@
 
 Run `npm run test:all` after the [development setup](README.md#development). The tests use synthetic projects, temporary application profiles and real SQLite files. No bot account, server or personal database is needed. The command launches several desktop windows and deliberately stops a dedicated test process.
 
-[Local checks](#what-the-checks-cover) · [Performance limits](#measuring-responsiveness) · [Release test results](#release-test-results) · [Visual changes](#visual-changes) · [CI and native installation](#ci-and-native-installation)
+[Local checks](#what-the-checks-cover) · [Performance limits](#measuring-responsiveness) · [Release test results](#release-test-results) · [Visual changes](#visual-changes) · [Direct upgrades](#direct-upgrades) · [CI and native installation](#ci-and-native-installation)
 
 ## What the checks cover
 
 | Command | Checks |
 | --- | --- |
 | `npm run check` | TypeScript and the unit test suite. These exercise timer updates, overlap decisions, reports, time zones, persistence, permission checks, retention, restore, rollback, recovery, CSV merges, project approvals, update signatures, checksums and oversized or invalid downloads. |
+| `npm run test:upgrades` | Checks direct upgrades from each supported Clockstitch release. [Fetch the release tags first](#direct-upgrades). |
 | `npm run test:coverage:app` | Instruments every executable TypeScript and TSX module in `src/` and combines unit tests, desktop flows, fault scenarios and the accessibility audit. Requires the Electron runtime and a graphical session. |
 | `npm run desktop:test` | Builds the app and drives it with Playwright. Includes timer and tray interactions, control layout, editing, a real local MCP stdio client, restarts, undo after restore and a real 30-second backup cycle. Checks onboarding, navigating historical weeks, decimal hours, minute entry, switching to exact times, lengthening and shortening a manual session with exact report totals, saving notes while stopping a timer, and project creation, multiple assistant permissions, adding time, undo, revocation and CSV transfers via MCP and the helper, including live UI updates. Native file dialogs and an invalid update response are simulated. |
 | `npm run test:crash` | Terminates the Electron test process after a committed change. Reopens the same profile and checks the running timer, new project and manual backup. |
@@ -99,9 +100,15 @@ GitHub's macOS 15 runner renders some text and icon edges differently from the l
 
 For a live Windows acceptance check, use the [illustrated walkthrough](docs/grok-bot-windows.md) with sample data and a private bot. Verify Allow once, approve a first entry, then test routine access, undo and disconnection. Confirm the saved skill in Grok Bot and check for credentials or personal paths before reusing it. Automated local tests cannot verify the bot's interpretation, policy, approval UI or skill storage.
 
+## Direct upgrades
+
+Fetch all release tags with `git fetch origin --tags`, then run `npm run test:upgrades` from a trusted checkout with Node 24, Git and tar. This runs the database and backup writers from each stable Clockstitch tag starting at 0.5.0, using synthetic profiles under `.cache`. It checks the profile location, a direct upgrade to the candidate, a second launch, old and new backups, restore, running timers, Unicode notes, preferences, database integrity and shared signing trust. Both historical platform updaters must accept the publisher's manifest with a temporary key and simulated installer bytes. Use the unprivileged quality job for this test. Never run historical code with a signing key.
+
+Add new schema changes at the end of `src/migrations.ts`. Keep each step synchronous and inside the runner's transaction. Preserve earlier steps and teach the backup reader how to handle any new portable format. Add regression tests for the old and new shapes. The unit suite also exercises denied backup writes, failed validation, interruption between steps, rollback, restart and rejection of newer schemas.
+
 ## CI and native installation
 
-[Clockstitch desktop](.github/workflows/desktop.yml) runs quality checks, unit tests across time zones and Windows and Mac screenshot comparisons on pull requests, pushes to `main` and manual runs. A new push cancels an older run on the same PR or on `main`. Manual runs are separate.
+[Clockstitch desktop](.github/workflows/desktop.yml) runs quality checks, direct upgrade tests, unit tests across time zones and Windows and Mac screenshot comparisons on pull requests, pushes to `main` and manual runs. A new push cancels an older run on the same PR or on `main`. Manual runs are separate.
 
 The Mac visual job also runs the desktop audit. The [visual comparisons](tests/visual.mjs) use renderer fixtures. Native installer jobs can capture failures in the installed app with a temporary test profile. During the automatic backup wait, the desktop test temporarily disables input to its own window on local interactive desktops. CI keeps it enabled.
 

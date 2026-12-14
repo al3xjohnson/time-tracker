@@ -368,15 +368,22 @@ async function checkBackups(page, home) {
 
 // These startup flows exit before a window exists, so observe the process
 // result, native prompts and the untouched database directly.
-async function checkAbandonedRecovery(file) {
+async function checkAbandonedRecovery(file, profile) {
   for (const step of ['prompt', 'picker', 'preview', 'newer']) {
     const home = join(root, step);
     await mkdir(join(home, 'temp'), { recursive: true });
     const path = join(home, 'clockstitch.sqlite');
     if (step === 'newer') {
       const db = new DatabaseSync(path);
-      db.exec('PRAGMA user_version=2');
-      db.close();
+      // Use the schema created by the built app so this stays one version ahead.
+      const current = new DatabaseSync(join(profile, 'clockstitch.sqlite'), { readOnly: true });
+      try {
+        const version = current.prepare('PRAGMA user_version').get().user_version;
+        db.exec('PRAGMA user_version=' + (version + 1));
+      } finally {
+        current.close();
+        db.close();
+      }
     } else await writeFile(path, 'damaged database');
     const before = await readFile(path);
     const env = {
@@ -530,7 +537,7 @@ try {
   await saveWindowCoverage(app);
   await app.close();
   app = undefined;
-  await checkAbandonedRecovery(file);
+  await checkAbandonedRecovery(file, home);
   await checkRecovery(file, true);
   await checkRecovery(file, false);
   console.log(
