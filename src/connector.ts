@@ -20,7 +20,7 @@ const dataDir = profileDir(
 const args = process.argv.slice(2);
 let connection: string | undefined;
 function request(input: Tool, signal?: AbortSignal): Promise<unknown> {
-  const unavailable = 'Open Clockstitch and turn on local access in Settings → Integrations.';
+  const unavailable = 'Open Clockstitch and connect an assistant in Settings → Integrations.';
   return new Promise((resolve, reject) => {
     let descriptor;
     try {
@@ -173,6 +173,10 @@ async function main() {
   if (args[0] === '--profile') connection = readProfile(dataDir, args.splice(0, 2)[1] ?? '');
   else if (process.env.CLOCKSTITCH_PROFILE !== undefined)
     connection = readProfile(dataDir, process.env.CLOCKSTITCH_PROFILE);
+  if (!connection)
+    throw Error(
+      'Connect an assistant in Clockstitch Settings → Integrations and copy fresh setup instructions.',
+    );
   const input = parseCommand(args);
   if (input === 'mcp') return mcp();
   console.log(JSON.stringify(await request(input)));

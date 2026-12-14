@@ -4,9 +4,9 @@ Use the Clockstitch and Grok Bot desktop apps on the same Windows PC. Keep both 
 
 ## 1. Choose your assistant
 
-In Clockstitch, open **Settings → Integrations** and turn on **Local access**. This lets apps running under your Windows account read project names, running timers and totals. Notes stay out of the assistant’s responses.
+In Clockstitch, open **Settings → Integrations**. Choose **Connect an assistant** or **Add assistant** if you already have a connection.
 
-Select **Grok Bot**. Keep the suggested name or give this connection a name you’ll recognize, like “Work timer.” Choose **Continue**. Leave **Ask every time** selected for your first entry.
+Select **Grok Bot**. Keep the suggested name or enter a name you’ll recognize, like “Work timer.” Leave **Ask every time** selected for your first entry. Review what Grok Bot can read, then choose **Connect assistant**.
 
 ![Choosing Grok Bot with the suggested name](../screenshots/assistant-choose.png)
 
@@ -35,7 +35,7 @@ Then try “Add 30 minutes to Studio for yesterday.” Use your own project and 
 - **In Clockstitch**, choose **Allow routine changes** for this connection if you want it to add time, start and stop timers or create projects without asking each time. You’ll still review overlaps, edits, deletions and CSV transfers. You can undo an automatic change in **Recent activity** while the affected records are unchanged.
 - **In Grok Bot**, keep **Settings → Computer → Your computer → Ask every time** for local execution. Choosing **Always allow** gives every bot on the account permission to run local commands. This is separate from what Clockstitch allows.
 
-Use **Add assistant** for each additional bot. Each has a separate name and permissions. **Disconnect** revokes one connection. Turning off **Local access** revokes them all.
+Use **Add assistant** for each additional bot. Each has a separate name and permissions. **Disconnect** revokes one connection. Use **Disconnect all assistants** to revoke all connections. Local access stops when you disconnect the last one.
 
 ## If you get stuck
 

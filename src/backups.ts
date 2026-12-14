@@ -43,8 +43,6 @@ const content = z.strictObject({
     seconds: z.boolean(),
     shortcuts: z.boolean(),
     sundayStart: z.boolean(),
-    connector: z.literal(false),
-    control: z.literal(false),
   }),
 });
 const invalid = 'Choose an intact Clockstitch backup. This file is damaged or has an unsupported format.';
@@ -96,6 +94,7 @@ function readBackupHeader(file: string) {
           "SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view') OR upper(sql) LIKE 'CREATE VIRTUAL%'",
         )
         .get() ||
+      db.prepare("SELECT 1 FROM preferences WHERE key IN ('connector','control') AND value<>0").get() ||
       db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok' ||
       db.prepare('PRAGMA foreign_key_check').get()
     )

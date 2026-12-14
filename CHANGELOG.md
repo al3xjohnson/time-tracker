@@ -10,6 +10,7 @@
 
 ### Changed
 
+- Choose an assistant and its permissions before enabling access. Older setups without a named connection need fresh instructions from **Settings → Integrations**. (#26)
 - Pinned projects no longer show a second label below the project name. (#17)
 
 ### Fixed

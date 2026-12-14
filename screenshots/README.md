@@ -150,9 +150,9 @@ These 36 captures use the desktop renderer with example projects and a fixed clo
 
 ## Data and access
 
-### Integrations · Local access off
+### Integrations · Connect an assistant
 
-[![Integrations · Local access off](integrations-off.png)](integrations-off.png)
+[![Integrations · Connect an assistant](integrations-off.png)](integrations-off.png)
 
 ### Approve a project request
 

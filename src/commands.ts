@@ -23,7 +23,12 @@ export function parseCommand(args: string[]): Tool | 'mcp' {
   let input: Tool;
   if (
     arg === undefined &&
-    (op === 'check' || op === 'projects' || op === 'status' || op === 'import' || op === 'export')
+    (op === 'ping' ||
+      op === 'check' ||
+      op === 'projects' ||
+      op === 'status' ||
+      op === 'import' ||
+      op === 'export')
   )
     input = { op };
   else if (op === 'create' && arg) input = { op, name: projectFields.name.parse(arg) };
@@ -33,7 +38,7 @@ export function parseCommand(args: string[]): Tool | 'mcp' {
     input = { op, id: Number(arg) };
   else
     throw Error(
-      'Usage: clockstitch check | projects | status | report today | report week | create "Name" | start ID | stop ID | add ID YYYY-MM-DD MINUTES REQUEST_ID | edit ENTRY_ID MINUTES | delete ENTRY_ID | import | export | mcp',
+      'Usage: clockstitch --profile PROFILE check | ping | projects | status | report today | report week | create "Name" | start ID | stop ID | add ID YYYY-MM-DD MINUTES REQUEST_ID | edit ENTRY_ID MINUTES | delete ENTRY_ID | import | export | mcp',
     );
   if (extra.length) throw Error('Unexpected arguments.');
   return input;

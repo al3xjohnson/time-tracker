@@ -543,9 +543,6 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   );
 }
 const root = createRoot(document.getElementById('root')!);
-Promise.all([
-  api.get(),
-  compact ? { theme: 'system' as const, path: '', mcp: '', helper: '', prompt: '' } : api.setup(),
-])
+Promise.all([api.get(), compact ? { theme: 'system' as const, path: '' } : api.setup()])
   .then(([initial, setup]) => root.render(<App initial={initial} setup={setup} />))
   .catch((e) => root.render(<p role="alert">Clockstitch could not open your timers. {e.message}</p>));

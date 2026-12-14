@@ -254,8 +254,34 @@ try {
   assert.ok((await getState(p)).entries.every((e) => e.end !== null));
   await go('Settings');
   await go('Integrations');
-  await audit('Integrations');
-  await p.getByRole('switch', { name: 'Local access' }).press('Space');
+  const originalSize = p.viewportSize();
+  for (const colorScheme of ['light', 'dark']) {
+    await p.emulateMedia({ colorScheme });
+    await p.waitForFunction(
+      (theme) => matchMedia('(prefers-color-scheme: ' + theme + ')').matches,
+      colorScheme,
+    );
+    for (const width of [680, 1056]) {
+      await p.setViewportSize({ width, height: 720 });
+      const start = p.getByRole('button', { name: 'Connect an assistant' });
+      await audit('Integrations ' + width + ' ' + colorScheme);
+      await start.press('Enter');
+      await p.getByLabel('Assistant', { exact: true }).selectOption('grok');
+      await p.getByLabel('Permissions', { exact: true }).selectOption('routine');
+      await audit('Connect and review ' + width + ' ' + colorScheme);
+      assert(
+        await p
+          .locator('.assistants,.assistant-new,main')
+          .evaluateAll((nodes) => nodes.every((n) => n.scrollWidth <= n.clientWidth + 1)),
+      );
+      await p.getByRole('button', { name: 'Cancel', exact: true }).press('Enter');
+      await start.and(p.locator(':focus')).waitFor();
+      assert.equal((await getState(p)).clients, undefined);
+    }
+  }
+  await p.getByRole('button', { name: 'Connect an assistant' }).press('Enter');
+  await p.getByLabel('Assistant', { exact: true }).and(p.locator(':focus')).waitFor();
+  await p.getByLabel('Assistant', { exact: true }).selectOption('other');
   await p.getByLabel('Assistant name').fill('Personal assistant');
   await p.getByLabel('Assistant name').press('Enter');
   await go('Copy setup instructions');
@@ -266,9 +292,8 @@ try {
   await go('Add assistant');
   await p.getByLabel('Assistant', { exact: true }).selectOption('grok');
   await audit('Choose assistant');
-  await go('Continue');
+  await go('Connect assistant');
   await p.getByText('Local commands and permissions').click();
-  const originalSize = p.viewportSize();
   for (const colorScheme of ['light', 'dark']) {
     await p.emulateMedia({ colorScheme });
     await p.waitForFunction(
@@ -296,8 +321,8 @@ try {
   await p.getByLabel('Permissions for Personal assistant').selectOption('routine');
   await audit('Routine permission');
   await p.keyboard.press('Escape');
-  await p.getByRole('switch', { name: 'Local access' }).click();
-  await go('Turn off');
+  await go('Disconnect all assistants');
+  await go('Disconnect all');
   await go('Back to settings');
   await p.getByRole('button', { name: 'Manage backups' }).press('Enter');
   await p.locator('main h1:focus').filter({ hasText: 'Local backups' }).waitFor();

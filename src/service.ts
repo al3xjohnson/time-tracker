@@ -25,7 +25,7 @@ import {
 
 type Pending = {
   request: Proposal;
-  clientId?: number;
+  clientId: number;
   requestKey?: string;
   signal: AbortSignal;
   resolve: (result: unknown) => void;
@@ -43,7 +43,7 @@ export class Service {
     private store: Tracker,
     private onChange: (s: State, changed?: Entry[]) => void,
     private timeout = 45000,
-    private transfer?: (op: 'import' | 'export', signal: AbortSignal, clientId?: number) => Promise<unknown>,
+    private transfer?: (op: 'import' | 'export', signal: AbortSignal, clientId: number) => Promise<unknown>,
     private clock: () => number = Date.now,
   ) {
     this.data = store.current();
@@ -54,16 +54,11 @@ export class Service {
     this.activity = this.store.connections.recent();
   }
   connectionCode(id: number) {
-    if (!this.data.settings.connector || !Number.isSafeInteger(id)) throw Error('Enable local access first.');
+    if (!Number.isSafeInteger(id)) throw Error('Choose a connected assistant.');
     return this.store.connections.code(id);
   }
   canRequest(clientId?: number) {
-    return (
-      this.data.settings.connector &&
-      (clientId === undefined
-        ? this.data.settings.control
-        : this.clients.some((c) => c.id === clientId && c.access !== 'read'))
-    );
+    return this.clients.some((c) => c.id === clientId && c.access !== 'read');
   }
   snapshot(): State {
     return {
@@ -100,8 +95,8 @@ export class Service {
     this.data = this.store.current();
   }
   private publish(changed?: Entry[]) {
-    if (!this.data.settings.connector) this.connected.clear();
     this.refreshConnections();
+    if (!this.clients.length) this.connected.clear();
     this.revision++;
     this.onChange(this.snapshot(), changed);
   }
@@ -121,7 +116,7 @@ export class Service {
     automatic: boolean,
     decision: 'allow' | 'switch' | 'parallel',
     signal: AbortSignal,
-    clientId?: number,
+    clientId: number,
     requestKey?: string,
   ): { result: unknown; changed?: Entry[] } {
     const { op, source } = request;
@@ -185,7 +180,7 @@ export class Service {
     // Timer updates carry no connection list, so a newly seen client needs a full update.
     return {
       result: { projectId: id, running: op === 'start', switched: decision === 'switch' },
-      changed: clientId === undefined || this.connected.has(clientId) ? changed : undefined,
+      changed: this.connected.has(clientId) ? changed : undefined,
     };
   }
   dispatch(revision: number, input: Action) {
@@ -207,7 +202,7 @@ export class Service {
       if (needsChoice !== (a.decision !== 'allow')) throw Error('Choose a timer action.');
       const done = this.perform(p.request, false, a.decision, p.signal, p.clientId, p.requestKey);
       changed = done.changed;
-      if (p.clientId) this.connected.add(p.clientId);
+      this.connected.add(p.clientId);
       this.pending = null;
       p.cleanup();
       p.resolve(done.result);
@@ -220,12 +215,17 @@ export class Service {
   async tool(source: Source, input: Tool, signal: AbortSignal, connection?: unknown) {
     if (this.restoring) throw Error('Restore in progress. Try again shortly.');
     const { settings, entries, projects } = this.data;
-    if (!settings.connector) throw Error('Enable local access in Clockstitch first.');
+    if (connection === undefined)
+      throw Error(
+        'Connect an assistant in Clockstitch Settings → Integrations and copy the new ' +
+          (source === 'Local MCP' ? 'MCP configuration.' : 'setup instructions.'),
+      );
+    const client = this.store.connections.identify(connection);
     const a = toolSchema.parse(input);
-    const client = connection === undefined ? undefined : this.store.connections.identify(connection);
     if (signal.aborted) throw Error('Client disconnected.');
+    // A local self-test proves the helper can reach this profile, not that its assistant has used it.
+    if (a.op === 'ping') return { ok: true };
     if (
-      client &&
       !this.connected.has(client.id) &&
       (a.op === 'check' || a.op === 'projects' || a.op === 'status' || a.op === 'report')
     ) {
@@ -242,7 +242,7 @@ export class Service {
       };
       return {
         connected: true,
-        access: client?.access ?? (settings.control ? 'ask' : 'read'),
+        access: client.access,
         today: localDate(now),
         yesterday: localDate(addDays(dayStart(now), -1)),
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -277,8 +277,8 @@ export class Service {
           .map((p) => ({ id: p.id, name: p.name, ms: s.totals.get(p.id) })),
       };
     }
-    if (!this.canRequest(client?.id)) throw Error('Change requests are disabled in Clockstitch.');
-    const base = { id: randomUUID(), source: client?.name ?? source, expires: this.clock() + this.timeout };
+    if (!this.canRequest(client.id)) throw Error('Change requests are disabled in Clockstitch.');
+    const base = { id: randomUUID(), source: client.name, expires: this.clock() + this.timeout };
     let request: Proposal;
     let requestKey: string | undefined;
     let routine = false;
@@ -308,7 +308,7 @@ export class Service {
       const project = projectList.find((p) => p.id === a.id);
       if (!project) throw Error('Unknown or archived project.');
       if (a.op === 'add') {
-        requestKey = String(client?.id ?? source) + '/' + a.requestId;
+        requestKey = String(client.id) + '/' + a.requestId;
         this.store.connections.checkRequest(requestKey);
         const day = Date.parse(a.date + 'T00:00:00');
         const now = this.clock();
@@ -335,7 +335,7 @@ export class Service {
       request = { ...base, ...a };
     }
     if (this.pending) throw Error('Another request is waiting for approval.');
-    if (routine && client?.access === 'routine') {
+    if (routine && client.access === 'routine') {
       const { result, changed } = this.perform(request, true, 'allow', signal, client.id, requestKey);
       this.connected.add(client.id);
       this.publish(changed);
@@ -353,7 +353,7 @@ export class Service {
       signal.addEventListener('abort', abort, { once: true });
       this.pending = {
         request,
-        clientId: client?.id,
+        clientId: client.id,
         requestKey,
         signal,
         resolve,

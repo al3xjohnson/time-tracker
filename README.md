@@ -92,7 +92,7 @@ Shortcuts apply while Clockstitch has focus. Number keys work on today’s Timer
 
 **Where is my data?** Check **Settings → Local data**. Time entries stay on this computer. Installed builds contact GitHub for updates. CSV exports and backup files include notes. Use **Settings → Backup destination** for [automatic copies to a private OneDrive or Google Drive folder](docs/guide.md#copy-backups-to-onedrive-or-google-drive). See [backup and restore](docs/guide.md#local-backups-and-restore), [CSV format](docs/guide.md#move-projects-and-entries-with-csv) and [security](SECURITY.md).
 
-**Why is the connector offline?** Open Clockstitch and enable **Settings → Integrations → Local access**. Run **Test local helper**. Copy fresh instructions or MCP configuration if you moved the app. A client needs local execution on this computer.
+**Why is my assistant offline?** Keep Clockstitch open. In **Settings → Integrations**, choose **Connect an assistant** or **Add assistant**. If you already have a named connection, choose **Set up** and copy fresh instructions. Older commands without a profile need a named connection. Your assistant must be able to run commands on this computer.
 
 **How do I check my version and update?** Open **Settings** to see **Current version** or choose **Check for updates**. Installed copies check 30 seconds after launch and every six hours while running. When a new version is available, click **Install update** below the main navigation. Clockstitch verifies the download, installs it and restarts. Timers keep counting.
 

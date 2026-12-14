@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import {
   Check,
   ChevronLeft,
   Copy,
   Plus,
-  PlugZap,
+  MessagesSquare,
+  ShieldCheck,
   Undo2,
   Link2Off,
   Clock3,
@@ -29,11 +30,11 @@ function CopyButton({
   k,
   client,
   children,
-  primary = k === 'prompt' && !!client,
+  primary = k === 'prompt',
 }: {
   primary?: boolean;
   k: 'helper' | 'prompt' | 'mcp' | 'skill';
-  client?: number;
+  client: number;
   children: ReactNode;
 }) {
   const [result, setResult] = useState('');
@@ -57,6 +58,29 @@ function CopyButton({
     </button>
   );
 }
+function TestHelper({ id }: { id: number }) {
+  const [result, setResult] = useState('');
+  async function test() {
+    setResult('Testing…');
+    try {
+      await api.checkHelper(id);
+      setResult('The local helper is working. Ask your assistant to check the connection.');
+    } catch {
+      setResult('Could not reach the local helper. Reopen Clockstitch and try again.');
+    }
+  }
+  return (
+    <>
+      <div className="row">
+        <button className="outline" disabled={result === 'Testing…'} onClick={test}>
+          Test local helper
+        </button>
+      </div>
+      <p role="status">{result}</p>
+    </>
+  );
+}
+
 function GrokSetup({ client, project }: { client: Client; project?: string }) {
   return (
     <div className="assistant-help">
@@ -122,6 +146,7 @@ function GrokSetup({ client, project }: { client: Client; project?: string }) {
           Grok Bot’s command connector runs in the cloud. Use the setup message here to run the included
           helper on this computer. Clockstitch’s permission controls only what the helper can change.
         </p>
+        <TestHelper id={client.id} />
       </details>
     </div>
   );
@@ -171,6 +196,7 @@ function Instructions({ client, project }: { client: Client; project?: string })
           runs only in the cloud can’t reach it. If your app offers local MCP servers, use the configuration
           below.
         </p>
+        <TestHelper id={client.id} />
       </details>
       <details>
         <summary>Advanced setup with MCP</summary>
@@ -317,11 +343,19 @@ function Changes({ ui, activity }: { ui: UI; activity: Activity[] }) {
   );
 }
 
-export function Bot({ ui }: { ui: UI }) {
-  const { settings, clients = [], activity = [] } = ui.state;
-  const [history, setHistory] = useState(false);
-  const [result, setResult] = useState('');
-  const [adding, setAdding] = useState(false);
+function AccessOptions() {
+  return (
+    <>
+      <option value="ask">Ask every time</option>
+      <option value="read">Read only</option>
+      <option value="routine">Allow routine changes</option>
+    </>
+  );
+}
+
+function NewConnection({ ui, onClose }: { ui: UI; onClose: (name?: string) => void }) {
+  const clients = ui.state.clients ?? [];
+  const [access, setAccess] = useState<ClientAccess>('ask');
   const [name, setName] = useState('');
   const [assistant, setAssistant] = useState<Assistant | ''>('');
   function selectAssistant(next: Assistant) {
@@ -336,28 +370,101 @@ export function Bot({ ui }: { ui: UI }) {
     if (!name.trim() || name === suggestion(assistant || 'other')) setName(suggestion(next));
     setAssistant(next);
   }
+  return (
+    <form
+      className="assistant-new"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const chosen = name.trim();
+        if (chosen && assistant && (await ui.act({ kind: 'connect', name: chosen, assistant, access })))
+          onClose(chosen);
+      }}
+    >
+      <h2>Connect an assistant</h2>
+      <div className="assistant-fields">
+        <div className="assistant-field">
+          <label htmlFor="assistant-type">Assistant</label>
+          <select
+            id="assistant-type"
+            required
+            autoFocus
+            value={assistant}
+            onChange={(e) => selectAssistant(e.target.value as Assistant)}
+          >
+            <option value="" disabled>
+              Choose an assistant
+            </option>
+            {Object.entries(assistants).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="assistant-field">
+          <label htmlFor="assistant-name">Assistant name</label>
+          <input
+            id="assistant-name"
+            value={name}
+            placeholder="Work assistant"
+            maxLength={64}
+            required
+            onChange={(e) => {
+              if (!assistant) setAssistant('other');
+              setName(e.target.value);
+            }}
+          />
+        </div>
+      </div>
+      <div className="assistant-field">
+        <label htmlFor="assistant-permissions">Permissions</label>
+        <select
+          id="assistant-permissions"
+          value={access}
+          onChange={(e) => setAccess(e.target.value as ClientAccess)}
+          aria-describedby="access-summary"
+        >
+          <AccessOptions />
+        </select>
+      </div>
+      <div className="access-summary" id="access-summary">
+        <ShieldCheck aria-hidden="true" />
+        <div>
+          <p>This assistant can read project names, running timers and totals. Notes stay private.</p>
+          <p aria-live="polite">
+            {access === 'ask'
+              ? 'Clockstitch will ask you to approve each change.'
+              : access === 'read'
+                ? 'This assistant can’t make changes.'
+                : 'It can add time, start and stop timers and create projects without asking. You’ll still approve overlaps, edits, deletions and CSV transfers.'}
+          </p>
+        </div>
+      </div>
+      <div className="right">
+        <button type="button" className="ghost" onClick={() => onClose()}>
+          Cancel
+        </button>
+        <button type="submit" className="primary" disabled={!assistant || !name.trim()}>
+          {access === 'routine' ? 'Connect and allow routine changes' : 'Connect assistant'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function Bot({ ui }: { ui: UI }) {
+  const { clients = [], activity = [] } = ui.state;
+  const [history, setHistory] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
   const [opened, setOpened] = useState<string>();
   const [confirm, setConfirm] = useState<
     { kind: 'routine' | 'disconnect'; client: Client } | { kind: 'off' }
   >();
   const active = clients.find((c) => c.name === opened);
-  useEffect(() => {
-    if (!settings.connector) {
-      setOpened(undefined);
-      setAdding(false);
-      setName('');
-      setAssistant('');
-      setResult('');
-    }
-  }, [settings.connector]);
-  async function test() {
-    setResult('Testing…');
-    try {
-      const n = await api.checkHelper();
-      setResult('Local helper responded with ' + n + ' running ' + (n === 1 ? 'timer.' : 'timers.'));
-    } catch {
-      setResult('Could not reach the helper. Check local access and reopen Clockstitch.');
-    }
+  function add() {
+    setOpened(undefined);
+    setAdding(true);
   }
   const close = () => setConfirm(undefined);
   return (
@@ -368,31 +475,7 @@ export function Bot({ ui }: { ui: UI }) {
       </button>
       <Heading title="Integrations" sub="Connect assistants to Clockstitch on this computer." />
       <section className="assistants" aria-label="Assistant connections">
-        <div className="connector">
-          <span className="tile">
-            <PlugZap />
-          </span>
-          <div className="stack expand">
-            <strong>Local access</strong>
-            <p>
-              {settings.connector
-                ? 'Local apps can read project names, running timers and totals. Notes stay private.'
-                : 'Off. Turn this on to let local apps read project names, running timers and totals.'}
-            </p>
-          </div>
-          <input
-            type="checkbox"
-            role="switch"
-            className="toggle"
-            aria-label="Local access"
-            checked={settings.connector}
-            onChange={(e) => {
-              if (!e.target.checked && clients.length) setConfirm({ kind: 'off' });
-              else void ui.act({ kind: 'settings', key: 'connector', value: e.target.checked });
-            }}
-          />
-        </div>
-        {(settings.connector || activity.length > 0) && (
+        {!adding && (clients.length > 0 || activity.length > 0) && (
           <div className="spread assistant-tools">
             <div className="seg">
               {['Assistants', 'Recent activity'].map((label, i) => (
@@ -406,94 +489,43 @@ export function Bot({ ui }: { ui: UI }) {
                 </button>
               ))}
             </div>
-            {settings.connector && clients.length > 0 && !history && !adding && (
-              <button
-                className="outline"
-                onClick={() => {
-                  setAdding(true);
-                  setOpened(undefined);
-                }}
-              >
+            {clients.length > 0 && !history && (
+              <button className="outline" ref={addButton} onClick={add}>
                 <Plus />
                 Add assistant
               </button>
             )}
           </div>
         )}
-        {history ? (
+        {adding ? (
+          <NewConnection
+            ui={ui}
+            onClose={(chosen) => {
+              setAdding(false);
+              setOpened(chosen);
+              if (!chosen) requestAnimationFrame(() => addButton.current?.focus());
+            }}
+          />
+        ) : history ? (
           <Changes ui={ui} activity={activity} />
-        ) : settings.connector ? (
+        ) : clients.length === 0 ? (
+          <div className="assistant-welcome">
+            <span className="assistant-mark">
+              <MessagesSquare aria-hidden="true" />
+            </span>
+            <h2>Track time from a conversation</h2>
+            <p>
+              Ask an assistant to log time, start a timer or check your weekly totals. Choose what each
+              assistant can do.
+            </p>
+            <button ref={addButton} className="primary" onClick={add}>
+              <Plus />
+              Connect an assistant
+            </button>
+            <small>Access stays off until you confirm a connection.</small>
+          </div>
+        ) : (
           <>
-            {(adding || clients.length === 0) && (
-              <form
-                className="assistant-new"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const chosen = name.trim();
-                  if (
-                    chosen &&
-                    (await ui.act({ kind: 'connect', name: chosen, assistant: assistant || 'other' }))
-                  ) {
-                    setOpened(chosen);
-                    setName('');
-                    setAssistant('');
-                    setAdding(false);
-                  }
-                }}
-              >
-                <h2>Connect an assistant</h2>
-                <p>
-                  Choose your assistant for setup instructions. You’ll approve each change unless you choose
-                  otherwise.
-                </p>
-                <label htmlFor="assistant-type">Assistant</label>
-                <select
-                  id="assistant-type"
-                  value={assistant}
-                  autoFocus={adding}
-                  onChange={(e) => selectAssistant(e.target.value as Assistant)}
-                >
-                  <option value="" disabled>
-                    Choose an assistant
-                  </option>
-                  {Object.entries(assistants).map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-                <label htmlFor="assistant-name">Assistant name</label>
-                <div className="row">
-                  <input
-                    id="assistant-name"
-                    value={name}
-                    placeholder="Work assistant"
-                    maxLength={64}
-                    required
-                    onChange={(e) => {
-                      if (!assistant) setAssistant('other');
-                      setName(e.target.value);
-                    }}
-                  />
-                  {adding && (
-                    <button
-                      type="button"
-                      className="ghost"
-                      onClick={() => {
-                        setAdding(false);
-                        setName('');
-                        setAssistant('');
-                      }}
-                    >
-                      Cancel
-                    </button>
-                  )}
-                  <button type="submit" className="primary" disabled={!name.trim()}>
-                    Continue
-                  </button>
-                </div>
-              </form>
-            )}
             {clients.map((client) => (
               <div className="assistant-item" key={client.id}>
                 <div className="assistant-row">
@@ -515,9 +547,7 @@ export function Bot({ ui }: { ui: UI }) {
                       else void ui.act({ kind: 'permission', id: client.id, access });
                     }}
                   >
-                    <option value="read">Read only</option>
-                    <option value="ask">Ask every time</option>
-                    <option value="routine">Allow routine changes</option>
+                    <AccessOptions />
                   </select>
                   <button
                     className="outline"
@@ -540,59 +570,24 @@ export function Bot({ ui }: { ui: UI }) {
                 )}
               </div>
             ))}
-            {clients.length > 0 && (
-              <p className="assistant-note">
-                <strong>Routine changes</strong> include adding time, starting or stopping a timer and
-                creating a project. You’ll still approve overlaps, edits, deletions and CSV transfers.
-              </p>
-            )}
-            <details className="assistant-more try">
-              <summary>Other local apps and troubleshooting</summary>
-              <div className="setting">
-                <div className="stack">
-                  <strong>Allow requests from other local apps</strong>
-                  <p>
-                    Apps without their own setup code{' '}
-                    {settings.control
-                      ? 'must ask you before each change.'
-                      : 'can only read projects and totals.'}
-                  </p>
-                </div>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  className="toggle"
-                  aria-label="Allow requests from other local apps"
-                  checked={settings.control}
-                  onChange={(e) => ui.act({ kind: 'settings', key: 'control', value: e.target.checked })}
-                />
-              </div>
-              <div className="row">
-                <button className="outline" disabled={result === 'Testing…'} onClick={test}>
-                  Test local helper
-                </button>
-                <CopyButton k="helper">Copy test command</CopyButton>
-                <CopyButton k="mcp">Copy MCP config</CopyButton>
-              </div>
-              <div role="status">{result}</div>
-            </details>
-          </>
-        ) : (
-          <div className="assistant-new">
-            <h2>Track time from a conversation</h2>
-            <p>
-              After you turn on local access, connect one or more assistants. You can give each one different
-              permissions.
+            <p className="assistant-note">
+              <strong>Routine changes</strong> include adding time, starting or stopping a timer and creating
+              a project. You’ll still approve overlaps, edits, deletions and CSV transfers.
             </p>
-            <p>Your assistant needs to run commands on this computer or support a local MCP server.</p>
-          </div>
+            {clients.length > 1 && (
+              <button className="tlink assistant-off" onClick={() => setConfirm({ kind: 'off' })}>
+                <Link2Off />
+                Disconnect all assistants
+              </button>
+            )}
+          </>
         )}
       </section>
       {confirm && (
         <Dialog
           title={
             confirm.kind === 'off'
-              ? 'Turn off local access?'
+              ? 'Disconnect all assistants?'
               : confirm.kind === 'routine'
                 ? 'Allow routine changes?'
                 : 'Disconnect assistant?'
@@ -625,7 +620,7 @@ export function Bot({ ui }: { ui: UI }) {
                 if (
                   await ui.act(
                     confirm.kind === 'off'
-                      ? { kind: 'settings', key: 'connector', value: false }
+                      ? { kind: 'disconnectAll' }
                       : confirm.kind === 'routine'
                         ? { kind: 'permission', id: confirm.client.id, access: 'routine' }
                         : { kind: 'disconnect', id: confirm.client.id },
@@ -635,7 +630,7 @@ export function Bot({ ui }: { ui: UI }) {
               }}
             >
               {confirm.kind === 'off'
-                ? 'Turn off'
+                ? 'Disconnect all'
                 : confirm.kind === 'routine'
                   ? 'Allow routine changes'
                   : 'Disconnect'}

@@ -17,8 +17,6 @@ const initial: Settings = {
   seconds: true,
   sundayStart: false,
   shortcuts: true,
-  connector: false,
-  control: false,
 };
 export class Tracker {
   private db: DatabaseSync;
@@ -56,6 +54,8 @@ export class Tracker {
       CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY,value INTEGER NOT NULL);
       `);
       this.connections = new Connections(this.db);
+      // Only named connections enable the bridge. Retire both legacy switches.
+      this.db.exec("DELETE FROM preferences WHERE key IN ('connector','control')");
       if (schemaVersion === 0) this.db.exec('PRAGMA user_version=1');
     } catch (e) {
       this.db.close();
@@ -340,24 +340,17 @@ export class Tracker {
         case 'connect':
         case 'disconnect':
         case 'permission':
-          if (!get("SELECT key FROM preferences WHERE key='connector' AND value=1"))
-            throw Error('Enable local access first.');
           this.connections.manage(a);
           break;
         case 'undoAutomatic':
           this.connections.undo(a.id, a.overlap);
           this.maxSpan = undefined;
           break;
+        case 'disconnectAll':
+          this.db.exec('DELETE FROM clients');
+          break;
         case 'settings':
-          if (
-            a.key === 'control' &&
-            a.value &&
-            !get("SELECT key FROM preferences WHERE key='connector' AND value=1")
-          )
-            throw Error('Enable local access first.');
           run('INSERT OR REPLACE INTO preferences(key,value) VALUES(?,?)', a.key, +a.value);
-          if (a.key === 'connector' && !a.value)
-            this.db.exec("DELETE FROM preferences WHERE key='control'; DELETE FROM clients;");
           break;
         case 'answer':
           throw Error('There is no active request.');

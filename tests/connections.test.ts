@@ -34,7 +34,6 @@ function fixture(t: test.TestContext, path = ':memory:') {
     return { code: svc.connectionCode(id), id };
   };
   const routine = () => {
-    act({ kind: 'settings', key: 'connector', value: true });
     const { id, code } = connect('Work');
     act({ kind: 'permission', id, access: 'routine' });
     return code;
@@ -54,9 +53,50 @@ function fixture(t: test.TestContext, path = ':memory:') {
   };
 }
 const add = { op: 'add', id: 1, date: '2025-06-05', minutes: 120, requestId: 'retro-1' } as const;
+test('a named connection is required even on an upgrade with both legacy switches enabled', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-opt-in-'));
+  const path = join(dir, 'profile.sqlite');
+  const old = new DatabaseSync(path);
+  old.exec(`CREATE TABLE preferences(key TEXT PRIMARY KEY,value INTEGER NOT NULL);
+    INSERT INTO preferences VALUES ('connector',1),('control',1)`);
+  old.close();
+  const { svc, act, state, call } = fixture(t, path);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(state().clients, undefined);
+  const unnamed = async () => {
+    for (const input of [
+      { op: 'check' },
+      { op: 'ping' },
+      { op: 'projects' },
+      { op: 'status' },
+      { op: 'report', period: 'today' },
+      { op: 'create', name: 'Unexpected' },
+      { op: 'export' },
+    ] as const) {
+      await assert.rejects(call(undefined, input), /Connect an assistant/);
+    }
+    assert.equal(state().pending, null);
+    assert.equal(state().projects.length, 0);
+  };
+  await unnamed();
+  assert.throws(() => act({ kind: 'connect', name: '  ' }));
+  assert.equal(state().clients, undefined);
+  act({ kind: 'connect', name: 'First', access: 'read' });
+  const code = svc.connectionCode(1);
+  assert.equal(state().clients![0].access, 'read');
+  await assert.rejects(call(code, { op: 'create', name: 'Unexpected' }), /disabled/);
+  await unnamed();
+  act({ kind: 'connect', name: 'Second', access: 'routine' });
+  const second = svc.connectionCode(2);
+  assert.equal(state().clients![1].access, 'routine');
+  act({ kind: 'disconnectAll' });
+  assert.equal(state().clients, undefined);
+  await unnamed();
+  for (const id of [code, second]) await assert.rejects(call(id, { op: 'projects' }), /revoked/);
+});
+
 test('local check returns calendar context and access without project data', async (t) => {
   const { act, call, svc, state } = fixture(t);
-  act({ kind: 'settings', key: 'connector', value: true });
   act({ kind: 'connect', name: 'My timer', assistant: 'grok' });
   const code = svc.connectionCode(1);
   const check = parseCommand(['check']);
@@ -69,7 +109,9 @@ test('local check returns calendar context and access without project data', asy
     yesterday: '2026-12-13',
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
-  assert.deepEqual(await call(undefined, check), { ...result, access: 'read' });
+  await assert.rejects(call(undefined, check), /Connect an assistant/);
+  assert.equal(state().clients![0].connected, false);
+  assert.deepEqual(await call(code, { op: 'ping' }), { ok: true });
   assert.equal(state().clients![0].connected, false);
   assert.deepEqual(await call(code, check), { ...result, access: 'ask' });
   assert.equal(state().clients![0].assistant, 'grok');
@@ -98,9 +140,8 @@ test('helper syntax checks dates, whole minutes, request IDs and completed entry
 });
 test('no implicit trust, per-client verification, read-only, request, automatic and single revocation', async (t) => {
   const { svc, call, connect, routine, state, act, answer } = fixture(t);
-  assert.equal(state().settings.connector, false);
-  assert.throws(() => connect('Work'), /Enable/);
-  assert.throws(() => svc.connectionCode(1), /Enable/);
+  assert.equal(state().clients, undefined);
+  assert.throws(() => svc.connectionCode(1), /no longer/);
   const code = routine();
   const other = connect('Review');
   assert.throws(() => connect('review'), /different name/);
@@ -114,29 +155,25 @@ test('no implicit trust, per-client verification, read-only, request, automatic 
   assert.equal(state().clients![0].connected, true);
   assert.equal(state().clients![1].connected, false);
   const create = { op: 'create', name: 'Studio' } as const;
-  await assert.rejects(call(undefined, create), /disabled/);
+  await assert.rejects(call(undefined, create), /Connect an assistant/);
   const pending = call(other.code, create);
   assert.equal(state().pending?.source, 'Review');
   await assert.rejects(call(code, create), /waiting/);
   answer('deny');
   await assert.rejects(pending, /denied/);
   act({ kind: 'permission', id: other.id, access: 'read' });
-  act({ kind: 'settings', key: 'control', value: true });
   await assert.rejects(call(other.code, create), /disabled/);
   await call(code, create);
   assert.equal(state().projects[0].name, 'Studio');
-  const generic = call(undefined, { op: 'start', id: 1 });
-  assert.equal(state().pending?.source, 'Local MCP');
-  answer('deny');
-  await assert.rejects(generic, /denied/);
+  await assert.rejects(call(undefined, { op: 'start', id: 1 }), /Connect an assistant/);
+  assert.equal(state().pending, null);
   act({ kind: 'disconnect', id: 1 });
   assert.throws(() => svc.connectionCode(1), /no longer/);
   assert.throws(() => act({ kind: 'permission', id: 1, access: 'routine' }), /no longer/);
   await assert.rejects(call(code, { op: 'status' }), /revoked/);
   assert.deepEqual(await call(other.code, { op: 'status' }), { running: [] });
-  act({ kind: 'settings', key: 'connector', value: false });
+  act({ kind: 'disconnectAll' });
   assert.equal(state().clients, undefined);
-  act({ kind: 'settings', key: 'connector', value: true });
   await assert.rejects(call(other.code, { op: 'status' }), /revoked/);
 });
 test('automatic changes are logged atomically and undo cannot overwrite new data', async (t) => {
@@ -254,6 +291,10 @@ test('connections and history survive restart, stay out of backups and clear on 
     ),
   );
   const backup = readBackup(file);
+  // A previous build kept global switches alongside named grants.
+  const legacy = new DatabaseSync(path);
+  legacy.exec("INSERT INTO preferences VALUES ('connector',1),('control',1)");
+  legacy.close();
   const next = new Tracker(path);
   try {
     assert.equal(next.connections.identify(code).access, 'routine');
@@ -262,7 +303,7 @@ test('connections and history survive restart, stay out of backups and clear on 
     await svc.restoreWith(async () => {
       next.replace(backup.data, backup.created, false);
     });
-    assert.equal(svc.snapshot().settings.connector, false);
+    assert.equal(svc.snapshot().clients, undefined);
     assert.equal(svc.snapshot().activity, undefined);
     assert.doesNotThrow(() => next.connections.checkRequest('1/' + add.requestId));
     assert.throws(() => next.connections.identify(code), /revoked/);
