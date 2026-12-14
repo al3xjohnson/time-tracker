@@ -1,0 +1,25 @@
+name: Scan dependencies with OSV
+
+on:
+  schedule:
+    - cron: '37 8 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/osv.yml
+      - scripts/security-scan.sh
+      - package-lock.json
+      - scripts/installers/requirements.txt
+
+permissions:
+  contents: read
+
+jobs:
+  osv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: bash scripts/security-scan.sh osv

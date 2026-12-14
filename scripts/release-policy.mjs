@@ -29,6 +29,20 @@ export function checkReleaseRun(build, head, runId) {
     throw Error('Expected this active Clockstitch release run on main.');
 }
 
+// Only scans from this candidate's quality job qualify, never a nightly run.
+export function requireSecurityChecks(jobs, hosted = false) {
+  const name = hosted ? 'desktop / quality' : 'quality';
+  const quality = jobs.find((job) => job.name === name && job.conclusion === 'success');
+  for (const check of [
+    'Check workflows with zizmor',
+    'Scan dependencies with OSV',
+    'Verify npm signatures',
+  ]) {
+    if (!quality?.steps?.some((step) => step.name === check && step.conclusion === 'success'))
+      throw Error('Missing successful security check: ' + check);
+  }
+}
+
 // The attest job depends on the installer build and both native test matrices.
 export function requireAttestationJob(jobs, hosted = false) {
   if (

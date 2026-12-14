@@ -17,6 +17,7 @@ import {
   latestStableTag,
   releaseTagRefs,
   requireAttestationJob,
+  requireSecurityChecks,
 } from './release-policy.mjs';
 import { requireUpgradeTests, sharedUpdateKeys, signedManifest } from './upgrade-policy.mjs';
 import { stageRelease } from './stage-release.mjs';
@@ -81,6 +82,7 @@ function checkTarget() {
 checkTarget();
 const { jobs } = api('actions/runs/' + id + '/jobs?per_page=100');
 requireUpgradeTests(jobs, hosted);
+requireSecurityChecks(jobs, hosted);
 requireAttestationJob(jobs, hosted);
 mkdirSync('release', { recursive: true });
 const dir = mkdtempSync(join('release', 'CI-' + head.slice(0, 7) + '-'));

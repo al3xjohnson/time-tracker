@@ -74,6 +74,8 @@ The macOS 15 ARM build verifies the tool bottles listed in [ci-tools.mjs](script
 
 An encrypted PKCS#8 Ed25519 PEM is supported. Supply its passphrase only to the publishing process using `CLOCKSTITCH_PUBLISH_PASSPHRASE` from your local secret manager. Keep both outside the repository. Never include a passphrase in the shell command or logs. Preserve a verified recovery copy before changing keys.
 
+The publisher checks that **Check workflows with zizmor**, **Scan dependencies with OSV** and **Verify npm signatures** all passed in the candidate's own quality job. A nightly scan cannot qualify a release. If a check fails, review the [security checks](TESTING.md#security-checks) and run the full candidate again after resolving the failure.
+
 The publisher requires a successful **Test direct upgrades** step in the same desktop run and checks the tagged public keys against the candidate. A missing tag, a changed tag commit or an empty set of shared signers stops the release. For a local run, fetch all release tags first. See [direct upgrade tests](TESTING.md#direct-upgrades).
 
 Existing clients accept a single signature. You can distribute a successor public key alongside the current key. Keep signing with a key trusted by **every** supported stable release, including users who missed the transition. **Verify only** checks public compatibility. The approved publish step also verifies the actual signature against that shared set before creating a tag. If no safe common signer remains, stop publishing and plan a separate recovery or trust transition. Never restore a compromised key to pass the check.

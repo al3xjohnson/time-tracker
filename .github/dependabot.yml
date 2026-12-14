@@ -1,13 +1,18 @@
 version: 2
 updates:
+  # Let routine versions age for a week. Security updates remain immediate.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     ignore:
       # Types must match the Node major bundled with Electron (24).
       - dependency-name: '@types/node'
@@ -19,3 +24,5 @@ updates:
     directory: /scripts/installers
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
