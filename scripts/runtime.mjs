@@ -25,29 +25,56 @@ export async function runtime(platform, arch) {
   const url = 'https://github.com/electron/electron/releases/download/v' + version + '/' + name;
   console.log('Getting', name);
   const attempts = 3;
+  const idleMs = 30000;
   for (let attempt = 1; attempt <= attempts; attempt++) {
+    const controller = new AbortController();
+    let timer;
+    const reset = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const err = new Error('Electron download stalled after ' + idleMs + 'ms');
+        err.retryable = true;
+        controller.abort(err);
+      }, idleMs);
+    };
     try {
       await rm(temp, { force: true });
+      reset();
       const response = await fetch(url, {
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
         },
-        signal: AbortSignal.timeout(120000),
+        signal: controller.signal,
       });
-      if (!response.ok) {
+      if (!response.ok || !response.body) {
         const err = new Error('Electron download failed: HTTP ' + response.status);
         err.retryable = response.status === 429 || response.status >= 500;
         throw err;
       }
-      await pipeline(response.body, createWriteStream(temp, { flags: 'wx' }));
-      if ((await digest(temp)) !== checksums[name]) throw new Error('Electron verification failed: ' + name);
+      reset();
+      await pipeline(
+        (async function* () {
+          for await (const chunk of response.body) {
+            reset();
+            yield chunk;
+          }
+        })(),
+        createWriteStream(temp, { flags: 'wx' }),
+      );
+      clearTimeout(timer);
+      if ((await digest(temp)) !== checksums[name]) {
+        const err = new Error('Electron verification failed: ' + name);
+        err.retryable = false;
+        throw err;
+      }
       await rename(temp, file);
       console.log('Verified', name);
       return file;
     } catch (err) {
+      clearTimeout(timer);
       await rm(temp, { force: true });
-      const retryable = err?.retryable ?? !String(err?.message || '').startsWith('Electron ');
+      const retryable = err?.retryable !== false;
       if (!retryable || attempt === attempts) throw err;
       const delay = 2000 * attempt;
       console.warn(`Download attempt ${attempt} failed for ${name} (${err.message}); retrying in ${delay}ms`);

@@ -27,23 +27,43 @@ const tools = [
 ];
 const ua =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
-async function get(url, token) {
+async function fetchBuffer(url, token) {
   const attempts = 3;
+  const idleMs = 30000;
   for (let attempt = 1; attempt <= attempts; attempt++) {
+    const controller = new AbortController();
+    let timer;
+    const reset = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const err = Error('Packaging download stalled after ' + idleMs + 'ms');
+        err.retryable = true;
+        controller.abort(err);
+      }, idleMs);
+    };
     try {
+      reset();
       const response = await fetch(url, {
         headers: { 'User-Agent': ua, ...(token ? { Authorization: 'Bearer ' + token } : {}) },
         credentials: 'omit',
-        signal: AbortSignal.timeout(60000),
+        signal: controller.signal,
       });
-      if (!response.ok) {
+      if (!response.ok || !response.body) {
         const err = Error('Packaging dependency unavailable (' + response.status + ')');
         err.retryable = response.status === 429 || response.status >= 500;
         throw err;
       }
-      return response;
+      reset();
+      const chunks = [];
+      for await (const chunk of response.body) {
+        reset();
+        chunks.push(chunk);
+      }
+      clearTimeout(timer);
+      return Buffer.concat(chunks);
     } catch (err) {
-      const retryable = err?.retryable ?? !String(err?.message || '').startsWith('Packaging dependency');
+      clearTimeout(timer);
+      const retryable = err?.retryable !== false;
       if (!retryable || attempt === attempts) throw err;
       const delay = 2000 * attempt;
       console.warn(`Fetch attempt ${attempt} failed (${err.message}); retrying in ${delay}ms`);
@@ -58,12 +78,12 @@ const cached =
 if (!cached) {
   for (const [name, checksum] of bottles) {
     const path = 'homebrew/core/' + name;
-    const { token } = await (
-      await get('https://ghcr.io/token?service=ghcr.io&scope=repository:' + path + ':pull')
-    ).json();
-    const body = Buffer.from(
-      await (await get('https://ghcr.io/v2/' + path + '/blobs/sha256:' + checksum, token)).arrayBuffer(),
+    const { token } = JSON.parse(
+      (
+        await fetchBuffer('https://ghcr.io/token?service=ghcr.io&scope=repository:' + path + ':pull')
+      ).toString('utf8'),
     );
+    const body = await fetchBuffer('https://ghcr.io/v2/' + path + '/blobs/sha256:' + checksum, token);
     if (createHash('sha256').update(body).digest('hex') !== checksum)
       throw Error('Checksum mismatch for ' + name);
     const archive = join(root, checksum + '.tar.gz');
