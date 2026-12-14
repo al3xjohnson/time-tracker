@@ -2,7 +2,19 @@
 
 ## Unreleased
 
-- See the current version at the top of Settings. Click **Install update** below the navigation bar to download, verify, install and restart Clockstitch on Windows and Mac. Active timers keep counting.
+### Added
+
+- See your installed version in Settings. Choose **Install update** to update and restart Clockstitch on Windows or Mac. Active timers keep counting. (#7)
+- Save a second copy of verified backups in a OneDrive or Google Drive folder. (#3)
+
+### Changed
+
+- Pinned projects no longer show a second label below the project name. (#17)
+
+### Fixed
+
+- Deleting a time entry from another screen now shows a confirmation. (#6)
+- Keyboard navigation and high-contrast controls are easier to use. (#2)
 
 ## 0.5.0
 

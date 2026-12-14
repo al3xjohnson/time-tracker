@@ -13,12 +13,32 @@ export function checkBuild(build, head) {
   }
 }
 
+// Release jobs use only the installers from the reusable desktop workflow
+// that already passed in this same run. An arbitrary dispatch is ineligible.
+export function checkReleaseRun(build, head, runId) {
+  if (
+    !Number.isSafeInteger(build.id) ||
+    String(build.id) !== runId ||
+    build.head_sha !== head ||
+    build.head_branch !== 'main' ||
+    build.event !== 'workflow_dispatch' ||
+    build.path !== '.github/workflows/publish.yml' ||
+    build.status !== 'in_progress' ||
+    build.conclusion !== null
+  )
+    throw Error('Expected this active Clockstitch release run on main.');
+}
+
 // The attest job depends on the installer build and both native test matrices.
-export function requireAttestationJob(jobs) {
-  if (!jobs.some((job) => job.name === 'attest' && job.conclusion === 'success')) {
-    throw Error(
-      'This push has no successful installer attestation. Use a full main build with a new release version.',
-    );
+export function requireAttestationJob(jobs, hosted = false) {
+  if (
+    !jobs.some(
+      (job) =>
+        (job.name === 'attest' || (hosted && job.name === 'desktop / attest')) &&
+        job.conclusion === 'success',
+    )
+  ) {
+    throw Error('Missing successful installer attestation. Start a new release with full installer tests.');
   }
 }
 
@@ -33,27 +53,39 @@ export function releaseTagRefs(pages) {
   });
 }
 
-// Compare components numerically so 0.10.0 follows 0.9.9. Ignore unrelated tags.
-export function isNewVersion(version, refs) {
-  if (!numericVersion.test(version)) throw Error('Use a numeric release version.');
-  const parts = version.split('.').map(Number);
-  for (const { ref } of refs) {
-    if (!ref.startsWith('refs/tags/v')) continue;
-    const tag = ref.slice('refs/tags/v'.length);
-    if (!numericVersion.test(tag)) continue;
-    const previous = tag.split('.').map(Number);
-    const index = parts.findIndex((value, i) => value !== previous[i]);
-    if (index === -1 || parts[index] < previous[index]) return false;
-  }
-  return true;
+export function latestVersion(tags) {
+  const versions = tags
+    .filter((tag) => tag.startsWith('v') && numericVersion.test(tag.slice(1)))
+    .map((tag) => tag.slice(1));
+  return versions.sort((a, b) => {
+    const left = a.split('.').map(Number);
+    const right = b.split('.').map(Number);
+    return right[0] - left[0] || right[1] - left[1] || right[2] - left[2];
+  })[0];
 }
 
-export function latestBuildId(runs, head) {
-  const build = runs[0];
-  if (!build || !Number.isSafeInteger(build.id) || build.id < 1)
-    throw Error('No desktop push build found for this main commit.');
-  if (build.status !== 'completed' || build.conclusion !== 'success')
-    throw Error('Wait for a successful desktop push build on main. Check ' + build.html_url);
-  checkBuild(build, head);
-  return String(build.id);
+export function nextVersion(tags, bump) {
+  const last = latestVersion(tags);
+  if (!last) throw Error('No previous stable release tag found.');
+  const index = ['major', 'minor', 'patch'].indexOf(bump);
+  if (index < 0) throw Error('Choose patch, minor or major.');
+  const parts = last.split('.').map(Number);
+  parts[index]++;
+  parts.fill(0, index + 1);
+  const version = parts.join('.');
+  if (!numericVersion.test(version)) throw Error('Version component exceeds the supported limit.');
+  return version;
+}
+
+export function latestStableTag(refs) {
+  const tags = refs
+    .filter(({ ref }) => ref.startsWith('refs/tags/'))
+    .map(({ ref }) => ref.slice('refs/tags/'.length));
+  return latestVersion(tags);
+}
+
+export function isNewVersion(version, refs) {
+  if (!numericVersion.test(version)) throw Error('Use a numeric release version.');
+  const latest = latestStableTag(refs);
+  return !latest || (version !== latest && latestVersion(['v' + latest, 'v' + version]) === version);
 }
