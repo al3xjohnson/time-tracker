@@ -318,6 +318,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         ) {
           const count = undo?.revision === revision ? undo.count + 1 : 1;
           setUndo({ entry, revision: revision + 1, count });
+          // The undo notice only renders in Time entries, so acknowledge the delete elsewhere.
+          if (page !== 'day' && page !== 'history') notify('Time entry deleted');
         } else notify('Time entry deleted');
       }
       if (a.kind === 'answer') {
