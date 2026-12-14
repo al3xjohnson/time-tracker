@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
 ### Added
 
@@ -9,11 +9,24 @@
 ### Changed
 
 - Choose an assistant and its permissions before enabling access. Older setups without a named connection need fresh instructions from **Settings → Integrations**. (#26)
-- Clockstitch downloads updates in the background. Choose **Restart to update** when you’re ready. Timers keep counting. (#25)
 
 ### Fixed
 
 - Windows now waits briefly if another program is using the Clockstitch executable during uninstall. If Windows still blocks removal, the app stays installed so you can try again. (#29)
+
+### Other changes
+
+- Expand Clockstitch test coverage and prevent duplicate backup restores (#23)
+
+[View all changes on GitHub](https://github.com/clockstitch/clockstitch/compare/9cd75335b4b7a9d588913c72bff4b5bcb1f49dc2...6667032c0cf825e3ec17da34865d28a501cae38e)
+
+## 0.8.0
+
+### Changed
+
+- Clockstitch downloads updates in the background. Choose **Restart to update** when you’re ready. Timers keep counting. (#25)
+
+[View all changes on GitHub](https://github.com/clockstitch/clockstitch/compare/3e14160dc19e82b0b1db11954690d2fdbd9391b7...9cd75335b4b7a9d588913c72bff4b5bcb1f49dc2)
 
 ## 0.7.0
 
@@ -44,6 +57,8 @@
 ## 0.5.0
 
 Track several projects at once on Windows or Mac. Clockstitch keeps your time entries and backups on this computer. You can work offline without an account or a separate database installation.
+
+**First Clockstitch release.** Version 0.5.0 installs separately from 0.4.0. It starts with new local storage and an independent update feed. To move your projects and time entries, stop your timers and export a CSV in the earlier app. Install Clockstitch manually and choose **Settings → Import CSV**. Earlier settings, backups and connector configurations stay with the earlier installation.
 
 ### Tracking time
 
