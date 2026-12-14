@@ -2,9 +2,9 @@
 
 ## 0.5.0
 
-Clockstitch 0.5.0 keeps your projects, running timers, time entries and local backups when you upgrade. Windows and Mac users can still track time offline without an account or a separate database installation.
+Track several projects at once on Windows or Mac. Clockstitch keeps your time entries and backups on this computer. You can work offline without an account or a separate database installation.
 
-**Upgrading from the withdrawn 0.4.0 test build?** Quit the old app and its connector before opening Clockstitch. Install under the same account and leave the original data folder in place. Check your launch preferences and shortcuts. For Grok Bot or MCP, copy the new command from **Settings → Integrations**.
+**Upgrading from 0.4.0?** Quit the previous app and install Clockstitch manually under the same account. Leave your data folder in place. For Grok Bot or MCP, copy the new command from **Settings → Integrations**.
 
 ### Tracking time
 
@@ -26,6 +26,6 @@ Clockstitch 0.5.0 keeps your projects, running timers, time entries and local ba
 
 - Preview a backup before restoring. Delete individual manual and safety copies with confirmation. Automatic copies follow retention rules.
 - Restore and CSV import keep safety copies. Invalid backup contents, incompatible databases and invalid CSV records are rejected before replacement.
-- New Windows installations use Local App Data. Existing Windows profiles stay in their original location. The desktop app still includes SQLite and needs no server.
+- New Windows installations use Local App Data. Existing profiles stay in their original location. Choose **Settings → Open data folder** to find your files. The desktop app still includes SQLite and needs no server.
 - Follow installer download progress in Settings. Slow downloads can continue while data is arriving. Future update notices require a signed validity period, and platform-specific installer hashes are verified.
 - Local connector requests expire even after sleep. Changes and CSV transfers still require approval. Integration setup lives in **Settings → Integrations**.

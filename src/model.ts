@@ -90,6 +90,7 @@ export type Bridge = {
   get: () => Promise<State>;
   history: (day: number, revision: number) => Promise<Entry[]>;
   setup: () => Promise<Setup>;
+  openDataFolder: () => Promise<boolean>;
   setLogin: (enabled: boolean) => Promise<boolean>;
   moveToApplications: () => Promise<boolean>;
   setTheme: (theme: Theme) => Promise<void>;

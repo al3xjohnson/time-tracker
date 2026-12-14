@@ -483,6 +483,7 @@ function Switch({
 export function Settings({ ui }: { ui: UI }) {
   const [login, setLogin] = useState(!!ui.setup.login);
   const [loginError, setLoginError] = useState('');
+  const [folderError, setFolderError] = useState(false);
   const [backups, setBackups] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -667,9 +668,18 @@ export function Settings({ ui }: { ui: UI }) {
       >
         <Switch ui={ui} k="shortcuts" label="Number shortcuts" />
       </Setting>
-      <Setting label="Local data" sub={ui.setup.path}>
-        <span className="loc">SQLite</span>
+      <Setting label="Local data" sub="Your projects and time entries are saved in SQLite on this computer.">
+        <button
+          className="outline"
+          onClick={async () => {
+            const opened = await api.openDataFolder().catch(() => false);
+            setFolderError(!opened);
+          }}
+        >
+          Open data folder
+        </button>
       </Setting>
+      {folderError && <div role="alert">Could not open the data folder. Check your folder permissions.</div>}
       <Setting
         label="Close or quit"
         sub="Closing the window keeps Clockstitch in the tray or menu bar. Timers include sleep and time while the app is closed. Stop them to finish tracking."

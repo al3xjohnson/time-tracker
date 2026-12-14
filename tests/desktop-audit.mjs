@@ -56,6 +56,9 @@ try {
       clipboard.writeText = (text) => globalThis.calls.push('copied ' + text.length);
       shell.openPath = async (path) => {
         globalThis.calls.push('opened ' + path.split(/[\\/]/).pop());
+        if (path === process.env.CLOCKSTITCH_DATA_DIR) {
+          return globalThis.calls.filter((c) => c === 'opened profile').length === 1 ? 'Test refusal' : '';
+        }
         return path.endsWith('Backups') ? '' : 'Test stopped before opening.';
       };
       dialog.showMessageBox = async (_, options) => {
@@ -175,6 +178,13 @@ try {
   await p.getByRole('switch', { name: 'Show seconds' }).click();
   await p.locator('summary').click();
   await audit('Settings');
+  assert.ok(!(await p.locator('main').innerText()).includes(env.CLOCKSTITCH_DATA_DIR));
+  await go('Open data folder');
+  const refused = p.getByText(/Could not open the data folder/);
+  await refused.waitFor();
+  await go('Open data folder');
+  await refused.waitFor({ state: 'detached' });
+  assert.equal((await calls()).filter((c) => c === 'opened profile').length, 2);
   await go('Timers');
   await p.keyboard.press('1');
   assert.equal((await getState(p)).settings.shortcuts, false);

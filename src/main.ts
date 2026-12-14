@@ -742,6 +742,10 @@ function boot() {
     trusted(e);
     return setup();
   });
+  ipcMain.handle('open-data-folder', async (e) => {
+    trusted(e);
+    return (await shell.openPath(dir)) === '';
+  });
   ipcMain.handle('check-helper', (e) => {
     trusted(e);
     return checkHelper();

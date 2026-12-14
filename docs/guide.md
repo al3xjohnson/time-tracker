@@ -4,9 +4,9 @@
 
 ## Upgrading from 0.4.0
 
-Quit the previous app and its connector before opening Clockstitch. On Windows, run the new installer under the same account. On Mac, drag Clockstitch.app into Applications. After checking your projects in Clockstitch, you can remove the old Tandem.app bundle. Do not delete your data folder. Check the open-at-login setting and replace old shortcuts.
+Install Clockstitch manually once. The previous updater uses a retired address. Quit the previous app and its connector first. On Windows, run the new installer under the same account. On Mac, drag Clockstitch.app into Applications. After checking your projects in Clockstitch, you can remove the previous app bundle. Do not delete your data folder. Check the open-at-login setting and replace old shortcuts.
 
-Existing profiles stay in the original `Tandem Time Tracker` folder with `tandem.sqlite`, including Windows Roaming profiles. Clockstitch reads backups with either name. If you use MCP or Grok Bot, replace old commands with a fresh copy from **Settings → Integrations**. Local access still requires your permission.
+Clockstitch opens your existing database in its original folder, including Windows Roaming profiles. You can restore backups created by either version. If you use MCP or Grok Bot, replace old commands with a fresh copy from **Settings → Integrations**. Local access still requires your permission.
 
 ## Local backups and restore
 
@@ -68,9 +68,9 @@ Enable **Local access** and click **Copy MCP config**. Add the `clockstitch` ser
 
 ## Storage and access
 
-Each computer has its own SQLite database. There is no cloud sync. The system's local time zone determines day boundaries. **Settings** displays the storage directory.
+Each computer has its own SQLite database. There is no cloud sync. The system's local time zone determines day boundaries. Choose **Settings → Open data folder** to see the folder used by this installation.
 
-- New Windows installs use `%LOCALAPPDATA%\Clockstitch Time Tracker\clockstitch.sqlite`. Older Windows installs keep their existing Roaming profile. Check **Settings → Local data** before moving any files.
-- macOS uses `~/Library/Application Support/Clockstitch Time Tracker/clockstitch.sqlite`.
+- New Windows installs use `%LOCALAPPDATA%\Clockstitch Time Tracker\clockstitch.sqlite`. Older Windows installs keep their existing Roaming profile. Keep that folder in place.
+- New macOS installs use `~/Library/Application Support/Clockstitch Time Tracker/clockstitch.sqlite`.
 
 Keep the data directory private. The app uses the permissions of your OS account. Local access is off initially. When enabled, processes running as you can use the local helper to read project names, timers and totals. The helper omits notes and offers no session editing, deletion, backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.

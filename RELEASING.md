@@ -42,7 +42,7 @@ The publisher checks the run and commit, downloads the two CI artifacts into a n
 
 Keep the publisher's Ed25519 key at `.publisher/updates-private.pem` outside version control and save a secure offline copy. Only the public keys from `src/update-key.json` ship with the app. Losing the private key prevents existing installations from verifying new updates. The update signature is independent of Windows publisher trust and Apple notarization.
 
-The release includes Clockstitch installers and manifests plus byte-identical aliases under the original filenames. Version 0.4.0 uses those exact paths. Clockstitch uses its own feed. Keep the stable `tandem-update.json` discovery URL and both sets of checksums. Use the Clockstitch asset names for new download links when the first release is public.
+Publish exactly five files. Include `Clockstitch-Setup.exe`, `Clockstitch.dmg`, their two `.sha256` checksums and `clockstitch-update.json`. The withdrawn 0.4.0 test build requires a one-time manual upgrade. Check the download links after publication.
 
 ## Signing and key rotation
 
@@ -54,6 +54,6 @@ An encrypted PKCS#8 Ed25519 PEM is supported. Supply its passphrase only to the 
 2. Allow existing installations to receive the new key. Check that the successor verifies in a rehearsal with `--prepare`.
 3. Switch signers only after distributing the bridge version. Clients that missed it need a verified manual upgrade. Retire the old public key in a subsequent version.
 
-The legacy signature still covers the numeric version and platform hashes. A second signature covers those exact payload bytes, issuance and expiration in milliseconds. Newer clients require this proof for releases after 0.4.0. Publish a fresh tested release before the 90-day deadline to keep automatic discovery available. Expiry never stops local tracking. Do not reuse tags.
+The first signature covers the numeric version and platform hashes. A second signature covers those exact payload bytes, issuance and expiration in milliseconds. Newer clients require this proof for releases after 0.4.0. Publish a fresh tested release before the 90-day deadline to keep automatic discovery available. Expiry never stops local tracking. Do not reuse tags.
 
 A production release also requires Windows Authenticode with an RFC 3161 timestamp and Apple Developer ID signing, notarization and stapling for the app and image. The test workflow does not distribute trusted credentials or submit builds to Apple. Check the actual trust chain, ticket and upgrade on clean machines before changing the public test-build warning.

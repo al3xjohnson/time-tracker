@@ -1,7 +1,7 @@
 // Invoke from the trusted publisher's checkout after a successful push build.
 import { execFileSync } from 'node:child_process';
 import { createHash, createPrivateKey, sign, verify } from 'node:crypto';
-import { copyFileSync, createReadStream, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createReadStream, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { releaseChanges } from './release-notes.mjs';
 
@@ -67,8 +67,7 @@ const payload = JSON.stringify({ version, windows, mac });
 const signature = sign(null, Buffer.from(payload), key).toString('base64');
 if (!publicKeys.some((pub) => verify(null, Buffer.from(payload), pub, Buffer.from(signature, 'base64'))))
   throw Error('Publisher key mismatch.');
-// The signed legacy payload remains readable by v0.4.0. New clients also
-// require this second signature, binding the same exact bytes to a validity window.
+// Bind the verified installer hashes to a signed validity window.
 const issued = Date.now();
 const expires = issued + 90 * 86400000;
 const proof = sign(null, Buffer.from(JSON.stringify([payload, issued, expires])), key).toString('base64');
@@ -76,28 +75,13 @@ const manifest = join(dir, 'clockstitch-update.json');
 writeFileSync(manifest, JSON.stringify({ payload, signature, issued, expires, proof }) + '\n', {
   flag: 'wx',
 });
-// v0.4.0 requests these names directly. Publish the exact same signed bytes.
-for (const [source, alias] of [
-  [manifest, 'tandem-update.json'],
-  [join(dir, 'Clockstitch-Setup.exe'), 'Tandem-Setup.exe'],
-  [join(dir, 'Clockstitch.dmg'), 'Tandem.dmg'],
-]) {
-  const target = join(dir, alias);
-  copyFileSync(source, target);
-  files.push(target);
-  if (source !== manifest) {
-    const hash = alias.endsWith('.exe') ? windows : mac;
-    writeFileSync(target + '.sha256', hash + '  ' + alias + '\n', { flag: 'wx' });
-    files.push(target + '.sha256');
-  }
-}
 console.log(payload);
 const docs = 'https://github.com/' + repo + '/blob/' + head + '/';
 const notes = [
   changes,
   '### Installation',
   'Download **Clockstitch-Setup.exe** for Windows x64 or ARM64. On Intel and Apple silicon Macs, open **Clockstitch.dmg** and drag Clockstitch into Applications.',
-  'SQLite, local backups and the connector are included. Quit the app before upgrading. The extra files with legacy names are identical copies for older update clients.',
+  'SQLite, local backups and the connector are included. Quit the app before upgrading.',
   '**Test build.** Windows uses a self-signed certificate. The Mac build is ad hoc signed without Apple notarization. Your operating system may warn or block installation.',
   '[Instructions](' +
     docs +
