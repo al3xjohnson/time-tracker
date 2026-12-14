@@ -10,6 +10,7 @@
 
 ### Changed
 
+- Clockstitch downloads updates in the background. Choose **Restart to update** when you’re ready. Timers keep counting.
 - Pinned projects no longer show a second label below the project name. (#17)
 
 ### Fixed

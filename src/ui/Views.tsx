@@ -554,6 +554,7 @@ export function Settings({ ui }: { ui: UI }) {
   }
   if (backups) return <BackupSettings ui={ui} back={() => setBackups(false)} />;
   const update = ui.update;
+  const downloading = update?.stage === 'downloading';
   return (
     <>
       <Heading title={pages.settings[0]} />
@@ -568,9 +569,11 @@ export function Settings({ ui }: { ui: UI }) {
             ui.updateBannerVisible
               ? 'Updating keeps your projects, timers and backup settings in place.'
               : (update.error ??
-                (update.stage === 'current'
-                  ? 'You have the latest version.'
-                  : 'Clockstitch checks for updates automatically every six hours.'))
+                (downloading
+                  ? 'Downloading Clockstitch ' + update.latest + ' in the background.'
+                  : update.stage === 'current'
+                    ? 'You have the latest version.'
+                    : 'Clockstitch checks for updates automatically every six hours.'))
           }
         >
           <div className="update-actions">
@@ -580,14 +583,21 @@ export function Settings({ ui }: { ui: UI }) {
                 <ArrowUpRight />
               </button>
             )}
-            {!ui.updateBannerVisible && (
-              <button
-                className="outline"
-                disabled={update.stage === 'checking'}
-                onClick={() => void api.updates('check')}
-              >
-                {update.stage === 'checking' ? 'Checking…' : 'Check for updates'}
-              </button>
+            {downloading ? (
+              <div className="update-progress">
+                {update.progress === undefined ? 'Downloading…' : update.progress + '%'}
+                <progress aria-label="Download progress" value={update.progress} max={100} />
+              </div>
+            ) : (
+              !ui.updateBannerVisible && (
+                <button
+                  className="outline"
+                  disabled={update.stage === 'checking'}
+                  onClick={() => void api.updates('check')}
+                >
+                  {update.stage === 'checking' ? 'Checking…' : 'Check for updates'}
+                </button>
+              )
             )}
           </div>
         </Setting>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CircleArrowUp, Download, TriangleAlert } from 'lucide-react';
+import { CircleArrowUp, RotateCw, TriangleAlert } from 'lucide-react';
 import {
   dayStart,
   weekStart,
@@ -93,24 +93,20 @@ function Navigation({ ui }: { ui: UI }) {
   );
 }
 function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean }) {
-  const { latest, stage, progress, error } = update;
+  const { latest, stage, error } = update;
   const failed = stage === 'error';
   const label =
     stage === 'checking'
       ? 'Checking…'
-      : stage === 'downloading'
-        ? progress === undefined
-          ? 'Downloading…'
-          : 'Updating ' + progress + '%'
-        : stage === 'installing'
-          ? 'Installing…'
-          : stage === 'restarting'
-            ? 'Restarting…'
-            : !latest
-              ? 'Check for updates'
-              : failed
-                ? 'Retry update'
-                : 'Install update';
+      : stage === 'installing'
+        ? 'Installing…'
+        : stage === 'restarting'
+          ? 'Restarting…'
+          : stage === 'ready'
+            ? 'Restart to update'
+            : latest
+              ? 'Retry update'
+              : 'Check for updates';
   return (
     <section className="update-banner" aria-label="Clockstitch update">
       {failed ? <TriangleAlert /> : <CircleArrowUp />}
@@ -118,7 +114,7 @@ function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean })
         <strong>
           {failed
             ? 'Update unsuccessful.'
-            : !latest
+            : stage === 'checking'
               ? 'Checking for updates.'
               : busy
                 ? 'Updating Clockstitch to ' + latest + '.'
@@ -129,12 +125,11 @@ function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean })
       <button
         className="primary"
         disabled={busy || stage === 'checking'}
-        onClick={() => void api.updates(latest ? 'install' : 'check')}
+        onClick={() => void api.updates(stage === 'ready' ? 'install' : 'check')}
       >
-        {!busy && latest && <Download />}
+        {stage === 'ready' && <RotateCw />}
         {label}
       </button>
-      {progress !== undefined && <progress aria-label="Download progress" value={progress} max={100} />}
     </section>
   );
 }
@@ -158,12 +153,14 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     setUpdate(value);
     setUpdateBannerVisible(
       (shown) =>
-        !!(value.latest || value.manualDownload) ||
+        value.stage === 'ready' ||
+        value.stage === 'installing' ||
+        value.stage === 'restarting' ||
+        !!value.manualDownload ||
         (shown && (value.stage === 'checking' || value.stage === 'error')),
     );
   }
-  const updating =
-    update?.stage === 'downloading' || update?.stage === 'installing' || update?.stage === 'restarting';
+  const updating = update?.stage === 'installing' || update?.stage === 'restarting';
   useEffect(() => {
     if (compact) return;
     let received = false;
