@@ -13,6 +13,56 @@
     <path transform="rotate(300)" d="M0 -217V-199"/>
     <path transform="rotate(330)" d="M0 -217V-199"/>
   </g>
+  <g stroke-width="7" stroke-opacity=".48">
+    <path transform="rotate(6)" d="M0 -217V-209"/>
+    <path transform="rotate(12)" d="M0 -217V-209"/>
+    <path transform="rotate(18)" d="M0 -217V-209"/>
+    <path transform="rotate(24)" d="M0 -217V-209"/>
+    <path transform="rotate(36)" d="M0 -217V-209"/>
+    <path transform="rotate(42)" d="M0 -217V-209"/>
+    <path transform="rotate(48)" d="M0 -217V-209"/>
+    <path transform="rotate(54)" d="M0 -217V-209"/>
+    <path transform="rotate(66)" d="M0 -217V-209"/>
+    <path transform="rotate(72)" d="M0 -217V-209"/>
+    <path transform="rotate(78)" d="M0 -217V-209"/>
+    <path transform="rotate(84)" d="M0 -217V-209"/>
+    <path transform="rotate(96)" d="M0 -217V-209"/>
+    <path transform="rotate(102)" d="M0 -217V-209"/>
+    <path transform="rotate(108)" d="M0 -217V-209"/>
+    <path transform="rotate(114)" d="M0 -217V-209"/>
+    <path transform="rotate(126)" d="M0 -217V-209"/>
+    <path transform="rotate(132)" d="M0 -217V-209"/>
+    <path transform="rotate(138)" d="M0 -217V-209"/>
+    <path transform="rotate(144)" d="M0 -217V-209"/>
+    <path transform="rotate(156)" d="M0 -217V-209"/>
+    <path transform="rotate(162)" d="M0 -217V-209"/>
+    <path transform="rotate(168)" d="M0 -217V-209"/>
+    <path transform="rotate(174)" d="M0 -217V-209"/>
+    <path transform="rotate(186)" d="M0 -217V-209"/>
+    <path transform="rotate(192)" d="M0 -217V-209"/>
+    <path transform="rotate(198)" d="M0 -217V-209"/>
+    <path transform="rotate(204)" d="M0 -217V-209"/>
+    <path transform="rotate(216)" d="M0 -217V-209"/>
+    <path transform="rotate(222)" d="M0 -217V-209"/>
+    <path transform="rotate(228)" d="M0 -217V-209"/>
+    <path transform="rotate(234)" d="M0 -217V-209"/>
+    <path transform="rotate(246)" d="M0 -217V-209"/>
+    <path transform="rotate(252)" d="M0 -217V-209"/>
+    <path transform="rotate(258)" d="M0 -217V-209"/>
+    <path transform="rotate(264)" d="M0 -217V-209"/>
+    <path transform="rotate(276)" d="M0 -217V-209"/>
+    <path transform="rotate(282)" d="M0 -217V-209"/>
+    <path transform="rotate(288)" d="M0 -217V-209"/>
+    <path transform="rotate(294)" d="M0 -217V-209"/>
+    <path transform="rotate(306)" d="M0 -217V-209"/>
+    <path transform="rotate(312)" d="M0 -217V-209"/>
+    <path transform="rotate(318)" d="M0 -217V-209"/>
+    <path transform="rotate(324)" d="M0 -217V-209"/>
+    <path transform="rotate(336)" d="M0 -217V-209"/>
+    <path transform="rotate(342)" d="M0 -217V-209"/>
+    <path transform="rotate(348)" d="M0 -217V-209"/>
+    <path transform="rotate(354)" d="M0 -217V-209"/>
+  </g>
   <g stroke-width="26">
     <path transform="scale(.93)" d="M-129.234 -100.968 A164 164 0 1 1 -94.067 134.341"/>
     <path transform="scale(.93)" d="M-10.546 -120.540 A121 121 0 1 1 -23.088 118.777"/>
