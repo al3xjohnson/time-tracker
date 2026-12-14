@@ -76,6 +76,9 @@ try {
     });
     const errors = [];
     const files = new Set();
+    page.on('console', (message) => {
+      if (/violates.*Content Security Policy/i.test(message.text())) errors.push(message.text());
+    });
     page.on('pageerror', (error) => errors.push(error.message));
     page.on('requestfailed', (request) => errors.push(request.url()));
     // Use only local resources. Do not contact GitHub or fetch the actual installers.
@@ -329,6 +332,25 @@ try {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.getByRole('link', { name: 'Back to Clockstitch' }).click();
       await page.waitForURL(home);
+      for (const [label, file] of [
+        ['Privacy', 'privacy.html'],
+        ['License terms', 'terms.html'],
+      ]) {
+        await page.locator('footer').getByRole('link', { name: label }).click();
+        await page.waitForURL(home + file);
+        assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'), page.url());
+        assert.equal(await page.locator('h1').innerText(), label);
+        if (file === 'terms.html') {
+          const license = readFileSync(new URL('../LICENSE', site), 'utf8');
+          const terms = await page.locator('main h2, main p').allTextContents();
+          assert.equal(terms.join(' ').replace(/\s+/g, ' ').trim(), license.replace(/\s+/g, ' ').trim());
+        }
+        await scan(page, label);
+        await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await page.locator('header .wordmark').click();
+        await page.waitForURL(home);
+      }
       await audit404(page, home);
     }
     assert.deepEqual(errors, []);

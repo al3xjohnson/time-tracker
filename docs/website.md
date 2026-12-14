@@ -17,6 +17,14 @@ The [Pages settings](https://github.com/clockstitch/clockstitch/settings/pages) 
 
 GitHub Pages serves the HTTPS response. To enable HSTS, [request it from GitHub Support](https://github.com/orgs/community/discussions/113716#discussioncomment-12344699) for `clockstitch.com` on `clockstitch/clockstitch`. Ask for `Strict-Transport-Security: max-age=86400` or longer on the apex domain. Check the HTTPS response headers after activation. **Enforce HTTPS** redirects HTTP requests separately.
 
+### Content Security Policy
+
+The homepage permits only its existing inline script by SHA-256. After editing that script, review the change and update its hash in the CSP meta tag using the following command from the repository root. Include the whitespace between the script tags. The site tests exercise the download controls with the policy enabled.
+
+```sh
+node -e "const html = require('node:fs').readFileSync('site/index.html', 'utf8'); console.log(require('node:crypto').createHash('sha256').update(html.split('<script>')[1].split('</script>')[0]).digest('base64'))"
+```
+
 ## Releases
 
 The installer and checksum links use [GitHub’s latest-release URLs](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases). No site deployment is needed for a new version with the same filenames. Keep the links, structured data and tests aligned with [the publisher](../scripts/publish-update.mjs). Update installation warnings and OS requirements when they change.
