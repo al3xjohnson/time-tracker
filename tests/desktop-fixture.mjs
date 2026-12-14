@@ -22,8 +22,10 @@ export function launchElectron(options) {
 export const actionTimeout = 15000;
 export const tempHome = () => mkdtemp(join(tmpdir(), 'clockstitch-test-'));
 export async function captureFailure(name, app, error) {
+  return captureFailureIn(resolve('.cache/test-failures'), name, app, error);
+}
+export async function captureFailureIn(dir, name, app, error) {
   try {
-    const dir = resolve('.cache/test-failures');
     await mkdir(dir, { recursive: true });
     const stamp = `${name}-${process.platform}-${process.arch}`;
     const details = error instanceof Error ? error.stack || error.message : String(error);
