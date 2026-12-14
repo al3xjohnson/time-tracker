@@ -2,14 +2,6 @@
 
 [Back to Clockstitch](../README.md) · [Release notes](../CHANGELOG.md) · [Screenshots](../screenshots/README.md)
 
-## Moving from 0.4.0
-
-Clockstitch 0.5.0 is a fresh installation. The earlier updater will not offer it.
-
-1. Stop your timers in the earlier app and export a CSV. Keep the original files until you have checked your data.
-2. Install Clockstitch manually, then choose **Settings → Import CSV**. Check your projects and time entries.
-3. Review your preferences, create a new backup and reconnect any clients through **Settings → Integrations**. Earlier backups and connector configurations are incompatible with this release.
-
 ## Local backups and restore
 
 Open **Settings → Manage backups**. Clockstitch saves your work immediately in SQLite. It checks for changes at launch, every 30 seconds while running and when you quit. While a timer is active, it also makes an hourly backup. Backups require no account, network or background service. Each computer has its own history.
@@ -51,9 +43,13 @@ Research,,,
 
 ## Connect an assistant
 
-1. In **Settings → Integrations**, turn on **Local access**. Local apps running as you can now read project names, running timers and totals while Clockstitch is open.
+Open **Settings → Integrations** on the computer where your assistant runs. Keep Clockstitch open. Enabling **Local access** lets apps running under your account read project names, running timers and totals. Your assistant may send results to its service.
+
+### Guided setup
+
+1. Turn on **Local access**.
 2. Choose your assistant, keep the suggested name or enter your own, and choose **Continue**. Select **Other assistant** for any other compatible local app. Each new connection starts on **Ask every time**. Use **Add assistant** for additional connections.
-3. Follow the instructions shown for your app. See the [Grok Bot walkthrough for Windows](grok-bot-windows.md). For another assistant that can run commands on this computer, paste **Copy setup instructions** into a private chat. For a local MCP client, use the [installation options below](#connect-a-local-mcp-client). Your assistant may send command results to its service.
+3. Follow the instructions shown for your app. See the [Grok Bot walkthrough for Windows](grok-bot-windows.md). For another assistant that can run commands on this computer, paste **Copy setup instructions** into a private chat. For a local MCP client, use the [installation options below](#connect-a-local-mcp-client).
 4. Look for **Connected this session** beside its name. This means Clockstitch received a request since launch. If you see no result, keep Clockstitch open and check the assistant’s local execution permissions.
 
 Keep the setup for each connection private. Its profile selects a credential stored on this computer. Anyone who runs the copied command as you can use that connection’s permissions. If you move the app, choose **Set up** next to the assistant and copy fresh instructions. If you see a warning about an old connection code, remove `--connection` and its value or the `CLOCKSTITCH_CONNECTION` environment variable from your assistant’s setup and use the fresh instructions.
