@@ -2,7 +2,7 @@
 // per-user shortcuts and registry values and the test refuses existing installs.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
@@ -239,6 +239,24 @@ await verify(false);
 await verifyData(copies);
 await reopen();
 console.log('Repair restored missing resources and preserved the timer and backups.');
+// Model an interruption after moving App aside. Setup must recover Previous
+// even if staging is then blocked by a file it doesn't own. Ordinary silent
+// mode exercises the same replacement path without scheduling a relaunch.
+const staging = join(root, 'Staging', process.arch);
+const blocker = join(staging, 'keep.txt');
+const installed = await Promise.all(appFiles.map((file) => digest(file)));
+await mkdir(staging, { recursive: true });
+await writeFile(blocker, 'keep', { flag: 'wx' });
+await rename(join(root, 'App'), join(root, 'Previous'));
+assert.throws(() => run(setup, ['/S']), { status: 1 });
+assert.equal(await readFile(blocker, 'utf8'), 'keep');
+assert.deepEqual(await Promise.all(appFiles.map((file) => digest(file))), installed);
+await verify(false);
+await verifyData(copies);
+await reopen();
+await unlink(blocker);
+console.log('Interrupted replacement recovered the working app and preserved the timer and backups.');
+
 // The new switch must reopen the installed executable, unlike ordinary /S.
 // Limit the check and cleanup to the child of this specific Setup invocation
 // inside the disposable test account. Reopen normally to check persisted data.
