@@ -310,14 +310,14 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         notify(a.archived ? 'Project archived. Time entries kept.' : 'Project restored');
       if (a.kind === 'delete') {
         const entry = displayed.entries.find((e) => e.id === a.id);
-        if (
+        const undoable =
           entry &&
           entry.end !== null &&
           entry.end > entry.start &&
-          !displayed.projects.find((p) => p.id === entry.projectId)?.archived
-        )
-          setUndo({ entry, revision: revision + 1 });
-        else notify('Time entry deleted');
+          !displayed.projects.find((p) => p.id === entry.projectId)?.archived;
+        if (undoable) setUndo({ entry, revision: revision + 1 });
+        // The undo notice only renders in Time entries, so acknowledge the delete elsewhere.
+        if (!undoable || (page !== 'day' && page !== 'history')) notify('Time entry deleted');
       }
       if (a.kind === 'answer') {
         const messages = {
