@@ -135,4 +135,5 @@ jobs:
       - name: Measure the installed app against 100,000 sessions
         run: node --import tsx tests/performance.mjs "$APP_EXE"
       - name: Replace and reinstall the app
+        timeout-minutes: 4
         run: node tests/mac-upgrade.mjs "$APP_BUNDLE" "$APP_BUNDLE"

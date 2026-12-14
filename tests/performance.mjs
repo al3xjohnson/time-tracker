@@ -40,7 +40,10 @@ try {
       if (!button || button.getAttribute('aria-label') === expected) throw Error('Unexpected timer state');
       await new Promise((resolve, reject) => {
         const t = performance.now();
-        const guard = setTimeout(() => reject(Error('No timer update')), 5000);
+        const guard = setTimeout(() => {
+          observer.disconnect();
+          reject(Error(`Click ${i + 1} expected ${expected}, got ${button.getAttribute('aria-label')}`));
+        }, 5000);
         const observer = new MutationObserver(() => {
           if (button.getAttribute('aria-label') !== expected) return;
           clearTimeout(guard);

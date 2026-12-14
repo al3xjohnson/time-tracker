@@ -1,8 +1,7 @@
 // Replace an older app in a temporary Applications directory, keeping the
 // database outside the application just as a drag-and-drop install does.
-import { _electron as electron } from 'playwright';
+import { openDesktop, tempHome, clean } from './desktop-fixture.mjs';
 import { mkdtemp, mkdir, readFile, readdir, rename, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
@@ -11,35 +10,23 @@ if (process.platform !== 'darwin' || process.argv.length !== 4)
   throw Error('Pass the previous and current Tandem.app paths on macOS.');
 const oldBundle = resolve(process.argv[2]),
   newBundle = resolve(process.argv[3]);
-const root = await mkdtemp(join(tmpdir(), 'tandem-upgrade-'));
+// Install under the same workspace as the successful disk image check. Only
+// the user profile belongs in the OS temp directory, outside the app tree.
+await mkdir('.cache', { recursive: true });
+const root = await mkdtemp(resolve('.cache/check-upgrade-'));
 const installed = join(root, 'Applications', 'Tandem.app');
-const data = join(root, 'Tandem Time Tracker');
-const env = { ...process.env, TANDEM_DATA_DIR: data };
-delete env.ELECTRON_RUN_AS_NODE;
+const data = await tempHome();
 let app, page;
 async function launch(bundle) {
+  console.log('Copying and verifying', bundle);
   execFileSync('ditto', [bundle, installed]);
   execFileSync('codesign', ['--verify', '--strict', '--deep', installed]);
-  app = await electron.launch({
-    executablePath: join(installed, 'Contents/MacOS/Tandem'),
-    env,
-    timeout: 18000,
-  });
-  await app.firstWindow();
-  await app.evaluate(async ({ BrowserWindow }) => {
-    for (const w of BrowserWindow.getAllWindows()) {
-      if (w.webContents.isLoading())
-        await new Promise((resolve) => w.webContents.once('did-finish-load', resolve));
-    }
-  });
-  page = app.windows().find((w) => w.url().endsWith('#main'));
-  assert.ok(page);
-  await page.locator('.td').waitFor({ state: 'attached', timeout: 6000 });
-  const setup = await page.evaluate(() => window.tandem.setup());
-  assert.equal(setup.path, data);
+  console.log('Launching', installed);
+  ({ app, main: page } = await openDesktop(data, join(installed, 'Contents/MacOS/Tandem')));
   console.log('Opened Tandem', await app.evaluate(({ app }) => app.getVersion()));
 }
 async function replace(name) {
+  console.log('Closing Tandem before moving it to', name);
   await app.close();
   app = null;
   await rename(installed, join(root, name));
@@ -86,6 +73,6 @@ try {
   for (const [name, bytes] of saved) assert.deepEqual(await readFile(join(folder, name)), bytes);
   console.log('Upgrade and reinstall retained both timers, historical note, settings and all backup bytes.');
 } finally {
-  await app?.close();
+  await clean(data, app);
   await rm(root, { recursive: true, force: true, maxRetries: 3 });
 }

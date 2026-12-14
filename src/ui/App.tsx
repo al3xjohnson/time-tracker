@@ -138,7 +138,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   );
   const [error, setError] = useState('');
   const [message, notify] = useState('');
-  const busy = useRef(false);
+  const submitting = useRef<number | null>(null);
   useEffect(() => {
     let current = initial;
     const update = (message: StateUpdate) => {
@@ -219,8 +219,10 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     setError('');
   }
   async function send(a: Action, revision = state.revision) {
-    if (busy.current) return;
-    busy.current = true;
+    // The committed state can arrive before the previous IPC call returns.
+    // Suppress duplicate clicks only while showing the same revision.
+    if (submitting.current === revision) return;
+    submitting.current = revision;
     setError('');
     try {
       const r = await api.dispatch(revision, a);
@@ -244,7 +246,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     } catch {
       notify('Could not save. Please reopen Tandem.');
     } finally {
-      busy.current = false;
+      if (submitting.current === revision) submitting.current = null;
     }
   }
   function act(a: Action) {

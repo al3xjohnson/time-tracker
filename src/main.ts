@@ -181,24 +181,39 @@ function trusted(event: IpcMainEvent | IpcMainInvokeEvent) {
   )
     throw Error('Invalid sender.');
 }
+const trayImages = new Map<number, Electron.NativeImage>();
 function trayImage(count: number) {
-  const file = mac ? 'trayTemplate.png' : 'tray-' + Math.min(count, 10) + '.png';
+  const key = mac ? 0 : Math.min(count, 10);
+  const cached = trayImages.get(key);
+  if (cached) return cached;
+  const file = mac ? 'trayTemplate.png' : 'tray-' + key + '.png';
   const image = nativeImage.createFromPath(join(__dirname, file)).resize({ width: mac ? 20 : 32 });
   image.setTemplateImage(mac);
+  trayImages.set(key, image);
   return image;
 }
 let previousCount = -1;
-function broadcast(state: State, changed?: Entry[]) {
-  const update: StateUpdate = changed ? { revision: state.revision, pending: state.pending, changed } : state;
-  for (const w of [main, mini]) if (!w.isDestroyed()) w.webContents.send('state', update);
-  bridge.sync(state.settings.connector);
-  const n = state.entries.filter((e) => e.end === null).length;
-  if (n !== previousCount) {
+let scheduledCount: number | undefined;
+function updateTray(count: number) {
+  const scheduled = scheduledCount !== undefined;
+  scheduledCount = count;
+  if (scheduled) return;
+  // Finish the IPC reply before calling the OS tray APIs.
+  setImmediate(() => {
+    const n = scheduledCount!;
+    scheduledCount = undefined;
+    if (quitting || tray.isDestroyed() || n === previousCount) return;
     if (!mac) tray.setImage(trayImage(n));
     tray.setToolTip(`Tandem · ${n} running`);
     if (mac) tray.setTitle(n ? ' ' + n : '');
     previousCount = n;
-  }
+  });
+}
+function broadcast(state: State, changed?: Entry[]) {
+  const update: StateUpdate = changed ? { revision: state.revision, pending: state.pending, changed } : state;
+  for (const w of [main, mini]) if (!w.isDestroyed()) w.webContents.send('state', update);
+  bridge.sync(state.settings.connector);
+  updateTray(state.entries.filter((e) => e.end === null).length);
   if (state.pending) showMain();
 }
 async function checkBackups() {

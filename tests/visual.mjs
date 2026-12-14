@@ -118,6 +118,12 @@ try {
   await open('tray', 404, 460);
   await capture('mini');
   assert.deepEqual(failures, []);
+  await click(page, 'Stop Studio');
+  await page.getByRole('button', { name: 'Start Studio', exact: true }).waitFor();
+  await click(page, 'Stop Research');
+  await page.getByRole('button', { name: 'Start Research', exact: true }).waitFor();
+  assert.equal(await page.locator('button.action.stop').count(), 0);
+  console.log('Rapid clicks across committed revisions passed with the first reply still pending.');
   console.log(update ? 'Generated eight fixtures for review.' : 'Eight renderer comparisons passed.');
 } finally {
   await clean(home, app);

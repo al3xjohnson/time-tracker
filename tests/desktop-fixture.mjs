@@ -16,11 +16,12 @@ export async function openDesktop(home, exe = process.argv[2], { useProfile = fa
     timeout: 20000,
   });
   try {
-    await app.firstWindow();
-    await app.evaluate(async ({ BrowserWindow }) => {
-      for (const w of BrowserWindow.getAllWindows())
-        if (w.webContents.isLoading()) await new Promise((r) => w.webContents.once('did-finish-load', r));
-    });
+    await app.firstWindow({ timeout: 18000 });
+    // Wait for the actual documents. A one-shot did-finish-load subscription
+    // can miss a navigation that finished as the inspector connected.
+    if (app.windows().length < 2) await app.waitForEvent('window', { timeout: 12000 });
+    const pages = app.windows();
+    await Promise.all(pages.map((page) => page.waitForURL(/#(main|tray)$/, { timeout: 12000 })));
     const get = (hash) => app.windows().find((w) => w.url().endsWith('#' + hash));
     const main = get('main'),
       tray = get('tray');

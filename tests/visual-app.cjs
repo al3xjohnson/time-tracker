@@ -43,6 +43,20 @@ const status = {
   warning: '',
 };
 ipcMain.handle('snapshot', () => state);
+// Reproduce the ordering seen on Windows. Hold the first acknowledgement
+// until the renderer sends its next action against the committed revision.
+let acknowledge;
+ipcMain.handle('act', async (event, revision, action) => {
+  if (action.kind !== 'stop' || revision !== state.revision) throw Error('Unexpected timer action');
+  state.entries = state.entries.map((e) =>
+    e.projectId === action.id && e.end === null ? { ...e, end: now } : e,
+  );
+  state.revision++;
+  event.sender.send('state', state);
+  if (revision === 0) await new Promise((resolve) => (acknowledge = resolve));
+  else acknowledge();
+  return {};
+});
 ipcMain.handle('setup', () => ({ path: 'Local storage' }));
 ipcMain.handle('backup', (_, task) =>
   task.kind === 'preview'
