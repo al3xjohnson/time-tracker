@@ -1,22 +1,38 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
+
+### Changed
+
+- Clockstitch downloads updates in the background. Choose **Restart to update** when you’re ready. Timers keep counting. (#25)
+
+[View all changes on GitHub](https://github.com/clockstitch/clockstitch/compare/3e14160dc19e82b0b1db11954690d2fdbd9391b7...9cd75335b4b7a9d588913c72bff4b5bcb1f49dc2)
+
+## 0.7.0
+
+### Added
+
+- Connect multiple assistants on Windows or Mac with guided setup and an optional Clockstitch skill. Set permissions for each assistant, review recent activity and undo automatic time entries. See the [Windows walkthrough](https://github.com/clockstitch/clockstitch/blob/main/docs/grok-bot-windows.md). (#19)
+
+[View all changes on GitHub](https://github.com/clockstitch/clockstitch/compare/89a017a89d78c4cb13de1fbb66cbcc4483b22572...3e14160dc19e82b0b1db11954690d2fdbd9391b7)
+
+## 0.6.0
 
 ### Added
 
 - See your installed version in Settings. Choose **Install update** to update and restart Clockstitch on Windows or Mac. Active timers keep counting. (#7)
 - Save a second copy of verified backups in a OneDrive or Google Drive folder. (#3)
-- Connect multiple assistants on Windows or Mac with guided setup and an optional Clockstitch skill. Set permissions for each assistant, review recent activity and undo automatic time entries. See the [Windows walkthrough](https://github.com/clockstitch/clockstitch/blob/main/docs/grok-bot-windows.md). (#19)
 
 ### Changed
 
-- Clockstitch downloads updates in the background. Choose **Restart to update** when you’re ready. Timers keep counting. (#25)
 - Pinned projects no longer show a second label below the project name. (#17)
 
 ### Fixed
 
 - Deleting a time entry from another screen now shows a confirmation. (#6)
 - Keyboard navigation and high-contrast controls are easier to use. (#2)
+
+[View all changes on GitHub](https://github.com/clockstitch/clockstitch/compare/f7a2b5fb47d75a047be39fcfdb44a4afd2708a21...1e98779ad3eaa77093170b50b8f4d5b0f0787018)
 
 ## 0.5.0
 
