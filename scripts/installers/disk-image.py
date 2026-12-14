@@ -16,6 +16,6 @@ dmgbuild.build_dmg(
         "text_size": 14,
         "icon": str(Path("build/mark.icns").resolve()),
         "background": str(root / "finder.png"),
-        "format": "UDZO",
+        "format": "ULFO",
     },
 )

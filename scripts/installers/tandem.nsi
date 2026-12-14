@@ -1,7 +1,7 @@
 Unicode true
 RequestExecutionLevel user
 ManifestDPIAware true
-SetCompressor zlib
+SetCompressor /SOLID lzma
 SetDatablockOptimize on
 CRCCheck force
 Name "Tandem"
@@ -18,6 +18,7 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "Tandem contributors"
 
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
 !include "x64.nsh"
 !include "WordFunc.nsh"
 !include "payload.nsh"
@@ -27,8 +28,9 @@ VIAddVersionKey "LegalCopyright" "Tandem contributors"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "wizard.bmp"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "wizard.bmp"
 !define MUI_WELCOMEPAGE_TITLE "Install Tandem"
-!define MUI_WELCOMEPAGE_TEXT "Track time on this computer. Setup installs Tandem for your Windows account and adds Start menu and desktop shortcuts.$\r$\n$\r$\nIf Tandem is open, quit it from the system tray before continuing.$\r$\n$\r$\nYour time entries and local backups stay in place."
+!define MUI_WELCOMEPAGE_TEXT "Track time on this computer. Setup installs Tandem for your Windows account and adds a Start menu shortcut. Choose whether to add a desktop shortcut.$\r$\n$\r$\nIf Tandem is open, quit it from the system tray before continuing.$\r$\n$\r$\nYour time entries and local backups stay in place."
 !insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Tandem is ready"
 !define MUI_FINISHPAGE_TEXT "You can open Tandem from the Start menu or your desktop. Manage local backups in Settings."
@@ -43,6 +45,7 @@ VIAddVersionKey "LegalCopyright" "Tandem contributors"
 
 Var Arch
 Var Mutex
+Var IsUpgrade
 !macro Init
   SetShellVarContext current
   SetRegView 64
@@ -69,8 +72,10 @@ Function .onInit
     SetErrorLevel 1
     Abort
   ${EndIf}
+  StrCpy $IsUpgrade "0"
   ReadRegStr $1 HKCU "${REMOVE_KEY}" "DisplayVersion"
   ${If} $1 != ""
+    StrCpy $IsUpgrade "1"
     ${VersionCompare} "$1" "${VERSION}" $2
     ${If} $2 = 1
       MessageBox MB_ICONSTOP|MB_OK "A newer version of Tandem is already installed." /SD IDOK
@@ -108,6 +113,7 @@ FunctionEnd
 !macroend
 
 Section "Tandem"
+  SectionIn RO
   ; Use the same fixed path even if /D was passed on the command line.
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Tandem Time Tracker"
   SetOutPath "$INSTDIR"
@@ -155,13 +161,17 @@ Section "Tandem"
   ClearErrors
   SetOutPath "$INSTDIR\App"
   CreateShortCut "$SMPROGRAMS\Tandem.lnk" "$INSTDIR\App\Tandem.exe"
-  CreateShortCut "$DESKTOP\Tandem.lnk" "$INSTDIR\App\Tandem.exe"
+
   WriteRegStr HKCU "${REMOVE_KEY}" "DisplayName" "Tandem"
+  WriteRegStr HKCU "${REMOVE_KEY}" "Publisher" "Tandem"
   WriteRegStr HKCU "${REMOVE_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${REMOVE_KEY}" "DisplayIcon" "$INSTDIR\App\Tandem.exe"
   WriteRegStr HKCU "${REMOVE_KEY}" "InstallLocation" "$INSTDIR\App"
   WriteRegStr HKCU "${REMOVE_KEY}" "UninstallString" '"$INSTDIR\App\Uninstall Tandem.exe"'
   WriteRegStr HKCU "${REMOVE_KEY}" "QuietUninstallString" '"$INSTDIR\App\Uninstall Tandem.exe" /S'
+  WriteRegStr HKCU "${REMOVE_KEY}" "URLInfoAbout" "https://github.com/trytandem/tandem"
+  ${GetSize} "$INSTDIR\App" "/S=0K" $0 $1 $2
+  WriteRegDWORD HKCU "${REMOVE_KEY}" "EstimatedSize" $0
   WriteRegDWORD HKCU "${REMOVE_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${REMOVE_KEY}" "NoRepair" 1
   IfErrors registrationFailed
@@ -181,6 +191,13 @@ Section "Tandem"
     SetErrorLevel 1
     Abort
   done:
+SectionEnd
+
+Section "Desktop shortcut" DesktopShortcut
+  ${If} $IsUpgrade == "0"
+  ${OrIf} ${FileExists} "$DESKTOP\Tandem.lnk"
+    CreateShortCut "$DESKTOP\Tandem.lnk" "$INSTDIR\App\Tandem.exe"
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"

@@ -14,6 +14,7 @@ export function recoverDatabase(
   dir: string,
   file: string,
   confirm: (source: Snapshot) => 'stop' | 'resume' | 'cancel',
+  move = renameSync,
 ) {
   const source = readBackup(file);
   const decision = confirm(source);
@@ -46,14 +47,14 @@ export function recoverDatabase(
   const moved: string[] = [];
   try {
     for (const suffix of files) {
-      renameSync(database + suffix, join(saved, 'tandem.sqlite' + suffix));
+      move(database + suffix, join(saved, 'tandem.sqlite' + suffix));
       moved.push(suffix);
     }
-    renameSync(staged, database);
+    move(staged, database);
   } catch {
     for (const suffix of moved.reverse()) {
       try {
-        renameSync(join(saved, 'tandem.sqlite' + suffix), database + suffix);
+        move(join(saved, 'tandem.sqlite' + suffix), database + suffix);
       } catch {
         throw Error('Recovery was interrupted. Keep all files in the data folder and in ' + saved);
       }

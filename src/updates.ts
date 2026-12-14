@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { UpdateStatus } from './model';
 
-const releases = 'https://github.com/get-cubed/tandem/releases';
+const releases = 'https://github.com/trytandem/tandem/releases';
 const agent =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
@@ -13,7 +13,29 @@ const manifest = z.strictObject({
   windows: hash,
   mac: hash,
 });
-type Release = z.infer<typeof manifest>;
+type Release = z.infer<typeof manifest> & { expires: number };
+const day = 86400000;
+function readManifest(bytes: Buffer, keys: string[], now: number): Release {
+  const { payload, signature, issued, expires, proof } = JSON.parse(bytes.toString('utf8'));
+  if (typeof payload !== 'string' || typeof signature !== 'string') throw Error('Invalid manifest');
+  const key = keys.find((pub) => verify(null, Buffer.from(payload), pub, Buffer.from(signature, 'base64')));
+  if (!key) throw Error('Invalid signature');
+  const next = manifest.parse(JSON.parse(payload));
+  // v0.4.0 is the last undated release. It can only indicate "current".
+  if (!newer(next.version, '0.4.0')) return { ...next, expires: 0 };
+  if (
+    !Number.isSafeInteger(issued) ||
+    !Number.isSafeInteger(expires) ||
+    issued > now + 300000 ||
+    expires <= now ||
+    expires <= issued ||
+    expires - issued > 90 * day ||
+    typeof proof !== 'string' ||
+    !verify(null, Buffer.from(JSON.stringify([payload, issued, expires])), key, Buffer.from(proof, 'base64'))
+  )
+    throw Error('Invalid validity period');
+  return { ...next, expires };
+}
 function newer(candidate: string, current: string) {
   const old = current.split('.').map(Number);
   for (const [index, value] of candidate.split('.').map(Number).entries()) {
@@ -22,20 +44,44 @@ function newer(candidate: string, current: string) {
   return false;
 }
 
-async function download(url: string, limit: number, consume: (chunk: Uint8Array) => Promise<void>) {
-  const res = await fetch(url, {
-    headers: { 'User-Agent': agent },
-    credentials: 'omit',
-    signal: AbortSignal.timeout(limit > 65536 ? 300000 : 15000),
-  });
-  if (!res.ok || !res.body) throw Error('Download unavailable.');
-  let size = 0;
-  for await (const bytes of res.body as unknown as AsyncIterable<Uint8Array>) {
-    size += bytes.byteLength;
-    if (size > limit) throw Error('Unexpected download size.');
-    await consume(bytes);
+async function download(
+  url: string,
+  limit: number,
+  consume: (chunk: Uint8Array, total?: number) => Promise<void>,
+) {
+  const controller = new AbortController();
+  const expire = () => controller.abort();
+  let timer = setTimeout(expire, 15000);
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': agent },
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+    if (!res.ok || !res.body) throw Error('Download unavailable.');
+    const rawLength = Number(res.headers.get('content-length'));
+    const total = Number.isFinite(rawLength) && rawLength > 0 && rawLength <= limit ? rawLength : undefined;
+    if (rawLength > limit) throw Error('Unexpected download size.');
+    if (limit > 65536) {
+      clearTimeout(timer);
+      timer = setTimeout(expire, 60000);
+    }
+    let size = 0;
+    for await (const bytes of res.body as unknown as AsyncIterable<Uint8Array>) {
+      if (limit > 65536) timer.refresh();
+      size += bytes.byteLength;
+      if (size > limit) throw Error('Unexpected download size.');
+      await consume(bytes, total);
+    }
+    if (!size) throw Error('Empty response.');
+  } catch (error) {
+    if (controller.signal.aborted)
+      throw Error('Download timed out. Check your connection and retry.', { cause: error });
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
   }
-  if (!size) throw Error('Empty response.');
 }
 
 export class Updates {
@@ -44,7 +90,8 @@ export class Updates {
   constructor(
     private options: {
       current: string;
-      publicKey: string;
+      publicKeys: string[];
+      clock?: () => number;
       windows: boolean;
       temp: string;
       change: (status: UpdateStatus) => void;
@@ -57,14 +104,28 @@ export class Updates {
   status() {
     return this.state;
   }
-  private send(stage: UpdateStatus['stage'], error?: string) {
-    this.state = { current: this.options.current, latest: this.release?.version, stage, error };
+  private send(stage: UpdateStatus['stage'], error?: string, progress?: number) {
+    this.state = {
+      current: this.options.current,
+      latest: this.release?.version,
+      stage,
+      ...(error ? { error } : {}),
+      ...(progress !== undefined ? { progress } : {}),
+    };
     this.options.change(this.state);
     return this.state;
   }
   async run(action: 'check' | 'install') {
     if (this.state.stage === 'downloading' || this.state.stage === 'checking') return this.state;
-    const { current, windows, publicKey, temp, install, download: get = download } = this.options;
+    const {
+      current,
+      windows,
+      publicKeys,
+      temp,
+      install,
+      clock = Date.now,
+      download: get = download,
+    } = this.options;
     if (action === 'check') {
       this.send('checking');
       try {
@@ -72,16 +133,13 @@ export class Updates {
         await get(releases + '/latest/download/tandem-update.json', 65536, async (bytes) => {
           chunks.push(bytes);
         });
-        const { payload, signature } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const next = readManifest(Buffer.concat(chunks), publicKeys, clock());
         if (
-          typeof payload !== 'string' ||
-          typeof signature !== 'string' ||
-          !verify(null, Buffer.from(payload), publicKey, Buffer.from(signature, 'base64'))
-        )
-          throw Error('Invalid signature');
-        const next = manifest.parse(JSON.parse(payload));
-        if (!this.release || newer(next.version, this.release.version)) {
-          this.release = newer(next.version, current) ? next : undefined;
+          !this.release ||
+          newer(next.version, this.release.version) ||
+          next.version === this.release.version
+        ) {
+          this.release = next.expires && newer(next.version, current) ? next : undefined;
         }
         return this.send(this.release ? 'available' : 'current');
       } catch {
@@ -93,7 +151,11 @@ export class Updates {
     }
     const release = this.release;
     if (!release) return this.state;
-    this.send('downloading');
+    if (release.expires <= clock()) {
+      this.release = undefined;
+      return this.send('error', 'Update information expired. Check for updates again.');
+    }
+    this.send('downloading', undefined, 0);
     let dir: string | undefined;
     try {
       const file = windows ? 'Tandem-Setup.exe' : 'Tandem.dmg';
@@ -101,13 +163,23 @@ export class Updates {
       const path = join(dir, file);
       const handle = await open(path, 'wx', 0o600);
       const digest = createHash('sha256');
+      let received = 0,
+        lastPercent = 0;
       try {
         await get(
           releases + '/download/v' + release.version + '/' + file,
           512 * 1024 * 1024,
-          async (bytes) => {
+          async (bytes, total) => {
             digest.update(bytes);
             await handle.writeFile(bytes);
+            received += bytes.byteLength;
+            if (total) {
+              const percent = Math.min(99, Math.floor((received * 100) / total));
+              if (percent > lastPercent) {
+                lastPercent = percent;
+                this.send('downloading', undefined, percent);
+              }
+            }
           },
         );
         await handle.sync();
@@ -116,13 +188,19 @@ export class Updates {
       }
       if (digest.digest('hex') !== (windows ? release.windows : release.mac))
         throw Error('Checksum mismatch');
+      if (release.expires <= clock()) throw Error('Update information expired.');
       await install(path);
       return this.send('opened');
-    } catch {
+    } catch (error) {
       if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
       return this.send(
         'error',
-        'The installer could not be verified or opened. Your installed version is unchanged.',
+        error instanceof Error &&
+          /^(Download timed out|Download unavailable|Unexpected download size|Checksum mismatch|Empty response)/.test(
+            error.message,
+          )
+          ? error.message + ' Your installed version is unchanged.'
+          : 'The installer could not be verified or opened. Your installed version is unchanged.',
       );
     }
   }

@@ -26,6 +26,8 @@ async function open() {
   });
   ({ main: page, tray } = await desktopWindows(app));
   for (const w of [page, tray]) {
+    // Test Electron's appearance instead of Playwright's default light emulation.
+    await w.emulateMedia({ colorScheme: null });
     w.on('pageerror', (e) => errors.push(e));
     w.on('crash', () => console.error('Renderer crashed', w.url()));
     w.setDefaultTimeout(4800);
@@ -91,6 +93,14 @@ async function checkTimerLayout(view) {
     if (i > 0) assert.ok(button.top >= buttons[i - 1].bottom, 'Timer controls overlap');
   });
 }
+const openMini = () =>
+  app.evaluate(({ Menu }) => {
+    const item = Menu.getApplicationMenu()
+      .items.flatMap((item) => item.submenu?.items || [])
+      .find((i) => i.label === 'Mini timer');
+    if (!item) throw Error('Missing Mini timer menu item');
+    item.click();
+  });
 const waitForState = async (select, expected) => {
   const deadline = Date.now() + 4000;
   let actual = select(await data());
@@ -114,16 +124,46 @@ const make = async (name, start = false) => {
 try {
   await open();
   await snap('welcome');
+  const sidebar = page.locator('header.navigation');
+  assert.deepEqual(await sidebar.locator('nav button span').allTextContents(), [
+    'Timers',
+    'Time entries',
+    'Projects',
+    'Reports',
+    'Settings',
+  ]);
+  assert.equal(await sidebar.locator('[aria-current="page"]').getAttribute('aria-label'), 'Timers');
+  assert.equal(await sidebar.getByRole('group', { name: 'Appearance' }).count(), 0);
+  await click('Settings');
+  const appearance = page.getByRole('group', { name: 'Appearance' });
+  const theme = async (name) => {
+    await appearance.getByRole('button', { name, exact: true }).click();
+    await appearance.getByRole('button', { name, exact: true, pressed: true }).waitFor();
+    if (name !== 'System')
+      for (const w of [page, tray]) {
+        await w.waitForFunction(
+          (dark) => matchMedia('(prefers-color-scheme: dark)').matches === dark,
+          name === 'Dark',
+          { polling: 50 },
+        );
+      }
+  };
+  await theme('Light');
+  await theme('Dark');
+  await theme('System');
+  await theme('Dark');
+  await click('Timers');
   await click('Import CSV or restore a backup');
   await button('Import CSV').waitFor();
   await button('Manage backups').waitFor();
-  await click('History');
+  await click('Time entries');
   assert.equal(await button('Add time').count(), 0);
   await click('New project');
   assert.equal(await page.getByLabel('Project name').evaluate((el) => document.activeElement === el), true);
   assert.equal(await page.getByLabel('Pin to top').isVisible(), false);
   await page.getByText('Color, icon and pin').click();
   await page.getByLabel('Pin to top').check();
+  await snap('new-project');
   await page.keyboard.press('Escape');
   await click('Timers');
   await make('Coverling', true);
@@ -149,6 +189,7 @@ try {
   await page.evaluate(async () => {
     const state = await window.tandem.get();
     const base = Math.min(...state.entries.map((e) => e.start));
+    const unit = Math.max(1, Math.min(60000, Math.floor((base - new Date(base).setHours(0, 0, 0, 0)) / 248)));
     for (const [projectId, offset, minutes] of [
       [1, 247, 82],
       [2, 181, 94],
@@ -156,13 +197,13 @@ try {
       [4, 83, 35],
       [1, 68, 43],
     ]) {
-      const start = base - offset * 60000;
+      const start = base - offset * unit;
       const before = await window.tandem.get();
       const result = await window.tandem.dispatch(before.revision, {
         kind: 'save',
         projectId,
         start,
-        end: start + 60000 * minutes,
+        end: start + unit * minutes,
         note: 'Earlier session',
       });
       if (result.error) throw Error(result.error);
@@ -178,9 +219,31 @@ try {
   await count(3);
   await snap('timers');
   await checkTimerLayout(page);
-  await click('Mini timer');
+  await openMini();
   await wait('3 running', tray);
   await snap('quick', tray);
+  assert.deepEqual(await tray.locator('nav button').allTextContents(), [
+    'Time entries',
+    'Projects',
+    'Reports',
+    'Settings',
+  ]);
+  const trayWindow = await app.browserWindow(tray);
+  const visible = () => trayWindow.evaluate((w) => w.isVisible());
+  assert.equal(await visible(), true);
+  await click('Hide mini timer', tray);
+  for (let i = 0; i < 40 && (await visible()); i++) await page.waitForTimeout(25);
+  assert.equal(await visible(), false);
+  await count(3);
+  await openMini();
+  for (let i = 0; i < 40 && !(await visible()); i++) await page.waitForTimeout(25);
+  assert.equal(await visible(), true);
+  await tray.keyboard.press('Escape');
+  for (let i = 0; i < 40 && (await visible()); i++) await page.waitForTimeout(25);
+  assert.equal(await visible(), false);
+  await openMini();
+  await trayWindow.dispose();
+  await wait('3 running', tray);
   await checkTimerLayout(tray);
   await click('Start Admin', tray);
   await wait('Time is still running', tray);
@@ -190,36 +253,65 @@ try {
   await click('Start Admin', tray);
   await click('Stop all & switch', tray);
   await count(1);
-  await click('Day view', tray);
+  await click('Time entries', tray);
+  await click('Timeline');
   await page.locator('.gantt').waitFor();
   await click('Start Mat Draft');
   await click('Run both');
   await count(2);
   await snap('day');
-  await click('History');
-  await page.getByTitle('Edit Admin session').first().click();
+  assert.equal(await sidebar.locator('[aria-current="page"]').getAttribute('aria-label'), 'Time entries');
+  await click('List');
+  await page.getByTitle('Edit Admin time entry').first().click();
   await page.getByLabel('Note (optional)').fill('Private details');
   await click('Save');
   await wait('Private details');
   await click('Reports');
   await click('Week');
   await snap('reports');
-  const weekly = async (expected) => {
+  const weekly = async (monday) => {
     await page.locator('.reporthead').waitFor();
     assert.equal(await button('Week').getAttribute('aria-pressed'), 'true');
-    assert.equal(await page.locator('input[type=date]').inputValue(), expected);
+    assert.equal(await page.locator('input[type=date]').count(), 0);
+    const expected = await page.evaluate((start) => {
+      const day = new Date(start + 'T12:00');
+      const label = () =>
+        day.toLocaleDateString(undefined, {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+          year: day.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
+        });
+      const from = label();
+      day.setDate(day.getDate() + 6);
+      return from + ' – ' + label();
+    }, monday);
+    assert.equal(await page.locator('.weekrange span').textContent(), expected);
   };
-  await page.locator('input[type=date]').fill('2024-12-05');
-  await weekly('2024-12-05');
+  await page.getByTitle('Choose week').click();
+  await page.getByLabel('Jump to month').fill('2024-12');
+  await page.locator('.weekrow').nth(1).click();
+  await weekly('2024-12-02');
   await page.getByTitle('Previous week').click();
-  await weekly('2024-11-28');
+  await weekly('2024-11-25');
   await page.getByTitle('Next week').click();
-  await weekly('2024-12-05');
+  await weekly('2024-12-02');
+  await page.getByTitle('Choose week').click();
+  await page.locator('.weekrow').last().click();
+  await weekly('2024-12-30');
+  await page.getByTitle('Next week').click();
+  await weekly('2025-01-06');
+  await click('Day');
+  await page.getByTitle('Previous day').click();
+  assert.equal(await page.getByLabel('Choose day').inputValue(), '2025-01-05');
+  await click('Week');
+  await weekly('2024-12-30');
   await click('This week');
   await page.locator('.reporthead').waitFor();
   assert.ok(await page.getByTitle('Next week').isDisabled());
-  console.log('Main, shortcuts, creation, tray, day view, history and reports OK');
-  await click('Grok Bot & MCP');
+  console.log('Main, shortcuts, creation, tray, timeline, time entries and reports OK');
+  await click('Settings');
+  await click('Integrations');
   const setup = await page.evaluate(() => window.tandem.setup());
   const config = JSON.parse(setup.mcp).mcpServers.tandem;
   const helper = async (...args) => {
@@ -269,13 +361,33 @@ try {
   await click('Projects');
   await click('New project');
   await page.getByLabel('Project name').fill('Unsaved project');
+  if (process.platform === 'win32') {
+    const cli = join(config.args[0], '..', 'tandem.cmd');
+    const invoke = (args) =>
+      promisify(execFile)(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/s', '/c', '""' + cli + '" ' + args + '"'],
+        { env, windowsVerbatimArguments: true, timeout: 10000 },
+      );
+    const projects = JSON.parse((await invoke('projects')).stdout);
+    assert.equal(projects.projects.length, 5);
+    const creating = invoke('create "Wrapper Project"').then(
+      () => false,
+      () => true,
+    );
+    await page.getByRole('dialog').filter({ hasText: 'Wrapper Project' }).waitFor();
+    await click('Deny');
+    assert.equal(await creating, true);
+    assert.equal((await data()).projects.length, 5);
+  }
   const deniedWhileEditing = call('stop_timer', { projectId: 2 });
   await wait('Timer request');
   await click('Deny');
   assert((await deniedWhileEditing).isError);
   assert.equal(await page.getByLabel('Project name').inputValue(), 'Unsaved project');
   await click('Cancel');
-  await click('Grok Bot & MCP');
+  await click('Settings');
+  await click('Integrations');
   const rejected = call('start_timer', { projectId: 1 });
   await wait('Time is still running');
   await snap('permission');
@@ -301,6 +413,10 @@ try {
   await app.close();
   app = null;
   await open();
+  assert.equal((await page.evaluate(() => window.tandem.setup())).theme, 'dark');
+  await click('Settings');
+  await page.getByRole('button', { name: 'Dark', pressed: true }).waitFor();
+  await click('Timers');
   await count(2);
   assert.equal((await data()).projects.length, 5);
   assert.equal((await data()).settings.control, false);
@@ -323,23 +439,30 @@ try {
   await click('Archive');
   await click('Archived');
   await click('Restore');
-  await click('History');
+  await click('Time entries');
   await click('Add time');
-  await click('Adjust times');
+  assert.equal(await page.getByRole('dialog').locator('input').count(), 1);
+  await page.getByLabel('Hours', { exact: true }).fill('1.75');
+  await snap('add-time');
+  await click('Change day');
   const historical = new Date(Date.now() - 2 * 86400000);
   const day = [
     historical.getFullYear(),
     String(historical.getMonth() + 1).padStart(2, '0'),
     String(historical.getDate()).padStart(2, '0'),
   ].join('-');
-  await page.locator('input[name=start]').fill(day + 'T10:00:00');
-  await page.locator('input[name=end]').fill(day + 'T11:45:00');
+  await page.locator('input[name=day]').fill(day);
+  await click('Done');
+  await click('Set start time');
+  await page.locator('input[name=start]').fill('10:00');
+  await click('Add note');
   await page.getByLabel('Note (optional)').fill('Manual session');
   await page.locator('form button[type=submit]').click();
   await wait('Manual session');
   await page.getByText('Manual session').click();
   await click('Adjust times');
   await page.locator('input[name=end]').fill(day + 'T12:00:00');
+  await snap('adjust-time');
   await click('Save');
   await page.getByText('02:00:00', { exact: true }).waitFor();
   await click('Reports');
@@ -347,7 +470,7 @@ try {
   const totals = () => page.locator('.reporthead .stat strong').allTextContents();
   await page.locator('.reporthead').waitFor();
   assert.deepEqual(await totals(), ['02:00:00', '02:00:00']);
-  await click('History');
+  await click('Time entries');
   await page.getByText('Manual session').click();
   await click('Adjust times');
   await page.locator('input[name=start]').fill(day + 'T11:30:00');
@@ -357,17 +480,23 @@ try {
   await page.locator('.reporthead').waitFor();
   assert.deepEqual(await totals(), ['00:30:00', '00:30:00']);
   console.log('Past session edited from 1h 45m to 2h to 30m with exact report totals.');
-  await click('History');
+  await click('Time entries');
   await page.getByText('Manual session').click();
   await click('Delete');
   await click('Delete');
-  await wait('No sessions this day');
+  await wait('No entries this day');
+  await click('Undo');
+  await page.getByText('Manual session').click();
+  await click('Delete');
+  await click('Delete');
+  await wait('No entries this day');
   await click('Add time');
   const hours = page.getByLabel('Hours', { exact: true }),
     minutes = page.getByLabel('Minutes', { exact: true });
   assert.ok(await hours.evaluate((el) => el === document.activeElement));
   assert.equal(await page.locator('input[type=datetime-local]').count(), 0);
   await hours.fill('1.5');
+  await click('Add note');
   await page.getByLabel('Note (optional)').fill('Duration only');
   await page.locator('form button[type=submit]').click();
   await page.getByText('01:30:00', { exact: true }).waitFor();
@@ -375,6 +504,7 @@ try {
   await durationRow.click();
   assert.equal(await hours.inputValue(), '1');
   assert.equal(await minutes.inputValue(), '30');
+  await snap('edit-time');
   await hours.fill('2');
   await minutes.fill('0');
   await click('Adjust times');
@@ -392,7 +522,7 @@ try {
   assert.equal(await page.locator('input[name=start]').inputValue(), initialStart);
   await click('Delete');
   await click('Delete');
-  await wait('No sessions this day');
+  await wait('No entries this day');
   console.log(
     'Duration entry, decimal hours, longer and shorter edits, fixed start and exact time controls OK',
   );
@@ -403,8 +533,8 @@ try {
   await wait('Time is still running');
   await click('Cancel');
   await button('Stop Admin').waitFor();
-  await click('History');
-  await page.getByTitle('Edit Admin session', { exact: true }).first().click();
+  await click('Time entries');
+  await page.getByTitle('Edit Admin time entry', { exact: true }).first().click();
   const note = 'First line\nSecond line';
   await page.getByLabel('Note (optional)').fill(note);
   await click('Save & stop');
@@ -426,6 +556,16 @@ try {
   await wait('Backup saved on this computer.');
   const manual = (await backupItems()).find((item) => item.kind === 'manual');
   assert.ok(manual);
+  await click('Back up now');
+  const removeBackup = page.getByRole('button', { name: /^Delete Manual backup/ }).first();
+  await removeBackup.click();
+  await click('Cancel');
+  assert.equal((await backupItems()).filter((item) => item.kind === 'manual').length, 2);
+  await removeBackup.click();
+  await click('Delete backup');
+  await wait('Backup deleted.');
+  assert.equal((await backupItems()).filter((item) => item.kind === 'manual').length, 1);
+  assert.equal(await page.getByRole('button', { name: /^Delete Automatic/ }).count(), 0);
   const external = join(home, 'copy for another computer.sqlite');
   await copyFile(join(home, 'Backups', manual.file), external);
   await click('Timers');
@@ -433,7 +573,8 @@ try {
   await count(0);
   await make('Research');
   await wait('Research');
-  await click('Grok Bot & MCP');
+  await click('Settings');
+  await click('Integrations');
   await page.getByRole('switch', { name: 'Local access' }).click();
   await wait('Allowed');
   await click('Settings');
@@ -494,14 +635,24 @@ try {
   await count(0);
   await click('Settings');
   await click('Manage backups');
-  await page.waitForFunction(
-    (old) => {
-      const title = document.querySelector('.backup-entry .tile.auto + .stack')?.getAttribute('title');
-      return !!title && title !== old;
-    },
-    previous,
-    { timeout: 37500, polling: 500 },
-  );
+  await page
+    .waitForFunction(
+      (old) => {
+        const title = document.querySelector('.backup-entry .tile.auto + .stack')?.getAttribute('title');
+        return !!title && title !== old;
+      },
+      previous,
+      { timeout: 37500, polling: 500 },
+    )
+    .catch(async (err) => {
+      console.error(
+        'Periodic check',
+        previous,
+        (await backupItems()).map((i) => i.file),
+        await page.locator('main').innerText(),
+      );
+      throw err;
+    });
   const latest = (await backupItems()).find((item) => item.kind === 'auto');
   assert.notEqual(latest.file, previous);
   const latestRow = page
@@ -516,7 +667,8 @@ try {
   assert.deepEqual((await data()).entries, stopped.entries);
   assert.deepEqual((await data()).projects, stopped.projects);
   console.log('Live 30-second automatic backup, preview and restore OK');
-  await click('Grok Bot & MCP');
+  await click('Settings');
+  await click('Integrations');
   await page.getByRole('switch', { name: 'Local access' }).click();
   await page.getByRole('switch', { name: 'Allow requests' }).click();
   await waitForState((s) => s.settings.control, true);
@@ -595,6 +747,10 @@ try {
   await click('Check for updates');
   await page.getByText(/Could not verify the latest version/).waitFor();
   console.log('MCP and desktop project creation, live UI, CSV merge, export and invalid update rejection OK');
+  const exited = app.waitForEvent('close', { timeout: 10000 });
+  await click('Quit Tandem');
+  await exited;
+  app = undefined;
   assert.deepEqual(errors, []);
 } finally {
   await client?.close();

@@ -6,6 +6,10 @@ import {
   Tray,
   screen,
   nativeImage,
+  nativeTheme,
+  powerMonitor,
+  protocol,
+  net,
   ipcMain,
   dialog,
   clipboard,
@@ -13,7 +17,18 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from 'electron';
-import { mkdirSync } from 'node:fs';
+import {
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  unlinkSync,
+  rmdirSync,
+  lstatSync,
+  writeFileSync,
+  appendFileSync,
+  renameSync,
+  existsSync,
+} from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join, resolve } from 'node:path';
@@ -23,16 +38,35 @@ import { Service } from './service';
 import { LocalBridge } from './bridge';
 import { BackupClient } from './backup-client';
 import { Updates } from './updates';
-import { publicKey } from './update-key.json';
+import { publicKeys } from './update-key.json';
 import { isDamagedDatabase, recoverDatabase } from './recovery';
 import type { Entry, State, StateUpdate, Setup, BackupTask, BackupReply, TransferResult } from './model';
 
 const mac = process.platform === 'darwin';
-const dir = resolve(process.env.TANDEM_DATA_DIR || join(app.getPath('appData'), 'Tandem Time Tracker'));
+const profileName = 'Tandem Time Tracker';
+const previous = join(app.getPath('appData'), profileName);
+const local =
+  process.platform === 'win32' && process.env.LOCALAPPDATA
+    ? join(process.env.LOCALAPPDATA, profileName)
+    : previous;
+// Keep an existing profile in place, including older MCP paths. Never move
+// live WAL files or silently merge two databases.
+const dir = resolve(
+  process.env.TANDEM_DATA_DIR ||
+    (existsSync(previous) && !existsSync(join(local, 'tandem.sqlite')) ? previous : local),
+);
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+]);
 app.setName('Tandem');
 if (process.platform !== 'win32') process.umask(0o077);
 mkdirSync(dir, { recursive: true, mode: 0o700 });
 app.setPath('userData', dir);
+if (process.platform === 'win32' && !process.env.TANDEM_DATA_DIR) {
+  const cache = join(local, 'Browser');
+  mkdirSync(cache, { recursive: true });
+  app.setPath('sessionData', cache);
+}
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -45,13 +79,105 @@ if (!app.requestSingleInstanceLock()) {
       app.quit();
     });
 }
-let main: BrowserWindow, mini: BrowserWindow, tray: Tray;
+let main: BrowserWindow, mini: BrowserWindow | undefined, tray: Tray;
 let service: Service, bridge: LocalBridge;
 let backups: BackupClient;
 let backupTimer: ReturnType<typeof setInterval> | undefined;
 let quitting = false;
-const documentPath = join(__dirname, 'index.html');
-const documentUrl = pathToFileURL(documentPath).href;
+let miniBlurredAt = 0;
+const themeColor = () => (nativeTheme.shouldUseDarkColors ? '#131722' : '#f6f7fb');
+const boundsFile = join(dir, 'window-state.json');
+function loadMainBounds() {
+  const fallback = { width: 1056, height: 754 };
+  try {
+    const saved = JSON.parse(readFileSync(boundsFile, 'utf8'));
+    if (
+      typeof saved?.width !== 'number' ||
+      typeof saved?.height !== 'number' ||
+      saved.width < 680 ||
+      saved.height < 520
+    )
+      return fallback;
+    if (typeof saved.x === 'number' && typeof saved.y === 'number') {
+      const area = screen.getDisplayMatching({
+        x: Math.round(saved.x),
+        y: Math.round(saved.y),
+        width: Math.round(saved.width),
+        height: Math.round(saved.height),
+      }).workArea;
+      const width = Math.min(Math.round(saved.width), area.width);
+      const height = Math.min(Math.round(saved.height), area.height);
+      const x = Math.max(area.x, Math.min(Math.round(saved.x), area.x + area.width - width));
+      const y = Math.max(area.y, Math.min(Math.round(saved.y), area.y + area.height - height));
+      return { x, y, width, height, maximized: saved.maximized === true };
+    }
+    return { width: Math.round(saved.width), height: Math.round(saved.height) };
+  } catch {
+    return fallback;
+  }
+}
+function pruneStaleUpdates() {
+  try {
+    const temp = app.getPath('temp');
+    const cutoff = Date.now() - 24 * 3600000;
+    for (const name of readdirSync(temp)) {
+      if (!/^tandem-update-[a-zA-Z0-9]{6}$/.test(name)) continue;
+      const path = join(temp, name);
+      try {
+        const stat = lstatSync(path);
+        if (!stat.isDirectory() || stat.mtimeMs >= cutoff) continue;
+        const files = readdirSync(path);
+        if (files.length === 1 && ['Tandem-Setup.exe', 'Tandem.dmg'].includes(files[0])) {
+          const installer = join(path, files[0]);
+          if (lstatSync(installer).isFile()) unlinkSync(installer);
+        }
+        rmdirSync(path);
+      } catch {
+        /* Ignore files currently in use. */
+      }
+    }
+  } catch {
+    /* Temp directory cleanup is best-effort. */
+  }
+}
+// Appearance belongs to this device, independently of tracker backups.
+const themePath = join(dir, 'appearance.txt');
+function isTheme(value: unknown): value is Electron.NativeTheme['themeSource'] {
+  return value === 'system' || value === 'dark' || value === 'light';
+}
+const documentUrl = 'app://tandem/index.html';
+function registerAssets() {
+  const files = new Map(
+    [
+      'index.html',
+      'style.css',
+      'ui.js',
+      'mark.svg',
+      'sora.woff2',
+      'mulish.woff2',
+      'jetbrains-mono.woff2',
+    ].map((name) => ['app://tandem/' + name, pathToFileURL(join(__dirname, name)).href]),
+  );
+  protocol.handle('app', (request) => {
+    const file = files.get(request.url.split('#')[0]);
+    return file && request.method === 'GET' ? net.fetch(file) : new Response(null, { status: 404 });
+  });
+}
+function recordFailure(kind: string) {
+  // Only internal process categories, never error messages, paths or tracker data.
+  try {
+    const file = join(dir, 'diagnostics.log');
+    if (existsSync(file) && lstatSync(file).size > 65536) renameSync(file, file + '.old');
+    appendFileSync(file, new Date().toISOString() + ' ' + kind + '\n', { mode: 0o600 });
+  } catch {
+    /* Diagnostics are best effort. */
+  }
+}
+const loginOptions = { args: ['--hidden'] };
+function loginEnabled() {
+  return app.isPackaged && app.getLoginItemSettings(loginOptions).openAtLogin;
+}
+
 function setup(): Setup {
   const base = app.isPackaged ? process.resourcesPath : __dirname;
   const path = join(base, mac ? 'tandem' : 'tandem.cmd');
@@ -72,7 +198,16 @@ function setup(): Setup {
   const prompt = `Use Tandem on my local ${mac ? 'Mac (shell)' : 'Windows PC (PowerShell)'} with my approval. Run the following command on my computer to see running timers.
 ${helper} status
 Replace status with projects, report today, or report week to read data. For explicit requests, use create "Project name" for one stopped project. Pass its name as one literal argument, never as code. Look up the project ID with projects, then use start ID or stop ID. If I ask to import or export CSV use import or export with no arguments. I will choose the file on this computer and approve each change in Tandem. Do not access files or the database yourself. If local execution is unavailable, tell me.`;
-  return { helper: helper + ' status', prompt, mcp, path: dir };
+  return {
+    login: loginEnabled(),
+    installed: app.isPackaged,
+    moveToApplications: mac && app.isPackaged && !app.isInApplicationsFolder(),
+    theme: nativeTheme.themeSource,
+    helper: helper + ' status',
+    prompt,
+    mcp,
+    path: dir,
+  };
 }
 async function checkHelper() {
   if (!service.snapshot().settings.connector) throw Error('Local access is disabled.');
@@ -94,15 +229,17 @@ function showMain(view?: string) {
   main.focus();
   if (view) main.webContents.send('page', view);
 }
-function showMini() {
+function showMini(fromTray = false) {
   if (service.snapshot().pending) {
     showMain();
     return;
   }
-  if (mini.isVisible()) {
+  if (mini?.isVisible()) {
     mini.hide();
     return;
   }
+  if (fromTray && Date.now() - miniBlurredAt < 250) return;
+  mini ??= windowFor(true);
   const rect = tray.getBounds();
   const point = rect.width
     ? { x: rect.x + Math.round(rect.width / 2), y: rect.y + Math.round(rect.height / 2) }
@@ -131,15 +268,18 @@ function showMini() {
   mini.focus();
 }
 function windowFor(compact: boolean) {
+  const bounds = compact ? undefined : loadMainBounds();
   const w = new BrowserWindow({
     title: 'Tandem',
     show: false,
-    backgroundColor: '#f6f7fb',
+    backgroundColor: themeColor(),
+    ...(!mac && { icon: join(__dirname, 'mark.ico') }),
     autoHideMenuBar: true,
     ...(compact
       ? {
           width: 404,
           height: 510,
+          ...(mac && { type: 'panel' as const }),
           frame: false,
           resizable: false,
           skipTaskbar: true,
@@ -148,7 +288,7 @@ function windowFor(compact: boolean) {
           minimizable: false,
           maximizable: false,
         }
-      : { width: 1056, height: 754, minWidth: 680, minHeight: 520 }),
+      : { ...bounds, minWidth: 680, minHeight: 520 }),
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
       sandbox: true,
@@ -158,22 +298,72 @@ function windowFor(compact: boolean) {
       devTools: !app.isPackaged,
     },
   });
+  let recoveredAt = 0;
+  w.webContents.on('render-process-gone', (_, details) => {
+    if (quitting || w.isDestroyed()) return;
+    recordFailure('renderer ' + details.reason);
+    if (Date.now() - recoveredAt < 60000) {
+      dialog.showErrorBox(
+        'Tandem needs to restart',
+        'The window stopped responding again. Quit Tandem and reopen it. Saved time is on this computer.',
+      );
+      return;
+    }
+    recoveredAt = Date.now();
+    w.webContents.reload();
+  });
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.webContents.on('will-navigate', (e) => e.preventDefault());
   w.webContents.on('will-attach-webview', (e) => e.preventDefault());
   w.webContents.session.setPermissionRequestHandler((_wc, _p, reply) => reply(false));
+  w.webContents.session.setPermissionCheckHandler(() => false);
   w.on('close', (e) => {
     if (!quitting) {
       e.preventDefault();
       w.hide();
     }
   });
-  if (compact)
+  if (compact) {
+    if (mac) {
+      w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      w.setAlwaysOnTop(true, 'pop-up-menu');
+    }
     w.on('blur', () => {
-      if (!quitting) w.hide();
+      if (!quitting) {
+        miniBlurredAt = Date.now();
+        w.hide();
+      }
     });
-  else w.once('ready-to-show', () => showMain());
-  void w.loadFile(documentPath, { hash: compact ? 'tray' : 'main' });
+  } else {
+    let saveBoundsTimer: ReturnType<typeof setTimeout> | undefined;
+    const persistBounds = () => {
+      clearTimeout(saveBoundsTimer);
+      saveBoundsTimer = setTimeout(() => {
+        if (w.isDestroyed() || w.isMinimized() || w.isFullScreen()) return;
+        try {
+          writeFileSync(boundsFile, JSON.stringify({ ...w.getNormalBounds(), maximized: w.isMaximized() }), {
+            mode: 0o600,
+          });
+        } catch {
+          /* Ignore transient filesystem errors. */
+        }
+      }, 300);
+    };
+    w.on('resize', persistBounds);
+    w.on('move', persistBounds);
+    w.on('maximize', persistBounds);
+    w.on('unmaximize', persistBounds);
+    w.once('ready-to-show', () => {
+      if (
+        process.argv.includes('--hidden') ||
+        (mac && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin)
+      )
+        return;
+      if (bounds && 'maximized' in bounds && bounds.maximized) w.maximize();
+      showMain();
+    });
+  }
+  void w.loadURL(documentUrl + (compact ? '#tray' : '#main'));
   return w;
 }
 function trusted(event: IpcMainEvent | IpcMainInvokeEvent) {
@@ -189,9 +379,9 @@ function trayImage(count: number) {
   const key = mac ? 0 : Math.min(count, 10);
   const cached = trayImages.get(key);
   if (cached) return cached;
-  const file = mac ? 'trayTemplate.png' : 'tray-' + key + '.png';
-  const image = nativeImage.createFromPath(join(__dirname, file)).resize({ width: mac ? 20 : 32 });
-  image.setTemplateImage(mac);
+  const file = mac ? 'trayTemplate.png' : 'tray-' + key + '.ico';
+  const image = nativeImage.createFromPath(join(__dirname, file));
+  if (mac) image.setTemplateImage(true);
   trayImages.set(key, image);
   return image;
 }
@@ -212,7 +402,7 @@ function updateTray(count: number) {
 }
 function broadcast(state: State, changed?: Entry[]) {
   const update: StateUpdate = changed ? { revision: state.revision, pending: state.pending, changed } : state;
-  for (const w of [main, mini]) if (!w.isDestroyed()) w.webContents.send('state', update);
+  for (const w of [main, mini]) if (w && !w.isDestroyed()) w.webContents.send('state', update);
   bridge.sync(state.settings.connector);
   updateTray(state.entries.filter((e) => e.end === null).length);
   if (state.pending) showMain();
@@ -230,6 +420,8 @@ async function handleBackup(task: BackupTask): Promise<BackupReply> {
       case 'list':
       case 'create':
         return await backups.run({ kind: task.kind });
+      case 'delete':
+        return await backups.run({ kind: 'delete', file: task.file });
       case 'folder': {
         const result = await backups.run({ kind: 'folder' });
         if (result.error) return result;
@@ -280,7 +472,7 @@ async function transfer(op: 'import' | 'export', remote?: AbortSignal): Promise<
   try {
     if (op === 'export') {
       const result = await dialog.showSaveDialog(main, {
-        title: 'Export projects and sessions including notes',
+        title: 'Export projects and time entries including notes',
         defaultPath: 'Tandem.csv',
         filters,
       });
@@ -290,7 +482,7 @@ async function transfer(op: 'import' | 'export', remote?: AbortSignal): Promise<
       return { counts: reply.transfer, error: reply.error };
     }
     const picked = await dialog.showOpenDialog(main, {
-      title: 'Import projects and sessions',
+      title: 'Import projects and time entries',
       filters,
       properties: ['openFile'],
     });
@@ -319,8 +511,8 @@ async function transfer(op: 'import' | 'export', remote?: AbortSignal): Promise<
   } catch (e) {
     return { error: e instanceof Error ? e.message : 'Could not complete transfer.' };
   } finally {
-    if (op === 'import' && !quitting) await backups.run({ kind: 'csv-cancel' });
     transferring = false;
+    if (op === 'import' && !quitting) await backups.run({ kind: 'csv-cancel' }).catch(() => {});
   }
 }
 async function requestedTransfer(op: 'import' | 'export', signal: AbortSignal) {
@@ -365,7 +557,7 @@ function recoverOnLaunch() {
       type: 'warning',
       message: 'Restore the backup from ' + new Date(source.created).toLocaleString() + '?',
       detail: [
-        projects.length + ' projects · ' + entries.length + ' sessions',
+        projects.length + ' projects · ' + entries.length + ' time entries',
         'Tandem will keep the damaged database files in a new Recovery folder inside ' +
           dir +
           ' and restore your data with local connector access off.',
@@ -388,7 +580,7 @@ function enableUpdates() {
   let notified = '';
   const updates = new Updates({
     current: app.getVersion(),
-    publicKey,
+    publicKeys,
     windows: !mac,
     temp: app.getPath('temp'),
     change(status) {
@@ -448,7 +640,58 @@ function enableUpdates() {
   }
 }
 function boot() {
+  registerAssets();
+  app.on('child-process-gone', (_, details) => recordFailure(details.type + ' ' + details.reason));
   app.setAppUserModelId('app.tandem.timetracker');
+  if (process.platform === 'win32' && app.isPackaged) {
+    const link = join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Tandem.lnk');
+    try {
+      const info = shell.readShortcutLink(link);
+      if (
+        info.target.toLowerCase() === process.execPath.toLowerCase() &&
+        info.appUserModelId !== 'app.tandem.timetracker'
+      )
+        shell.writeShortcutLink(link, 'update', {
+          target: process.execPath,
+          appUserModelId: 'app.tandem.timetracker',
+        });
+    } catch {
+      /* No Start menu shortcut, e.g. portable installation. */
+    }
+  }
+  ipcMain.handle('login', (e, enabled: unknown) => {
+    trusted(e);
+    if (e.sender !== main.webContents || typeof enabled !== 'boolean' || !app.isPackaged)
+      throw Error('Install Tandem first.');
+    app.setLoginItemSettings({ ...loginOptions, openAtLogin: enabled });
+    return loginEnabled();
+  });
+  ipcMain.handle('move-to-applications', (e) => {
+    trusted(e);
+    if (
+      !mac ||
+      e.sender !== main.webContents ||
+      !app.isPackaged ||
+      app.isInApplicationsFolder() ||
+      transferring ||
+      service.snapshot().pending
+    )
+      return false;
+    return app.moveToApplicationsFolder();
+  });
+  try {
+    const saved = readFileSync(themePath, 'utf8').trim();
+    if (isTheme(saved)) nativeTheme.themeSource = saved;
+  } catch {
+    // First launch or an unavailable preference file uses the system appearance.
+    nativeTheme.themeSource = 'system';
+  }
+  ipcMain.handle('set-theme', (e, theme: unknown) => {
+    trusted(e);
+    if (e.sender !== main.webContents || !isTheme(theme)) throw Error('Invalid appearance setting.');
+    writeFileSync(themePath, theme, { mode: 0o600 });
+    nativeTheme.themeSource = theme;
+  });
   try {
     openTracker();
   } catch (error) {
@@ -474,8 +717,13 @@ function boot() {
   });
   bridge = new LocalBridge(dir, service, (error) => {
     const s = service.snapshot();
-    if (s.settings.connector)
-      service.dispatch(s.revision, { kind: 'settings', key: 'connector', value: false });
+    if (s.settings.connector) {
+      try {
+        service.dispatch(s.revision, { kind: 'settings', key: 'connector', value: false });
+      } catch {
+        /* Restore or concurrent state change will sync connector state. */
+      }
+    }
     dialog.showErrorBox('Unable to enable local access', error.message);
   });
   ipcMain.handle('snapshot', (e) => {
@@ -522,15 +770,18 @@ function boot() {
     app.quit();
   });
   main = windowFor(false);
-  mini = windowFor(true);
+  nativeTheme.on('updated', () => {
+    const color = themeColor();
+    for (const w of [main, mini]) if (w && !w.isDestroyed()) w.setBackgroundColor(color);
+  });
   enableUpdates();
   tray = new Tray(trayImage(0));
-  tray.on('click', showMini);
+  tray.on('click', () => showMini(true));
   tray.on('right-click', () =>
     tray.popUpContextMenu(
       Menu.buildFromTemplate([
         { label: 'Open Tandem', click: () => showMain('timers') },
-        { label: 'History', click: () => showMain('history') },
+        { label: 'Time entries', click: () => showMain('history') },
         { label: 'Settings', click: () => showMain('settings') },
         { type: 'separator' },
         { label: 'Quit Tandem', click: () => app.quit() },
@@ -538,27 +789,102 @@ function boot() {
     ),
   );
   Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      ...(mac ? [{ role: 'appMenu' as const }] : []),
-      { role: 'editMenu' },
-      { role: 'windowMenu' },
-      {
-        label: 'Tandem',
-        submenu: [
-          { label: 'Open timers', accelerator: 'CmdOrCtrl+1', click: () => showMain('timers') },
-          { label: 'Quick tray', accelerator: 'CmdOrCtrl+Shift+T', click: () => showMini() },
-          { label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => showMain('settings') },
-          { role: 'quit' },
-        ],
-      },
-    ]),
+    Menu.buildFromTemplate(
+      mac
+        ? [
+            {
+              label: app.name,
+              submenu: [
+                { role: 'about' },
+                { type: 'separator' },
+                { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => showMain('settings') },
+                { type: 'separator' },
+                { role: 'services' },
+                { type: 'separator' },
+                { role: 'hide' },
+                { role: 'hideOthers' },
+                { role: 'unhide' },
+                { type: 'separator' },
+                { role: 'quit' },
+              ],
+            },
+            {
+              label: 'Timers',
+              submenu: [
+                { label: 'Open timers', accelerator: 'CmdOrCtrl+1', click: () => showMain('timers') },
+                { label: 'Mini timer', accelerator: 'CmdOrCtrl+Shift+T', click: () => showMini() },
+              ],
+            },
+            { label: 'File', submenu: [{ role: 'close' }] },
+            { role: 'editMenu' },
+            { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
+            {
+              label: 'Help',
+              submenu: [{ label: 'Local backups and integrations', click: () => showMain('settings') }],
+            },
+            { role: 'windowMenu' },
+          ]
+        : [
+            {
+              label: 'Tandem',
+              submenu: [
+                { label: 'Open timers', accelerator: 'CmdOrCtrl+1', click: () => showMain('timers') },
+                { label: 'Mini timer', accelerator: 'CmdOrCtrl+Shift+T', click: () => showMini() },
+                { label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => showMain('settings') },
+                { role: 'quit' },
+              ],
+            },
+            { label: 'File', submenu: [{ role: 'close' }] },
+            { role: 'editMenu' },
+            { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
+            {
+              label: 'Help',
+              submenu: [{ label: 'Local backups and integrations', click: () => showMain('settings') }],
+            },
+            { role: 'windowMenu' },
+          ],
+    ),
   );
   broadcast(service.snapshot());
-  // Keep the first full-history verification off the launch path.
+  // Keep the first full-history verification and stale temp cleanup off the launch path.
   setTimeout(() => {
+    pruneStaleUpdates();
     if (!quitting) void checkBackups();
   }, 3000).unref();
   backupTimer = setInterval(checkBackups, 30_000);
+  const shutdown = () => {
+    if (!quitting) app.quit();
+  };
+  powerMonitor.on('shutdown', shutdown);
+  // Keep counting by default. Never rewrite time in response to a power event.
+  let asleep: number | undefined;
+  const pause = () => {
+    asleep ??= Date.now();
+  };
+  const resume = async () => {
+    const from = asleep;
+    asleep = undefined;
+    if (quitting || !from || Date.now() - from < 30 * 60000 || service.snapshot().pending) return;
+    const active = service.snapshot().entries.filter((e) => e.end === null && e.start <= from);
+    if (!active.length) return;
+    const result = await dialog.showMessageBox({
+      type: 'question',
+      message: 'Keep the time while you were away?',
+      detail:
+        'Your running timers included the last ' +
+        Math.floor((Date.now() - from) / 60000) +
+        ' minutes. You can adjust each time entry.',
+      buttons: ['Keep time', 'Review time entries'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (result.response === 1) showMain('history');
+  };
+  powerMonitor.on('suspend', pause);
+  powerMonitor.on('lock-screen', pause);
+  powerMonitor.on('unlock-screen', resume);
+  powerMonitor.on('resume', resume);
+  main.on('session-end', shutdown);
   app.on('activate', () => showMain());
 }
 let flushed = false;
@@ -569,13 +895,20 @@ app.on('before-quit', (event) => {
   quitting = true;
   clearInterval(backupTimer);
   bridge?.stop();
-  void backups
-    .run({ kind: 'close' })
-    .catch((e) => console.error(e))
-    .finally(() => {
-      flushed = true;
-      app.quit();
-    });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  void Promise.race([
+    backups.run({ kind: 'close' }).catch((e) => console.error(e)),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        void backups.terminate();
+        resolve();
+      }, 3000);
+    }),
+  ]).finally(() => {
+    clearTimeout(timer);
+    flushed = true;
+    app.quit();
+  });
 });
 app.on('will-quit', () => {
   bridge?.stop();

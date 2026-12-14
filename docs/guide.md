@@ -1,0 +1,70 @@
+# Data and integrations
+
+[Back to Tandem](../README.md)
+
+## Local backups and restore
+
+Open **Settings → Manage backups**. Tandem saves your work immediately in SQLite. It checks for changes at launch, every 30 seconds while running and when you quit. While a timer is active, it also makes an hourly backup. Backups require no account, network or background service. Each computer has its own history.
+
+- **Back up now** saves a separate, verified SQLite file even while timers are running. It includes projects, archived projects, pinned choices, time entries, notes, and the seconds and shortcut settings.
+- **Open folder** opens the `Backups` folder beside `tandem.sqlite`. Tandem keeps the 10 newest automatic files plus the latest one from each of the most recent 30 days with backups. Manual, **Before import** and **Before restore** copies stay until you confirm deletion. Automatic copies are managed by retention.
+- **Restore** previews a saved file. **Restore from file** opens a copy you moved elsewhere, including a backup from your other computer. Restoring replaces the local history. It does not merge two histories.
+
+Check the date, project and time entry counts, and running timers before choosing **Restore backup**. A timer that was running in the backup ends at the backup time by default. Choose **Keep running** only if you want all the elapsed time since then counted. Restoring turns off local connector access. You can enable it again in **Settings → Integrations**.
+
+Tandem verifies the backup again and saves a **Before restore** copy of your current work before making changes. If either check fails, it leaves your current records alone. To undo a restore, select the corresponding **Before restore** copy and review it. If the live database is unreadable and SQLite reports corruption at startup, choose **Choose a backup…**. After confirmation Tandem puts the damaged files in a separate `Recovery-` folder in the data directory and starts from the selected backup.
+
+**Protect against drive failure.** The automatic files share the drive with the database. Use **Back up now → Open folder** and copy the new manual `.sqlite` file to a separate private drive periodically. The files include notes and have no separate encryption. Only restore files you trust.
+
+[Backup list](../screenshots/backups.png) · [Restore preview](../screenshots/restore.png)
+
+## Move projects and entries with CSV
+
+**Settings → Export CSV** saves all projects, including archived and empty ones, and their time entries. It includes notes. Running timers export through the time of export. New CSV and manual entries need a positive duration. Use a full backup to preserve instantaneous stops. The file uses UTF-8, quoted fields and UTC timestamps. Protect it like a backup.
+
+**Settings → Import CSV** lets you pick a file up to 64 MB and review counts before merging. Tandem matches projects by name, preserves existing settings, skips duplicate entries and imports sessions as stopped. It rejects invalid dates, future entries and conflicts within a project. A failed import leaves the history intact. To undo a merge, open **Manage backups** and restore the **Before import** copy. Use a full backup to move preferences and active timers.
+
+For a project list, use only the `Project` column. For time entries include both `Start` and `End` in ISO 8601 with a time zone. Blank dates and notes add a project without any time. Optional columns are `Note`, `Color` (0–6), `Icon` (0–7), `Pinned`, `Archived` and `Running` (flags use 0 or 1). Example file
+
+```csv
+Project,Start,End,Note
+Planning,2026-01-08T09:00:00-06:00,2026-01-08T09:30:00-06:00,Review
+Research,,,
+```
+
+## Connect Grok Bot
+
+1. Start Tandem on the computer you want to track. Open **Settings → Integrations** and turn on **Local access**. Select **Test local helper**. This runs the packaged command locally and displays the running timer count. It does not contact Grok.
+2. Choose **Copy Grok instructions** and paste the text into the Grok Bot desktop conversation you want to use. Review the local execution request on that machine. Grok Bot documents [per-command approval for local execution](https://docs.grok.com/grok-bot/approvals-security-and-privacy). Use **Ask every time** and review the command and destination. The instruction includes your app path. Results returned to Grok Bot leave your computer.
+3. Try “Which projects are running?” or “How much time did I spend on each project this week?” Enable **Allow requests** to ask Grok to create a project, start or stop its timer, or import or export CSV. Approve each request in Tandem. New projects start stopped. If another timer is running, the same overlap choices appear. Changes appear immediately in the main window and tray. You choose the CSV file locally. The helper receives counts only.
+4. If you move the app or switch computers, copy fresh instructions from the destination. To revoke access, switch off **Local access**. This also turns off change requests.
+
+Grok Bot runs [custom MCP command servers on its cloud computer](https://docs.grok.com/grok-bot/mcp). Tandem uses Grok Bot's separate local command capability. A bot restricted to its cloud computer cannot reach the desktop helper. If execution is unavailable, check the local computer policy. Tandem does not create a tunnel, web endpoint or remote account.
+
+[Connector setup](../screenshots/connector.png) · [Approval example](../screenshots/permission.png)
+
+## Connect a local MCP client
+
+Enable **Local access** and click **Copy MCP config**. Add the `tandem` server to the client's existing `mcpServers` object, keeping other servers. Clients with separate fields need the exact command, argument list and environment from the copied configuration. Restart the client and call `running_timers`. The desktop app must be running on the same computer.
+
+| MCP tool | Helper arguments | What it returns |
+| --- | --- | --- |
+| `list_projects` | `projects` | Active project names, IDs and timer status |
+| `running_timers` | `status` | Running projects and UTC start times |
+| `time_report` with `period` set to `today` or `week` | `report today` or `report week` | Local period, elapsed milliseconds, project milliseconds and per-project totals |
+| `create_project` with `name` | `create "Project name"` | New project ID and stopped status after approval |
+| `export_csv` | `export` | Counts after you choose a destination or a cancellation result |
+| `import_csv` | `import` | Counts after local review or a cancellation result |
+| `start_timer` with numeric `projectId` | `start ID` | Result of the approved start or an unchanged status |
+| `stop_timer` with numeric `projectId` | `stop ID` | Result of the approved stop or an unchanged status |
+
+**Copy test command** gives a shell command for macOS or PowerShell on Windows. Replace the final `status` with the appropriate helper arguments. The MCP server and the command use the same local service. No client can choose the overlap policy on your behalf. Approval is single-use and expires after 45 seconds. Requests are canceled on disconnect, rejection, revocation or a conflicting local change.
+
+## Storage and access
+
+Each computer has its own SQLite database. There is no cloud sync. The system's local time zone determines day boundaries. **Settings** displays the storage directory.
+
+- New Windows installs use `%LOCALAPPDATA%\Tandem Time Tracker\tandem.sqlite`. Older Windows installs keep their existing Roaming profile. Check **Settings → Local data** before moving any files.
+- macOS uses `~/Library/Application Support/Tandem Time Tracker/tandem.sqlite`.
+
+Keep the data directory private. The app uses the permissions of your OS account. Local access is off initially. When enabled, processes running as you can use the local helper to read project names, timers and totals. The helper omits notes and offers no session editing, deletion, backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.

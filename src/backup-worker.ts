@@ -48,6 +48,9 @@ function execute(job: BackupJob): BackupReply {
     case 'create':
       backups.create('manual');
       return { status: backups.status() };
+    case 'delete':
+      backups.remove(job.file);
+      return { status: backups.status() };
     case 'preview':
       return { preview: backups.select(job.file, job) };
     case 'external':

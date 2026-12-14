@@ -2,29 +2,60 @@ name: Tandem desktop
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: tandem-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  visual:
-    runs-on: macos-15
-    timeout-minutes: 10
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm audit --audit-level=high
+      - name: Check UTC, midnight DST and half-hour clock changes
+        run: |
+          for zone in UTC America/Santiago America/Havana Atlantic/Azores Australia/Lord_Howe; do
+            TZ="$zone" npm test
+          done
+
+  visual:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24.6.0'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .cache/electron
+          key: tandem-electron-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('package-lock.json') }}
       - run: npm run runtime
       - run: npm run build
+      - run: node tests/desktop-audit.mjs
       - run: npm run test:visual -- --macos-15-runner
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
           name: visual-failures
@@ -37,26 +68,31 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run check
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .cache/electron
+          key: tandem-electron-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('package-lock.json') }}
       - name: Prepare packaging tools
         run: |
-          brew install makensis sevenzip osslsigncode openssl@3
-          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+          node scripts/installers/ci-tools.mjs
+          echo "$PWD/.cache/tools/bin" >> "$GITHUB_PATH"
+          echo "OPENSSL_CONF=/dev/null" >> "$GITHUB_ENV"
           python3 -m pip install --require-hashes --target .cache/tools/pylib -r scripts/installers/requirements.txt
       - name: Package and inspect the test builds
         run: |
           npm run installers
           node tests/windows-package.mjs .cache/installers/windows-*
           (cd release && shasum -a 256 -c SHA256SUMS.txt)
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: setup
           path: |
@@ -65,7 +101,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: disk-image
           path: |
@@ -84,14 +120,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: setup
           path: release
@@ -109,14 +145,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: disk-image
           path: release

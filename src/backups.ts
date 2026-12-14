@@ -72,12 +72,13 @@ function validateRows(data: Data) {
   }
 }
 
-export function readBackup(file: string) {
+function readBackupHeader(file: string) {
   let db: DatabaseSync | undefined;
   try {
     if (!lstatSync(file).isFile()) throw Error(invalid);
     db = new DatabaseSync(file, { readOnly: true, allowExtension: false });
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;');
+    if (Number(db.prepare('PRAGMA user_version').get()?.user_version) > 1) throw Error(invalid);
     const tables = db
       .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
       .all();
@@ -96,14 +97,28 @@ export function readBackup(file: string) {
     if (rows.length !== 1 || rows[0].version !== version) throw Error(invalid);
     const created = instant.parse(rows[0].created);
     const kind = z.enum(['auto', 'manual', 'safety', 'import']).parse(rows[0].kind);
+    const checksum = z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .parse(rows[0].checksum);
+    return { db, created, kind, checksum };
+  } catch {
+    db?.close();
+    throw Error(invalid);
+  }
+}
+
+export function readBackup(file: string) {
+  const { db, created, kind, checksum } = readBackupHeader(file);
+  try {
     const data = Tracker.readData(db);
-    if (rows[0].checksum !== fingerprint(data, created, kind)) throw Error(invalid);
+    if (checksum !== fingerprint(data, created, kind)) throw Error(invalid);
     validateRows(data);
-    return { created, kind, data, checksum: rows[0].checksum };
+    return { created, kind, data, checksum };
   } catch {
     throw Error(invalid);
   } finally {
-    db?.close();
+    db.close();
   }
 }
 
@@ -181,14 +196,24 @@ export class Backups {
     for (const item of expiredAutos(this.list())) {
       const path = join(this.folder, item.file);
       // Only clean up verified, app-generated automatic files. Leave user files and damaged copies alone.
-      let copy;
+      let header;
       try {
-        copy = readBackup(path);
+        header = readBackupHeader(path);
+        header.db.close();
       } catch {
         continue;
       }
-      if (copy.kind === 'auto' && copy.created === item.created) rmSync(path);
+      if (header.kind === 'auto' && header.created === item.created) rmSync(path);
     }
+  }
+  remove(file: string) {
+    const match = filePattern.exec(file);
+    if (!match || match[2] === 'auto') throw Error('Only manual or pre-action backups can be removed here.');
+    const path = join(this.folder, file);
+    const header = readBackupHeader(path);
+    header.db.close();
+    if (header.kind !== match[2] || header.created !== Number(match[1])) throw Error(invalid);
+    rmSync(path);
   }
   private finishAutomatic() {
     this.warning = '';
@@ -214,15 +239,19 @@ export class Backups {
           DELETE FROM preferences WHERE key IN ('connector','control');
           CREATE TABLE tandem_backup(version INTEGER, created INTEGER, kind TEXT, checksum TEXT);
         `);
-        // The UI may commit another change during VACUUM. Hash exactly the
-        // standalone snapshot we are about to publish.
-        checksum = fingerprint(Tracker.readData(copy), created, kind);
+        // The UI may commit another change during VACUUM. Hash and validate
+        // the exact standalone snapshot we are about to publish.
+        const snapshot = Tracker.readData(copy);
+        validateRows(snapshot);
+        checksum = fingerprint(snapshot, created, kind);
         copy.prepare('INSERT INTO tandem_backup VALUES(?,?,?,?)').run(version, created, kind, checksum);
         copy.exec('COMMIT');
       } finally {
         copy.close();
       }
-      if (readBackup(temporary).checksum !== checksum) throw Error('Backup verification failed.');
+      const verified = readBackupHeader(temporary);
+      verified.db.close();
+      if (verified.checksum !== checksum) throw Error('Backup verification failed.');
       const fd = openSync(temporary, 'r+');
       try {
         fsyncSync(fd);

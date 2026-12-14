@@ -58,7 +58,7 @@ ipcMain.handle('act', async (event, revision, action) => {
   else acknowledge();
   return {};
 });
-ipcMain.handle('setup', () => ({ path: 'Local storage' }));
+ipcMain.handle('setup', () => ({ path: 'Local storage', theme: 'system' }));
 ipcMain.handle('backup', (_, task) =>
   task.kind === 'preview'
     ? {

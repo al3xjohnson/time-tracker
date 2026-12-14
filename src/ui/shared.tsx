@@ -11,14 +11,19 @@ import {
   Play,
   Square,
   Plus,
+  CalendarDays,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Timer,
-  History,
-  ChartNoAxesColumn,
-  Settings2,
-  Cable,
-  CalendarRange,
+  ListClock,
+  ChartColumn,
+  Settings,
+  Plug,
+  ChartGantt,
+  Sun,
+  Moon,
+  Monitor,
 } from 'lucide-react';
 import {
   type Entry,
@@ -28,6 +33,7 @@ import {
   type UpdateStatus,
   type Action,
   type Setup,
+  type Theme,
   dayStart,
   weekStart,
   addDays,
@@ -42,17 +48,18 @@ export const api = window.tandem;
 export const compact = location.hash === '#tray';
 export const pages = {
   timers: ['Timers', Timer],
-  day: ['Day view', CalendarRange],
-  history: ['History', History],
-  reports: ['Reports', ChartNoAxesColumn],
   projects: ['Projects', Folder],
-  bot: ['Grok Bot & MCP', Cable],
-  settings: ['Settings', Settings2],
+  history: ['Time entries', ListClock],
+  day: ['Timeline', ChartGantt],
+  reports: ['Reports', ChartColumn],
+  bot: ['Integrations', Plug],
+  settings: ['Settings', Settings],
 } as const;
 export type Page = keyof typeof pages;
+export const destinations = ['history', 'projects', 'reports', 'settings'] as const;
 export type Editor =
   | { kind: 'project'; project?: Project }
-  | { kind: 'session'; entry?: Entry; projectId?: number; date: number }
+  | { kind: 'session'; entry?: Entry; externallyStopped?: boolean; projectId?: number; date: number }
   | { kind: 'stopAll' }
   | { kind: 'delete'; id: number };
 export type UI = {
@@ -62,13 +69,16 @@ export type UI = {
   state: State;
   now: number;
   setup: Setup;
+  historyStatus?: 'error' | 'loading' | 'refreshing';
+  theme: Theme;
+  setTheme: (theme: Theme) => void;
   page: Page;
   date: number;
   setDate: (n: number) => void;
   go: (p: Page) => void;
   open: (m: Editor) => void;
   toggle: (p: Project) => void;
-  act: (a: Action) => void;
+  act: (a: Action) => Promise<boolean>;
 };
 export const colors = [
   ['Iris', '#5852d9', '#afa9ff'],
@@ -83,14 +93,12 @@ export const symbols = [Layers, Trophy, Blocks, Server, Inbox, Folder, CodeXml, 
 export const symbolNames = ['Layers', 'Trophy', 'Blocks', 'Server', 'Inbox', 'Folder', 'Code', 'Briefcase'];
 export const style = (color: number) =>
   ({ '--light': colors[color][1], '--dark': colors[color][2] }) as CSSProperties;
-export const pad = (n: number) => String(n).padStart(2, '0');
-export function duration(ms: number, seconds = true) {
-  const t = Math.max(0, Math.floor(ms / 1000));
-  return [Math.floor(t / 3600), Math.floor(t / 60) % 60, ...(seconds ? [t % 60] : [])].map(pad).join(':');
-}
-export const span = (ms: number) =>
-  ms > 0 && ms < 60000 ? '< 1m' : Math.floor(ms / 3600000) + 'h ' + pad(Math.floor(ms / 60000) % 60) + 'm';
-const clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+import { duration, span, local } from '../time-format';
+export { duration, span, local } from '../time-format';
+let clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+window.addEventListener('focus', () => {
+  clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+});
 export const clock = (ms: number) => clockFormat.format(ms);
 export const dateLabel = (t: number, short = false) =>
   new Date(t).toLocaleDateString(undefined, {
@@ -99,22 +107,6 @@ export const dateLabel = (t: number, short = false) =>
     day: 'numeric',
     year: new Date().getFullYear() === new Date(t).getFullYear() ? undefined : 'numeric',
   });
-export const local = (ms: number) => {
-  const d = new Date(ms);
-  return (
-    d.getFullYear() +
-    '-' +
-    pad(d.getMonth() + 1) +
-    '-' +
-    pad(d.getDate()) +
-    'T' +
-    pad(d.getHours()) +
-    ':' +
-    pad(d.getMinutes()) +
-    ':' +
-    pad(d.getSeconds())
-  );
-};
 const indexes = new WeakMap<
   Entry[],
   { running: Entry[]; active: Map<number, Entry>; stopped: Map<number, Entry> }
@@ -136,10 +128,32 @@ function index({ entries }: State) {
 export const live = (state: State, p: Project) => index(state).active.get(p.id);
 export const running = (state: State) => index(state).running;
 export const lastStop = (state: State, id: number) => index(state).stopped.get(id)?.end;
+const appearances = [
+  ['light', 'Light', Sun],
+  ['dark', 'Dark', Moon],
+  ['system', 'System', Monitor],
+] as const;
+export function Appearance({ ui }: { ui: UI }) {
+  return (
+    <div role="group" aria-label="Appearance" className="appearance">
+      {appearances.map(([mode, label, Icon]) => (
+        <button
+          key={mode}
+          aria-pressed={ui.theme === mode}
+          title={mode === 'system' ? 'Follow system appearance' : label + ' mode'}
+          onClick={() => ui.setTheme(mode)}
+        >
+          <Icon />
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
 export function Brand() {
   return (
     <div className="brand">
-      <span className="mark" />
+      <img className="mark" src="./mark.svg" alt="" draggable={false} />
       <b>Tandem</b>
     </div>
   );
@@ -177,7 +191,7 @@ export function Heading({ title, sub, children }: { title: string; sub?: string;
   return (
     <div className="heading">
       <div className="stack">
-        <h1>{title}</h1>
+        <h1 tabIndex={-1}>{title}</h1>
         {sub && <span className="sub">{sub}</span>}
       </div>
       <div className="right">{children}</div>
@@ -204,6 +218,92 @@ export function AddTime({ ui, link = false }: { ui: UI; link?: boolean }) {
     </button>
   );
 }
+
+const rangeTitle = (monday: number) => dateLabel(monday, true) + ' – ' + dateLabel(addDays(monday, 6), true);
+function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number }) {
+  // A week belongs to the month of its Thursday. Start there even across a year boundary.
+  const [month, setMonth] = useState(() => addDays(first, 3));
+  const anchor = new Date(month);
+  const at = (offset: number) => new Date(anchor.getFullYear(), anchor.getMonth() + offset, 1).getTime();
+  const rows = [];
+  for (let monday = weekStart(at(0)); monday < at(1); monday = addDays(monday, 7)) {
+    const start = monday;
+    rows.push(
+      <button
+        key={start}
+        aria-label={rangeTitle(start)}
+        aria-pressed={start === first}
+        disabled={start > today}
+        className="weekrow"
+        onClick={(event) => {
+          event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover();
+          ui.setDate(start === weekStart(today) ? today : start);
+        }}
+      >
+        {Array.from({ length: 7 }, (_, offset) => {
+          const date = new Date(addDays(start, offset));
+          return (
+            <span
+              key={offset}
+              className={date.getMonth() !== anchor.getMonth() ? 'outside' : ''}
+              aria-current={date.getTime() === today ? 'date' : undefined}
+            >
+              {date.getDate()}
+            </span>
+          );
+        })}
+      </button>,
+    );
+  }
+  return (
+    <>
+      <button
+        className="weekrange"
+        popoverTarget="report-weeks"
+        title="Choose week"
+        onClick={() => setMonth(addDays(first, 3))}
+      >
+        <CalendarDays />
+        <span aria-live="polite">{rangeTitle(first)}</span>
+        <ChevronDown />
+      </button>
+      <div popover="auto" id="report-weeks" className="weekmenu" role="group" aria-label="Choose week">
+        <div className="spread">
+          <button className="iconbutton" title="Previous month" onClick={() => setMonth(at(-1))}>
+            <ChevronLeft />
+          </button>
+          <label className="datelabel">
+            {new Date(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+            <input
+              type="month"
+              aria-label="Jump to month"
+              value={local(month).slice(0, 7)}
+              max={local(Math.max(today, addDays(weekStart(today), 3))).slice(0, 7)}
+              onChange={(e) => {
+                const t = Date.parse(e.target.value + '-01T00:00');
+                if (Number.isFinite(t) && weekStart(t) <= today) setMonth(t);
+              }}
+            />
+          </label>
+          <button
+            className="iconbutton"
+            title="Next month"
+            disabled={weekStart(at(1)) > today}
+            onClick={() => setMonth(at(1))}
+          >
+            <ChevronRight />
+          </button>
+        </div>
+        <div className="weekdays" aria-hidden="true">
+          {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
+            <span key={day}>{day}</span>
+          ))}
+        </div>
+        {rows}
+      </div>
+    </>
+  );
+}
 export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
   const today = dayStart(ui.now);
   const first = weekly ? weekStart(ui.date) : ui.date;
@@ -211,7 +311,7 @@ export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
   const days = weekly ? 7 : 1;
   const period = weekly ? 'week' : 'day';
   return (
-    <div className="row picker">
+    <div className={weekly ? 'row picker weekly' : 'row picker'}>
       <button
         className="iconbutton"
         title={'Previous ' + period}
@@ -219,21 +319,23 @@ export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
       >
         <ChevronLeft />
       </button>
-      <label className="datelabel">
-        {weekly
-          ? dateLabel(first, true) + ' – ' + dateLabel(addDays(first, 6), true)
-          : dateLabel(ui.date, true)}
-        <input
-          aria-label={weekly ? 'Choose a day in the week' : 'Choose day'}
-          type="date"
-          value={local(ui.date).slice(0, 10)}
-          max={local(today).slice(0, 10)}
-          onChange={(e) => {
-            const t = Date.parse(e.target.value + 'T00:00');
-            if (Number.isFinite(t) && t <= today) ui.setDate(t);
-          }}
-        />
-      </label>
+      {weekly ? (
+        <WeekRange ui={ui} first={first} today={today} />
+      ) : (
+        <label className="datelabel">
+          {dateLabel(ui.date, true)}
+          <input
+            aria-label="Choose day"
+            type="date"
+            value={local(ui.date).slice(0, 10)}
+            max={local(today).slice(0, 10)}
+            onChange={(e) => {
+              const t = Date.parse(e.target.value + 'T00:00');
+              if (Number.isFinite(t) && t <= today) ui.setDate(dayStart(t));
+            }}
+          />
+        </label>
+      )}
       <button
         className="iconbutton"
         disabled={current}
@@ -298,8 +400,16 @@ export function Running({ ui }: { ui: UI }) {
     </div>
   );
 }
-export function Stats({ data, exact = false }: { data: ReturnType<typeof summary>; exact?: boolean }) {
-  const format = exact ? duration : span;
+export function Stats({
+  data,
+  exact = false,
+  seconds = true,
+}: {
+  data: ReturnType<typeof summary>;
+  exact?: boolean;
+  seconds?: boolean;
+}) {
+  const format = exact ? (n: number) => duration(n, seconds) : span;
   return (
     <div className="row">
       <div className="stat">
@@ -308,7 +418,7 @@ export function Stats({ data, exact = false }: { data: ReturnType<typeof summary
       </div>
       <div className="stat">
         <strong>{format(data.total)}</strong>
-        <small>Project total</small>
+        <small>Project hours</small>
       </div>
     </div>
   );
@@ -339,7 +449,7 @@ export function useClock(live: boolean) {
       clearTimeout(timer);
       if (!document.hidden) {
         tick();
-        timer = setTimeout(visibility, live ? 1000 : 60000 - (Date.now() % 60000));
+        timer = setTimeout(visibility, live ? 1000 - (Date.now() % 1000) : 60000 - (Date.now() % 60000));
       }
     }
     visibility();

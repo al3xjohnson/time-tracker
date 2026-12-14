@@ -35,7 +35,17 @@ export function receiveUpdate(state: State, update: StateUpdate): State | undefi
   const { revision, pending, changed } = update;
   return { ...state, revision, pending, entries: mergeTimers(state.entries, changed) };
 }
-export type Setup = { mcp: string; helper: string; prompt: string; path: string };
+export type Theme = 'system' | 'light' | 'dark';
+export type Setup = {
+  login?: boolean;
+  installed?: boolean;
+  moveToApplications?: boolean;
+  theme: Theme;
+  mcp: string;
+  helper: string;
+  prompt: string;
+  path: string;
+};
 export type BackupKind = 'auto' | 'manual' | 'safety' | 'import';
 export type BackupItem = { file: string; created: number; kind: BackupKind; size: number };
 export type BackupStatus = { items: BackupItem[]; warning: string };
@@ -49,7 +59,7 @@ export type RestorePreview = {
 };
 export type BackupTask =
   | { kind: 'list' | 'create' | 'folder' | 'browse' }
-  | { kind: 'preview'; file: string }
+  | { kind: 'preview' | 'delete'; file: string }
   | { kind: 'restore'; token: string; resume: boolean };
 export type BackupReply = {
   transfer?: TransferCounts;
@@ -64,6 +74,7 @@ export type UpdateStatus = {
   current: string;
   latest?: string;
   error?: string;
+  progress?: number;
   stage: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'opened' | 'error';
 };
 export type Bridge = {
@@ -73,6 +84,9 @@ export type Bridge = {
   get: () => Promise<State>;
   history: (day: number, revision: number) => Promise<Entry[]>;
   setup: () => Promise<Setup>;
+  setLogin: (enabled: boolean) => Promise<boolean>;
+  moveToApplications: () => Promise<boolean>;
+  setTheme: (theme: Theme) => Promise<void>;
   checkHelper: () => Promise<number>;
   backup: (task: BackupTask) => Promise<BackupReply>;
   onBackup: (listener: (status: BackupStatus) => void) => () => void;
@@ -93,7 +107,7 @@ export const projectFields = {
     .trim()
     .min(1)
     .max(64)
-    .refine((n) => !/[\x00-\x1f\x7f]/.test(n)),
+    .refine((n) => !/\p{Cc}/u.test(n)),
   color: z.number().int().min(0).max(6),
   icon: z.number().int().min(0).max(7),
   pinned: z.boolean(),
@@ -139,6 +153,10 @@ export const toolSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('export') }),
 ]);
 export type Tool = z.infer<typeof toolSchema>;
+// Match SQLite ASCII NOCASE folding for project name uniqueness.
+export function projectKey(name: string) {
+  return name.replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
 export function ordered(projects: Project[]) {
   return projects
     .filter((p) => !p.archived)
@@ -151,11 +169,12 @@ export function dayStart(t: number) {
 }
 export function addDays(t: number, n: number) {
   const d = new Date(t);
+  const midnight = t === dayStart(t);
   d.setDate(d.getDate() + n);
-  return d.getTime();
+  return midnight ? dayStart(d.getTime()) : d.getTime();
 }
 export function weekStart(t: number) {
-  return addDays(dayStart(t), -((new Date(t).getDay() + 6) % 7));
+  return dayStart(addDays(t, -((new Date(t).getDay() + 6) % 7)));
 }
 export function summary(entries: Entry[], from: number, to: number, now: number) {
   const totals = new Map<number, number>();

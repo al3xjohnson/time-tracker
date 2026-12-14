@@ -6,7 +6,10 @@ import assert from 'node:assert/strict';
 
 export const tempHome = () => mkdtemp(join(tmpdir(), 'tandem-test-'));
 export async function desktopWindows(app) {
-  await app.firstWindow({ timeout: 18000 });
+  const first = await app.firstWindow({ timeout: 18000 });
+  await first.waitForURL(/#main$/);
+  const lazy = app.windows().length === 1;
+  if (lazy) await first.evaluate(() => window.tandem.show('tray'));
   // Electron's load event and Playwright's document state can arrive in
   // different orders. Wait for both actual navigations in Playwright.
   if (app.windows().length < 2) await app.waitForEvent('window', { timeout: 12000 });
@@ -16,6 +19,7 @@ export async function desktopWindows(app) {
   const main = get('main'),
     tray = get('tray');
   assert.ok(main && tray, pages.map((p) => p.url()).join(','));
+  if (lazy) await tray.evaluate(() => window.tandem.hide());
   return { main, tray };
 }
 export async function openDesktop(home, exe = process.argv[2], { useProfile = false } = {}) {
@@ -29,7 +33,9 @@ export async function openDesktop(home, exe = process.argv[2], { useProfile = fa
     timeout: 20000,
   });
   try {
-    const { main, tray } = await desktopWindows(app);
+    const main = await app.firstWindow({ timeout: 18000 });
+    await main.waitForURL(/#main$/);
+    const tray = app.windows().find((p) => p.url().endsWith('#tray'));
     await main.locator('.td').waitFor({ state: 'attached', timeout: 12000 });
     assert.equal(await main.evaluate(async () => (await window.tandem.setup()).path), resolve(home));
     return { app, main, tray };

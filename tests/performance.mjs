@@ -80,7 +80,7 @@ try {
     check.close();
   }
   console.log('Concurrent backup click p95 (ms)', percentile(during, 0.95));
-  await click(page, 'History');
+  await click(page, 'Time entries');
   const t = new Date(base + 100 * 86400000);
   const date = [
     t.getFullYear(),

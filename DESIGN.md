@@ -1,14 +1,14 @@
 # Tandem · Desktop time tracker
 
-**Use the project list as home, the tray for quick changes, and the timeline to review a day.** Each solves a different part of the same job. If only one view ships first, choose the list. A project stays in the same spot after you start it, so three clicks can start three projects without interrupting the first two.
+**Use the project list as home, the tray for quick changes, and the timeline to review a day.** Each solves a different part of the same job. If only one view ships first, choose the list. A project stays in the same spot after you start it, and starting another project always asks whether to switch or keep both running.
 
-[Open the interactive prototype](Tandem.html) in a modern desktop browser. The three concepts share one sample week. The arrows below the window switch designs. Changes to projects and time entries last until reload.
+[Archived design export](docs/design/Tandem.html) shows earlier concepts and can load external scripts. The installed app runs bundled assets. Its top tabs lead to Timers, Time entries, Projects, Reports and Settings. The three concepts share one sample week. The arrows below the window switch designs. Changes to projects and time entries last until reload.
 
 ## Project list
 
 ![Five projects with two timers running and three Start buttons](previews/project-list.png)
 
-Click **Start** beside Eudoxus. Coverling and Mat Draft keep running. The clock on each row shows the project's accumulated time today. The smaller line tells you when the current session started. Click **Stop** to finish only that project. **Stop all** asks for confirmation.
+Click **Start** beside Eudoxus and choose **Run all together** to keep Coverling and Mat Draft running. The clock on each row shows the project's accumulated time today. The smaller line tells you when the current session started. Click **Stop** to finish only that project. **Stop all** asks for confirmation.
 
 Keep the main window predictable. Pin the three projects you use most. Leave notes optional and let the project name open its settings. In the timer view, the number keys **1–9** toggle the corresponding visible rows.
 
@@ -28,7 +28,7 @@ Switch **Settings → Desktop preview → macOS**, then open **Timers** in Quick
 
 The striped blocks are running. A vertical line marks the current time. When two blocks line up, both projects were active. Click a block to correct the project, times or note. Use **Add time** for a missed session. A duplicate interval for the same project is rejected.
 
-In a combined product, place this view in **History** alongside the session list. It earns its space during review, while routine starts can stay one click away.
+Open **Time entries → Timeline** to switch from the list to this view. It earns its space during review, while routine starts can stay one click away.
 
 ## Reports
 
@@ -36,7 +36,7 @@ In a combined product, place this view in **History** alongside the session list
 
 If three projects run from 9 to 10, show **1 hour elapsed** and **3 project hours**. The first counts time when at least one timer was running. The second adds every project's sessions. Keep both numbers visible and label them explicitly. No automatic allocation or billing rule is assumed.
 
-**Projects** supports creating, renaming, coloring, pinning, archiving and restoring projects. Archiving keeps past time. **History** supports correcting and deleting entries. **Reports** covers the sample day or week. Leave invoicing, team management, background activity capture and automatic app detection out of the first release.
+**Projects** supports creating, renaming, coloring, pinning, archiving and restoring projects. Archiving keeps past time. **Time entries** supports correcting and deleting entries. **Reports** covers the sample day or week. Leave invoicing, team management, background activity capture and automatic app detection out of the first release.
 
 ## Grok Bot and local access
 
@@ -57,9 +57,9 @@ If installation through Grok Bot’s custom connector screen is essential, evalu
 | --- | --- |
 | [Toggl Track](https://support.toggl.com/en-us/article/favorites-lmebfy/) | Put frequently repeated work one click away. Use project names as the saved targets. |
 | [Clockify for Windows](https://clockify.me/help/apps/windows-desktop-app) | Keep a mini timer nearby. Let people fix individual entries afterward. |
-| [OfficeTime](https://officetime.net/help/using-multiple-timers/) | Support concurrent timers. Make them the default here and keep all controls in one window. |
+| [OfficeTime](https://officetime.net/help/using-multiple-timers/) | Support concurrent timers. Ask before running multiple timers and keep all controls in one window. |
 | [Timery](https://timeryapp.com/) | Make saved timers available on a compact desktop surface. |
 | [WorkingHours](https://workinghoursapp.com/help) | Start with a simple project or task and add detail when needed. |
 | [Timing](https://timingapp.com/help/time-entries) and [its MCP integration](https://timingapp.com/help/mcp) | Use visual review and explicit access to a local tracker. Keep automatic activity collection out of scope. |
 
-**Validation boundary.** The offline browser prototype was exercised in Chromium and WebKit on macOS. The desktop surfaces are mockups. Windows, native tray integration, persistence across restarts, sleep recovery and a live Grok Bot connection remain untested.
+**Original prototype validation.** The offline browser prototype was exercised in Chromium and WebKit on macOS. The desktop surfaces are mockups. Windows, native tray integration, persistence across restarts, sleep recovery and a live Grok Bot connection remain untested.

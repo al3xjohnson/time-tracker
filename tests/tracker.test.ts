@@ -165,9 +165,9 @@ test('restart preserves running timestamps, notes and opt-in preferences', () =>
     rmSync(dir, { recursive: true, force: true });
   }
 });
-function connection(timeout = 1500) {
+function connection(timeout = 1500, clock = Date.now) {
   const { tracker } = fixture();
-  const svc = new Service(tracker, () => {}, timeout);
+  const svc = new Service(tracker, () => {}, timeout, undefined, clock);
   const act = (a: Action) => svc.dispatch(svc.snapshot().revision, a);
   const enable = () => {
     act({ kind: 'settings', key: 'connector', value: true });
@@ -194,8 +194,11 @@ test('no client can provide its own overlap approval or replay a decision', asyn
   enable();
   act({ kind: 'start', id: 1 });
   const signal = new AbortController().signal;
-  // @ts-expect-error Clients are never allowed to supply a mode.
-  await assert.rejects(svc.tool('Local MCP', { op: 'start', id: 2, mode: 'switch' }, signal));
+  await assert.rejects(
+    // @ts-expect-error Clients are never allowed to supply a mode.
+    svc.tool('Local MCP', { op: 'start', id: 2, mode: 'switch' }, signal),
+    /unrecognized_keys/,
+  );
   const changed = svc.tool('Desktop helper', { op: 'start', id: 2 }, signal);
   const request = svc.snapshot().pending!.id;
   assert.throws(() => act({ kind: 'answer', request, decision: 'allow' }), /Choose/);
@@ -211,18 +214,49 @@ test('no client can provide its own overlap approval or replay a decision', asyn
   svc.close();
 });
 test('timeout, disconnect, denial, and revocation default to no change', async () => {
-  for (const mode of ['timeout', 'abort', 'deny', 'disable']) {
-    const { svc, act, enable } = connection(30);
+  for (const mode of ['timeout', 'abort', 'deny', 'disable', 'change', 'expiry']) {
+    let now = 1000;
+    const { svc, act, enable } = connection(mode === 'timeout' ? 30 : 60000, () => now);
     enable();
     const controller = new AbortController();
     const result = svc.tool('Local MCP', { op: 'start', id: 1 }, controller.signal);
     if (mode === 'abort') controller.abort();
     if (mode === 'deny') act({ kind: 'answer', request: svc.snapshot().pending!.id, decision: 'deny' });
     if (mode === 'disable') act({ kind: 'settings', key: 'connector', value: false });
-    await assert.rejects(result);
+    if (mode === 'change') act({ kind: 'settings', key: 'seconds', value: false });
+    if (mode === 'expiry') {
+      now = 61000;
+      act({ kind: 'answer', request: svc.snapshot().pending!.id, decision: 'allow' });
+    }
+    await assert.rejects(
+      result,
+      mode === 'disable' || mode === 'change'
+        ? /changed while approval/
+        : mode === 'deny' || mode === 'expiry'
+          ? /denied or expired/
+          : mode === 'abort'
+            ? /Client disconnected/
+            : /Request expired/,
+    );
     assert.equal(svc.snapshot().pending, null);
     assert.equal(svc.snapshot().entries.length, 0);
     if (mode === 'disable') assert.equal(svc.snapshot().settings.control, false);
     svc.close();
   }
+});
+
+test('Updates and creation agree on ASCII case, Unicode names, future starts and zero duration notes', (t) => {
+  const db = new Tracker(':memory:', () => 1000);
+  t.after(() => db.close());
+  db.apply(create('Ä', true));
+  db.apply(create('ä'));
+  const edit = { kind: 'save', id: 1, projectId: 1, start: 1000, end: null, note: 'test' } as const;
+  assert.throws(() => db.apply({ ...edit, start: 1001 }), /future/);
+  db.apply({ kind: 'stop', id: 1 });
+  assert.equal(db.apply({ ...edit, end: 1000 }).entries[0].note, 'test');
+  assert.throws(() => db.apply({ ...edit, id: undefined, end: 1000 }), /after/);
+  const rename = { kind: 'update', id: 1, name: 'NEW', color: 3, icon: 4, pinned: true } as const;
+  assert.equal(db.apply(rename).projects[0].name, 'NEW');
+  assert.throws(() => db.apply({ ...rename, id: 2, name: 'new' }), /already in use/);
+  assert.throws(() => db.apply(create('NeW')), /already in use/);
 });

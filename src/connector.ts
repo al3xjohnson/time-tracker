@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createConnection } from 'node:net';
@@ -6,16 +6,23 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { projectFields, type Tool } from './model';
+import { validAddress, parseCommand } from './commands';
 import { version } from '../package.json';
 
 const dataDir =
   process.env.TANDEM_DATA_DIR ||
-  join(
-    process.platform === 'win32' ? process.env.APPDATA! : join(homedir(), 'Library', 'Application Support'),
-    'Tandem Time Tracker',
-  );
+  (process.platform === 'win32' &&
+  process.env.LOCALAPPDATA &&
+  existsSync(join(process.env.LOCALAPPDATA, 'Tandem Time Tracker', 'tandem.sqlite'))
+    ? join(process.env.LOCALAPPDATA, 'Tandem Time Tracker')
+    : join(
+        process.platform === 'win32'
+          ? process.env.APPDATA || join(homedir(), 'AppData', 'Roaming')
+          : join(homedir(), 'Library', 'Application Support'),
+        'Tandem Time Tracker',
+      ));
 function request(input: Tool, signal?: AbortSignal): Promise<unknown> {
-  const unavailable = 'Open Tandem and turn on local access in Grok Bot & MCP.';
+  const unavailable = 'Open Tandem and turn on local access in Settings → Integrations.';
   return new Promise((resolve, reject) => {
     let descriptor;
     try {
@@ -24,11 +31,7 @@ function request(input: Tool, signal?: AbortSignal): Promise<unknown> {
       return reject(Error(unavailable));
     }
     const { address, token } = descriptor;
-    if (
-      typeof address !== 'string' ||
-      !/^(\/tmp\/tandem-[a-f0-9]{36}\.sock|\\\\\.\\pipe\\Tandem-[a-f0-9]{36})$/.test(address)
-    )
-      return reject(Error(unavailable));
+    if (!validAddress(address)) return reject(Error(unavailable));
     const socket = createConnection(address);
     const abort = () => socket.destroy();
     socket.on('error', () => reject(Error(unavailable)));
@@ -52,7 +55,7 @@ function request(input: Tool, signal?: AbortSignal): Promise<unknown> {
       if (buffer.length > 4 * 1024 * 1024) return abort();
       if (!buffer.includes('\n')) return;
       try {
-        const reply = JSON.parse(buffer);
+        const reply = JSON.parse(buffer.slice(0, buffer.indexOf('\n')));
         if (reply.error) reject(Error(reply.error));
         else resolve(reply.result);
       } catch {
@@ -126,21 +129,8 @@ async function mcp() {
   await server.connect(new StdioServerTransport());
 }
 async function main() {
-  const [op, arg, ...extra] = process.argv.slice(2);
-  if (op === 'mcp' && !arg) return mcp();
-  let input: Tool;
-  if (arg === undefined && (op === 'projects' || op === 'status' || op === 'import' || op === 'export'))
-    input = { op };
-  else if (op === 'create' && arg) input = { op, name: projectFields.name.parse(arg) };
-  else if (op === 'report' && ['today', 'week'].includes(arg))
-    input = { op, period: arg as 'today' | 'week' };
-  else if ((op === 'start' || op === 'stop') && /^[1-9]\d*$/.test(arg) && Number.isSafeInteger(Number(arg)))
-    input = { op, id: Number(arg) };
-  else
-    throw Error(
-      'Usage: tandem projects | status | report today | report week | create "Name" | start ID | stop ID | import | export | mcp',
-    );
-  if (extra.length) throw Error('Unexpected arguments.');
+  const input = parseCommand(process.argv.slice(2));
+  if (input === 'mcp') return mcp();
   console.log(JSON.stringify(await request(input)));
 }
 main().catch((e) => {

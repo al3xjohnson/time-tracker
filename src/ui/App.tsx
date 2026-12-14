@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { PictureInPicture2, TriangleAlert } from 'lucide-react';
+import { TriangleAlert } from 'lucide-react';
 import {
   dayStart,
   weekStart,
@@ -20,6 +20,7 @@ import {
   type UI,
   type Editor,
   pages,
+  destinations,
   Brand,
   api,
   compact,
@@ -31,63 +32,52 @@ import { Timers } from './Timers';
 import { Day, History, Reports, Projects, Settings, Bot } from './Views';
 import { ConfirmStart, EditorDialog, RequestDialog } from './Dialogs';
 
-function Sidebar({ ui }: { ui: UI }) {
+function Navigation({ ui }: { ui: UI }) {
   const [backupWarning, setBackupWarning] = useState('');
   useEffect(() => {
     const off = api.onBackup((status) => setBackupWarning(status.warning));
-    void api.backup({ kind: 'list' }).then((reply) => setBackupWarning(reply.status?.warning ?? ''));
+    void api
+      .backup({ kind: 'list' })
+      .then((reply) => setBackupWarning(reply.status?.warning ?? reply.error ?? ''))
+      .catch(() => setBackupWarning('Check backups'));
     return off;
   }, []);
-  function nav(items: Page[], lower = false) {
+  const count = running(ui.state).length;
+  const attention = [backupWarning, ui.update?.latest && 'Update available'].filter(Boolean).join(' · ');
+  function link(page: Page) {
+    const [label, Icon] = pages[page];
+    const selected = (ui.page === 'day' ? 'history' : ui.page === 'bot' ? 'settings' : ui.page) === page;
+    const description =
+      page === 'settings' ? attention : page === 'timers' && count ? count + ' running' : '';
     return (
-      <nav className={'appnav' + (lower ? ' lower' : '')}>
-        {items.map((k) => {
-          const [label, Icon] = pages[k],
-            n = running(ui.state).length;
-          return (
-            <button
-              key={k}
-              title={
-                k === 'settings' && backupWarning
-                  ? backupWarning
-                  : k === 'settings' && ui.update?.latest
-                    ? 'Settings · Update available'
-                    : label
-              }
-              aria-label={label}
-              aria-current={ui.page === k ? 'page' : undefined}
-              className={'navitem ' + (ui.page === k ? 'chosen' : '')}
-              onClick={() => ui.go(k)}
-            >
-              {k === 'settings' && backupWarning ? (
-                <TriangleAlert className="danger" aria-label="Check local backups" />
-              ) : (
-                <Icon />
-              )}
-              <span>{label}</span>
-              {k === 'timers' && n > 0 && <b className="badge">{n}</b>}
-              {k === 'settings' && ui.update?.latest && (
-                <b className="badge update-badge" title="Update available">
-                  ↑
-                </b>
-              )}
-            </button>
-          );
-        })}
-      </nav>
+      <button
+        key={page}
+        title={description ? label + ' · ' + description : label}
+        aria-label={label}
+        aria-description={description || undefined}
+        aria-current={selected ? 'page' : undefined}
+        className={'navitem' + (selected ? ' chosen' : '')}
+        onClick={() => ui.go(page)}
+      >
+        {page === 'settings' && backupWarning ? <TriangleAlert className="danger" /> : <Icon />}
+        <span>{label}</span>
+        {page === 'timers' && count > 0 && <b className="badge active-count">{count}</b>}
+        {page === 'settings' && ui.update?.latest && (
+          <b className="badge update-badge" title="Update available">
+            ↑
+          </b>
+        )}
+      </button>
     );
   }
   return (
-    <aside className="side">
+    <header className="navigation">
       <Brand />
-      {nav(['timers', 'day', 'history', 'reports', 'projects'])}
-      <div className="gap" />
-      <button className="navitem" title="Mini timer" onClick={() => api.show('tray')}>
-        <PictureInPicture2 />
-        <span>Mini timer</span>
-      </button>
-      {nav(['bot', 'settings'], true)}
-    </aside>
+      <nav className="appnav" aria-label="Tandem">
+        {link('timers')}
+        {destinations.map(link)}
+      </nav>
+    </header>
   );
 }
 const screens = {
@@ -101,6 +91,7 @@ const screens = {
 };
 function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [state, setState] = useState(initial);
+  const [theme, setTheme] = useState(setup.theme);
   const [update, setUpdate] = useState<UpdateStatus>();
   useEffect(() => {
     if (compact) return;
@@ -109,11 +100,18 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     return off;
   }, []);
   const [page, setPage] = useState<Page>('timers');
+  const [preferencesVisit, visitPreferences] = useState(0);
   const [weekly, setWeekly] = useState(false);
   const [past, setPast] = useState<number | null>(null);
   const visibleClock =
-    page !== 'settings' && page !== 'bot' && (!past || page === 'reports' || page === 'projects');
-  const now = useClock(!!state.pending || (visibleClock && running(state).length > 0)),
+    page !== 'settings' &&
+    page !== 'bot' &&
+    (!past ||
+      (page === 'reports' && weekly && weekStart(past) === weekStart(Date.now())) ||
+      page === 'projects');
+  const now = useClock(
+      !!state.pending || (visibleClock && state.settings.seconds && running(state).length > 0),
+    ),
     today = dayStart(now);
   const date = past ?? today;
   const week = weekStart(date);
@@ -140,17 +138,23 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       active = false;
     };
   }, [week, revision, needsHistory]);
-  const selected =
-    needsHistory && history?.week === week && history.revision === revision ? history : undefined;
+  const selected = needsHistory && history?.week === week ? history : undefined;
+  const currentHistory = selected?.revision === revision;
+  const projectIds = useMemo(() => new Set(state.projects.map((p) => p.id)), [state.projects]);
   const displayed = useMemo(
     () =>
-      selected
+      selected && !selected.failed
         ? {
             ...state,
-            entries: [...state.entries, ...selected.entries].sort((a, b) => b.start - a.start || b.id - a.id),
+            entries: [
+              ...state.entries,
+              ...selected.entries.filter(
+                (e) => projectIds.has(e.projectId) && (e.end ?? Infinity) < (state.since ?? Infinity),
+              ),
+            ].sort((a, b) => b.start - a.start || b.id - a.id),
           }
         : state,
-    [state, selected],
+    [state, selected, projectIds],
   );
   const [editor, setEditor] = useState<Editor | null>(null);
   const [conflict, setConflict] = useState<{ action: StartAction; name: string; revision: number } | null>(
@@ -158,6 +162,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   );
   const [error, setError] = useState('');
   const [message, notify] = useState('');
+  const [undo, setUndo] = useState<{ entry: Entry; revision: number }>();
   const submitting = useRef<number | null>(null);
   useEffect(() => {
     let current = initial;
@@ -179,9 +184,12 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     // A connector asking for permission must not discard an unsaved form.
     setEditor((current) => {
       if (current?.kind === 'session' && current.entry) {
-        if (needsHistory && !selected) return current;
+        if (needsHistory && (!currentHistory || selected?.failed)) return current;
         const fresh = displayed.entries.find((e) => e.id === current.entry!.id);
-        if (!fresh || fresh.end !== current.entry.end) return null;
+        if (!fresh) return null;
+        if (current.entry.end === null && fresh.end !== null)
+          return { ...current, entry: fresh, externallyStopped: true };
+        if (fresh.end !== current.entry.end) return null;
       }
       if (current?.kind === 'stopAll' || current?.kind === 'delete') return null;
       return current;
@@ -190,16 +198,26 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     setError('');
   }, [state.revision, selected]);
   useEffect(() => {
-    if (!message) return;
-    const t = setTimeout(() => notify(''), 3600);
+    if (!message) {
+      setUndo(undefined);
+      return;
+    }
+    const t = setTimeout(() => notify(''), undo ? 10000 : 3600);
     return () => clearTimeout(t);
-  }, [message]);
+  }, [message, undo]);
   useEffect(() => {
     const off = api.onShow((view) => {
+      if (document.querySelector('dialog[open]')) return;
+      if (/^edit:\d+$/.test(view)) {
+        const project = state.projects.find((p) => p.id === Number(view.slice(5)));
+        if (project) open({ kind: 'project', project });
+        return;
+      }
       if (view === 'new') {
         setPage('timers');
         setEditor({ kind: 'project' });
       } else if (Object.hasOwn(pages, view)) {
+        if (view === 'settings') visitPreferences((n) => n + 1);
         setPage(view as Page);
         setEditor(null);
       }
@@ -218,10 +236,15 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       off();
       window.removeEventListener('blur', hide);
     };
-  }, []);
+  }, [state.projects]);
+  useEffect(() => {
+    if (!compact && !document.querySelector('dialog[open]'))
+      document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
+  }, [page]);
   function go(p: Page) {
     notify('');
     if (p === 'timers' || !['history', 'reports', 'day'].includes(page)) setPast(null);
+    if (p === 'settings') visitPreferences((n) => n + 1);
     setPage(p);
     document.querySelector('.main')?.scrollTo(0, 0);
   }
@@ -241,7 +264,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   async function send(a: Action, revision = state.revision) {
     // The committed state can arrive before the previous IPC call returns.
     // Suppress duplicate clicks only while showing the same revision.
-    if (submitting.current === revision) return;
+    if (submitting.current === revision) return false;
     submitting.current = revision;
     setError('');
     try {
@@ -249,7 +272,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       if (r.error) {
         if (editor) setError(r.error);
         else notify(r.error);
-        return;
+        return false;
       }
       if (a.kind !== 'answer') close();
       if (a.kind === 'create') {
@@ -259,10 +282,21 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       if (a.kind === 'save') {
         if (page === 'day' || page === 'history')
           setPast(dayStart(a.start) === today ? null : dayStart(a.start));
-        notify('Session saved');
+        notify('Time entry saved');
       }
-      if (a.kind === 'archive') notify(a.archived ? 'Archived. History kept.' : 'Project restored');
-      if (a.kind === 'delete') notify('Session deleted');
+      if (a.kind === 'archive')
+        notify(a.archived ? 'Project archived. Time entries kept.' : 'Project restored');
+      if (a.kind === 'delete') {
+        const entry = displayed.entries.find((e) => e.id === a.id);
+        if (
+          entry &&
+          entry.end !== null &&
+          entry.end > entry.start &&
+          !displayed.projects.find((p) => p.id === entry.projectId)?.archived
+        )
+          setUndo({ entry, revision: revision + 1 });
+        notify('Time entry deleted');
+      }
       if (a.kind === 'answer') {
         const messages = {
           start: 'Timer started',
@@ -274,13 +308,15 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         if (a.decision === 'deny') notify('Request denied');
         else if (state.pending) notify(messages[state.pending.op]);
       }
+      return true;
     } catch {
       notify('Could not save. Please reopen Tandem.');
+      return false;
     } finally {
       if (submitting.current === revision) submitting.current = null;
     }
   }
-  function act(a: Action) {
+  async function act(a: Action) {
     notify('');
     if ((a.kind === 'start' || (a.kind === 'create' && a.start)) && running(state).length) {
       setConflict({
@@ -288,16 +324,34 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         name: a.kind === 'create' ? a.name : state.projects.find((p) => p.id === a.id)!.name,
         revision: state.revision,
       });
-    } else void send(a);
+      return false;
+    } else return send(a);
   }
   function toggle(p: Project) {
     act({ kind: live(state, p) ? 'stop' : 'start', id: p.id });
   }
   const ui: UI = {
+    theme,
+    setTheme: async (next) => {
+      try {
+        await api.setTheme(next);
+        setTheme(next);
+      } catch {
+        notify('Could not save appearance on this computer.');
+      }
+    },
     update,
     weekly,
     setWeekly,
     state: displayed,
+    historyStatus:
+      !needsHistory || (currentHistory && !selected?.failed)
+        ? undefined
+        : selected?.failed
+          ? 'error'
+          : !selected
+            ? 'loading'
+            : 'refreshing',
     now,
     setup,
     page,
@@ -341,7 +395,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  });
+  }, [state, page, date, today, editor, conflict]);
   const Screen = screens[page];
   return (
     <div data-revision={state.revision} className={'td ' + (compact ? 'tray' : 'list')}>
@@ -349,15 +403,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         <Timers ui={ui} />
       ) : (
         <div className="page">
-          <Sidebar ui={ui} />
-          <main className="main" key={page}>
-            {needsHistory && !selected ? (
-              <p role="status">Loading history…</p>
-            ) : selected?.failed ? (
-              <p role="alert">History could not be loaded. Reopen this view to retry.</p>
-            ) : (
-              <Screen ui={ui} />
-            )}
+          <Navigation ui={ui} />
+          <main className="main" key={page === 'settings' ? page + preferencesVisit : page}>
+            <Screen ui={ui} />
           </main>
         </div>
       )}
@@ -374,15 +422,31 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         />
       )}
       {!compact && state.pending && <RequestDialog ui={ui} key={state.pending.id} />}
-      {message && (
-        <div className="toast" role="status">
-          <span>{message}</span>
-        </div>
-      )}
+      <div role="status" aria-live="polite">
+        {message && (
+          <div className="toast">
+            <span>{message}</span>
+            {message === 'Time entry deleted' && undo?.revision === revision && (
+              <button
+                onClick={() => {
+                  const { projectId, start, end, note } = undo.entry;
+                  void send({ kind: 'save', projectId, start, end, note }, undo.revision);
+                  setUndo(undefined);
+                }}
+              >
+                Undo
+              </button>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 const root = createRoot(document.getElementById('root')!);
-Promise.all([api.get(), api.setup()])
+Promise.all([
+  api.get(),
+  compact ? { theme: 'system' as const, path: '', mcp: '', helper: '', prompt: '' } : api.setup(),
+])
   .then(([initial, setup]) => root.render(<App initial={initial} setup={setup} />))
   .catch((e) => root.render(<p role="alert">Tandem could not open your timers. {e.message}</p>));

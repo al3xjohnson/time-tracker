@@ -23,8 +23,16 @@ const jobs = await Promise.all([
     outfile: 'build/ui.js',
     define: { 'process.env.NODE_ENV': '"production"' },
   }),
+  build({
+    entryPoints: ['src/ui/style.css'],
+    outfile: 'build/style.css',
+    bundle: false,
+    metafile: true,
+    minify: true,
+    target: 'chrome135',
+  }),
 ]);
-await Promise.all(['style.css', 'index.html'].map((file) => copyFile('src/ui/' + file, 'build/' + file)));
+await copyFile('src/ui/index.html', 'build/index.html');
 const fonts = ['sora', 'jetbrains-mono', 'mulish'];
 for (const f of fonts)
   await copyFile(
@@ -49,6 +57,7 @@ await writeFile(
   'build/package.json',
   JSON.stringify({ name: 'tandem', productName: 'Tandem', version: release.version, main: 'main.cjs' }),
 );
+await copyFile('assets/mark.svg', 'build/mark.svg');
 await icons();
 await writeFile(
   'build/tandem',

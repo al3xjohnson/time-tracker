@@ -29,7 +29,10 @@ if (identity)
     identity,
     platform: 'darwin',
     version,
-    optionsForFile: () => ({ hardenedRuntime: true }),
+    optionsForFile: () => ({
+      hardenedRuntime: true,
+      entitlements: resolve('scripts/installers/entitlements.mac.plist'),
+    }),
     preAutoEntitlements: false,
   });
 verify(app);

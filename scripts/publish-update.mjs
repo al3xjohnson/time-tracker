@@ -1,10 +1,10 @@
 // Invoke from the trusted publisher's checkout after a successful push build.
 import { execFileSync } from 'node:child_process';
-import { createHash, sign, verify } from 'node:crypto';
+import { createHash, createPrivateKey, sign, verify } from 'node:crypto';
 import { createReadStream, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-const repo = 'get-cubed/tandem';
+const repo = 'trytandem/tandem';
 const [id, flag, ...other] = process.argv.slice(2);
 if (!/^\d+$/.test(id) || other.length || !['--prepare', '--publish'].includes(flag)) {
   throw Error('Usage: npm run release:publish -- RUN_ID --prepare | --publish');
@@ -16,7 +16,7 @@ const api = (path) => JSON.parse(gh('api', 'repos/' + repo + '/' + path));
 const head = run('git', 'rev-parse', 'HEAD');
 const fromCommit = (file) => JSON.parse(run('git', 'show', 'HEAD:' + file));
 const { version } = fromCommit('package.json');
-const { publicKey } = fromCommit('src/update-key.json');
+const { publicKeys } = fromCommit('src/update-key.json');
 if (!/^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/.test(version))
   throw Error('Use a numeric release version.');
 const build = api('actions/runs/' + id);
@@ -36,7 +36,10 @@ function checkTarget() {
     throw Error('Version already tagged. Increase the version and run CI again.');
 }
 checkTarget();
-const key = readFileSync(resolve('.publisher', 'updates-private.pem'));
+const key = createPrivateKey({
+  key: readFileSync(resolve('.publisher', 'updates-private.pem')),
+  passphrase: process.env.TANDEM_PUBLISH_PASSPHRASE,
+});
 mkdirSync('release', { recursive: true });
 const dir = mkdtempSync(join('release', 'CI-' + head.slice(0, 7) + '-'));
 console.log('Saving verified release files under', dir);
@@ -56,10 +59,17 @@ const windows = await artifact('setup', 'Tandem-Setup.exe');
 const mac = await artifact('disk-image', 'Tandem.dmg');
 const payload = JSON.stringify({ version, windows, mac });
 const signature = sign(null, Buffer.from(payload), key).toString('base64');
-if (!verify(null, Buffer.from(payload), publicKey, Buffer.from(signature, 'base64')))
+if (!publicKeys.some((pub) => verify(null, Buffer.from(payload), pub, Buffer.from(signature, 'base64'))))
   throw Error('Publisher key mismatch.');
+// The signed legacy payload remains readable by v0.4.0. New clients also
+// require this second signature, binding the same exact bytes to a validity window.
+const issued = Date.now();
+const expires = issued + 90 * 86400000;
+const proof = sign(null, Buffer.from(JSON.stringify([payload, issued, expires])), key).toString('base64');
 const manifest = join(dir, 'tandem-update.json');
-writeFileSync(manifest, JSON.stringify({ payload, signature }) + '\n', { flag: 'wx' });
+writeFileSync(manifest, JSON.stringify({ payload, signature, issued, expires, proof }) + '\n', {
+  flag: 'wx',
+});
 console.log(payload);
 if (flag === '--publish') {
   checkTarget();

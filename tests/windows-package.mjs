@@ -1,5 +1,6 @@
 // Cross-platform inspection of an actual compiled NSIS installer. Native
 // shortcut, uninstall and registry behavior still needs a Windows machine.
+import { getCurrentFuseWire, FuseV1Options as F, FuseState } from '@electron/fuses';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -49,6 +50,16 @@ try {
       assert.equal(await digest(join(extracted, f)), await digest(join(reference, f)), f);
     }
     const exe = join(extracted, 'Tandem.exe');
+    const fuses = await getCurrentFuseWire(exe);
+    for (const key of [
+      F.RunAsNode,
+      F.EnableCookieEncryption,
+      F.EnableEmbeddedAsarIntegrityValidation,
+      F.OnlyLoadAppFromAsar,
+    ])
+      assert.equal(fuses[key], FuseState.ENABLE);
+    for (const key of [F.EnableNodeOptionsEnvironmentVariable, F.GrantFileProtocolExtraPrivileges])
+      assert.equal(fuses[key], FuseState.DISABLE);
     const archive = await readFile(join(extracted, 'resources', 'app.asar'));
     for (const item of [
       'main.cjs',
@@ -56,6 +67,9 @@ try {
       'ui.js',
       'preload.cjs',
       'style.css',
+      'mark.svg',
+      'mark.ico',
+      ...Array.from({ length: 11 }, (_, i) => 'tray-' + i + '.ico'),
       'package.json',
     ]) {
       // The packager pretty-prints package.json inside app.asar.

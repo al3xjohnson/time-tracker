@@ -1,8 +1,8 @@
 // Deliberately stop only this isolated test process at a known commit boundary.
-const { Tracker } = require('../src/store.ts');
-const { Backups } = require('../src/backups.ts');
-const { join } = require('node:path');
-const { writeFileSync } = require('node:fs');
+import { Tracker } from '../src/store.ts';
+import { Backups } from '../src/backups.ts';
+import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
 const [dir, phase] = process.argv.slice(2);
 const db = new Tracker(join(dir, 'tandem.sqlite'));
 const copies = new Backups(dir, db);

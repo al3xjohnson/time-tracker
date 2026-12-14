@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { recoverDatabase, isDamagedDatabase } from '../src/recovery';
+import { planImport } from '../src/transfers';
 import { Tracker } from '../src/store';
 import { Backups, expiredAutos, readBackup } from '../src/backups';
 import { Service } from '../src/service';
@@ -212,7 +213,7 @@ test('retention covers the latest ten plus a daily snapshot on each of thirty ac
     for (let n = 0; n < 15; n++) {
       items.push({
         file: day + '-' + n,
-        created: startTime - 48 * hour * day - 60000 * n,
+        created: new Date(2026, 11, 13 - 2 * day, 12, 0).getTime() - 60000 * n,
         kind: 'auto',
         size: 10,
       });
@@ -329,5 +330,166 @@ test('a new installation can restore a copied backup, including its notes and ar
     assert.equal(svc.snapshot().projects.length, 0);
   } finally {
     svc.close();
+  }
+});
+
+test('Only manual and safety copies can be removed and the file must match its header', (t) => {
+  const { b, project } = fixture(t);
+  project('one');
+  for (const kind of ['manual', 'safety', 'import'] as const) {
+    const { file } = b.create(kind);
+    assert.throws(() => b.remove('../' + file), /Only manual/);
+    b.remove(file);
+    assert.equal(b.status().items.length, 0);
+  }
+  const { file } = b.create('auto');
+  assert.throws(() => b.remove(file), /Only manual/);
+  const fake = file.replace('-auto-', '-manual-');
+  copyFileSync(join(b.folder, file), join(b.folder, fake));
+  assert.throws(() => b.remove(fake), /intact/);
+});
+
+test('Refuse a newer schema without mutating it; recovery rolls back when a WAL move fails', (t) => {
+  const { b, project, dir } = fixture(t);
+  const path = join(dir, 'future.sqlite');
+  const newer = new DatabaseSync(path);
+  newer.exec('PRAGMA user_version=2');
+  newer.close();
+  const before = readFileSync(path);
+  assert.throws(() => new Tracker(path), /newer version/);
+  assert.deepEqual(readFileSync(path), before);
+  for (const errcode of [5, 10, 13, 14, 267, 26])
+    assert.equal(isDamagedDatabase(Object.assign(Error(), { errcode })), [267, 26].includes(errcode));
+  project('source');
+  const backup = b.create('manual');
+  const target = mkdtempSync(join(dir, 'target-'));
+  const file = join(target, 'tandem.sqlite');
+  writeFileSync(file, 'original');
+  writeFileSync(file + '-wal', 'sidecar');
+  assert.throws(
+    () =>
+      recoverDatabase(
+        target,
+        join(b.folder, backup.file),
+        () => 'stop',
+        (from, to) => {
+          if (String(from).endsWith('-wal')) throw Error('locked');
+          renameSync(from, to);
+        },
+      ),
+    /unchanged/,
+  );
+  assert.equal(readFileSync(file, 'utf8'), 'original');
+  assert.equal(readFileSync(file + '-wal', 'utf8'), 'sidecar');
+});
+
+test('Header integrity, schema and row invariants are independently enforced', async (t) => {
+  const { b, project, state, clock } = fixture(t);
+  const { createHash } = await import('node:crypto');
+  project('one', true);
+  for (const sql of [
+    'CREATE TRIGGER inject AFTER INSERT ON sessions BEGIN SELECT 1; END',
+    'CREATE VIEW example AS SELECT * FROM projects',
+    'CREATE VIRTUAL TABLE example USING fts5(value)',
+    'UPDATE tandem_backup SET version=2',
+    'PRAGMA user_version=99',
+    "INSERT INTO preferences VALUES('connector',1)",
+    "INSERT INTO preferences VALUES('control',1)",
+    'UPDATE projects SET archived=1',
+    'UPDATE sessions SET projectId=987',
+    'INSERT INTO sessions(projectId,start,end) SELECT projectId,start-60000,start+1 FROM sessions',
+    'PRAGMA ignore_check_constraints=ON;UPDATE sessions SET end=start-1',
+  ]) {
+    const backup = b.create('manual');
+    const file = join(b.folder, backup.file);
+    const db = new DatabaseSync(file, { enableForeignKeyConstraints: false });
+    try {
+      db.exec(sql);
+      const d = Tracker.readData(db);
+      const checksum = createHash('sha256')
+        .update(
+          JSON.stringify([
+            1,
+            backup.created,
+            'manual',
+            d.projects,
+            d.entries,
+            d.settings.seconds,
+            d.settings.shortcuts,
+          ]),
+        )
+        .digest('hex');
+      db.prepare('UPDATE tandem_backup SET checksum=?').run(checksum);
+    } finally {
+      db.close();
+    }
+    assert.throws(() => readBackup(file), /intact/, sql);
+  }
+  const snapshot = b.create('manual');
+  const preview = b.select(snapshot.file, state());
+  assert.equal(preview.created, clock());
+  assert.throws(
+    () => b.restore(preview.token, 'true' as unknown as boolean, state()),
+    /Review|restore|choice|preview|request|running/i,
+  );
+});
+
+test('Snapshot and history remain coherent after another connection imports or restores', (t) => {
+  const { store, file, clock, project } = fixture(t);
+  project('Alpha');
+  const worker = new Tracker(file, clock);
+  try {
+    const day = clock() - 70 * 86400000;
+    const fetch = () => store.history(day, store.currentSince());
+    assert.equal(fetch().length, 0);
+    const sample = store.snapshot();
+    worker.append({
+      projects: [],
+      skipped: 0,
+      entries: [{ project: 'Alpha', start: day - 86400000, end: day + 15 * 86400000, note: 'long' }],
+    });
+    assert.equal(fetch()[0].note, 'long');
+    worker.replace(sample, clock(), false);
+    assert.equal(fetch().length, 0);
+  } finally {
+    worker.close();
+  }
+});
+test('Deterministic action sequences always yield a restorable manual snapshot', (t) => {
+  const { b, store, advance, project, clock } = fixture(t);
+  let seed = 42;
+  const next = () => (seed = (seed * 1664525 + 1013904223) >>> 0);
+  for (const n of ['Alpha', 'Beta', 'Gamma']) project(n);
+  for (let i = 0; i < 55; i++) {
+    const id = (next() % 3) + 1;
+    advance(i % 9 === 0 ? -5 : 100);
+    if (i % 11 === 0) {
+      const start = clock() - (200 - i) * 86400000;
+      const csv =
+        'Project,Start,End,Note\nCSV,' +
+        new Date(start).toISOString() +
+        ',' +
+        new Date(start + 60000).toISOString() +
+        ',Added';
+      store.append(planImport(csv, store.snapshot(), clock()));
+      assert.deepEqual(readBackup(join(b.folder, b.create('manual').file)).data, store.snapshot());
+    }
+    const row = store.snapshot().entries.find((e) => e.projectId === id);
+    const action: Action =
+      row?.end === null
+        ? { kind: 'stop', id }
+        : i % 5 === 0 && row
+          ? { kind: 'delete', id: row.id }
+          : i % 4 === 0
+            ? { kind: 'archive', id, archived: !store.snapshot().projects[id - 1].archived }
+            : i % 3 === 0 && row
+              ? { kind: 'save', ...row, note: String(clock()) }
+              : { kind: 'start', id, mode: 'parallel' };
+    try {
+      store.apply(action);
+    } catch (e) {
+      assert.match((e as Error).message, /Restore|system clock|future/);
+    }
+    assert.deepEqual(readBackup(join(b.folder, b.create('manual').file)).data, store.snapshot());
   }
 });

@@ -1,6 +1,16 @@
-import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  Fragment,
+  useLayoutEffect,
+  useRef,
+  useMemo,
+  useEffect,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import {
   ArrowUpRight,
+  ChevronLeft,
   Pin,
   PinOff,
   Pencil,
@@ -13,6 +23,8 @@ import {
 } from 'lucide-react';
 import {
   type UI,
+  pages,
+  Appearance,
   Name,
   Running,
   NewProject,
@@ -30,6 +42,7 @@ import {
   api,
 } from './shared';
 import { addDays, ordered, dayStart, summary, weekStart } from '../model';
+import { Dialog } from './Dialogs';
 import { BackupSettings } from './Backups';
 
 function Empty({ children }: { children: ReactNode }) {
@@ -73,7 +86,7 @@ export function Projects({ ui }: { ui: UI }) {
   const data = summary(state.entries, dayStart(now), now, now);
   return (
     <>
-      <Heading title="Projects">
+      <Heading title={pages.projects[0]}>
         <NewProject ui={ui} />
       </Heading>
       <div className="spread">
@@ -115,9 +128,8 @@ export function Projects({ ui }: { ui: UI }) {
             {archived ? (
               <button
                 className="outline project-restore"
-                onClick={() => {
-                  act({ kind: 'archive', id: p.id, archived: false });
-                  setArchived(false);
+                onClick={async () => {
+                  if (await act({ kind: 'archive', id: p.id, archived: false })) setArchived(false);
                 }}
               >
                 Restore
@@ -132,26 +144,53 @@ export function Projects({ ui }: { ui: UI }) {
     </>
   );
 }
+function HistoryStatus({ ui }: { ui: UI }) {
+  return (
+    <p role="status" className="history-status">
+      {ui.historyStatus === 'error'
+        ? 'Could not load this week. Choose another date to try again.'
+        : ui.historyStatus
+          ? 'Loading entries…'
+          : ''}
+    </p>
+  );
+}
+function EntriesHeader({ ui }: { ui: UI }) {
+  return (
+    <>
+      <Heading title={pages.history[0]}>
+        <NewProject ui={ui} />
+        <AddTime ui={ui} />
+      </Heading>
+      <div className="spread entry-toolbar">
+        <Picker ui={ui} />
+        <Segment
+          first="List"
+          last="Timeline"
+          selected={ui.page === 'day'}
+          set={(timeline) => ui.go(timeline ? 'day' : 'history')}
+        />
+      </div>
+      <HistoryStatus ui={ui} />
+    </>
+  );
+}
 export function History({ ui }: { ui: UI }) {
   const { date, state, now } = ui,
     until = addDays(date, 1);
   const es = state.entries.filter((e) => e.start < until && (e.end ?? now) > date);
   const total = summary(es, date, until, now);
+  const byId = useMemo(() => new Map(state.projects.map((p) => [p.id, p])), [state.projects]);
+  if (ui.historyStatus === 'loading' || ui.historyStatus === 'error') return <EntriesHeader ui={ui} />;
   return (
     <>
-      <Heading title="History">
-        {state.projects.some((p) => !p.archived) ? <AddTime ui={ui} /> : <NewProject ui={ui} />}
-      </Heading>
-      <div className="spread">
-        <Picker ui={ui} />
-        <span className="mono">{span(total.total)}</span>
-      </div>
+      <EntriesHeader ui={ui} />
       <div className="groupname">
-        {es.length} {es.length === 1 ? 'session' : 'sessions'}
-        <span>Duration this day</span>
+        {es.length} {es.length === 1 ? 'entry' : 'entries'}
+        <span>{span(total.total)} tracked</span>
       </div>
       {es.map((e) => {
-        const p = state.projects.find((p) => p.id === e.projectId)!;
+        const p = byId.get(e.projectId)!;
         const edit = () => ui.open({ kind: 'session', date, entry: e });
         return (
           <div key={e.id} className="project entry" style={style(p.color)}>
@@ -163,7 +202,7 @@ export function History({ ui }: { ui: UI }) {
             <span className={'mono ' + (e.end === null ? 'on' : '')}>
               {duration(Math.min(until, e.end ?? now) - Math.max(e.start, date), state.settings.seconds)}
             </span>
-            <button className="iconbutton" onClick={edit} title={'Edit ' + p.name + ' session'}>
+            <button className="iconbutton" onClick={edit} title={'Edit ' + p.name + ' time entry'}>
               <Pencil />
             </button>
           </div>
@@ -172,7 +211,7 @@ export function History({ ui }: { ui: UI }) {
       {!es.length && (
         <Empty>
           {state.projects.length
-            ? 'No sessions this day'
+            ? 'No entries this day'
             : 'Create a project to start tracking or add past time.'}
         </Empty>
       )}
@@ -190,40 +229,84 @@ export function Day({ ui }: { ui: UI }) {
     ...ordered(state.projects),
     ...state.projects.filter((p) => p.archived && data.totals.has(p.id)),
   ];
+  const [selection, selectEntries] = useState<number[]>([]);
+  const axis = useRef<HTMLDivElement>(null);
+  const [axisWidth, setAxisWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = axis.current;
+    if (!el) return;
+    const measure = () => setAxisWidth(el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ui.historyStatus]);
+  if (ui.historyStatus === 'loading' || ui.historyStatus === 'error') return <EntriesHeader ui={ui} />;
   const ref = today ? now : date + 12 * hour;
   const first = es.reduce((t, e) => Math.min(t, e.start), ref - 3 * hour),
     last = es.reduce((t, e) => Math.max(t, e.end ?? now), ref + hour);
   const from = Math.max(date, date + Math.floor((first - date) / hour) * hour);
   const to = Math.min(until, Math.max(from + 6 * hour, date + Math.ceil((last - date) / hour) * hour));
   const position = (t: number) => Math.max(0, Math.min(1, (t - from) / (to - from)));
-  const step = Math.ceil((to - from) / hour / 8) * hour;
+  const count = Math.max(1, Math.min(8, Math.floor(axisWidth / 64)));
+  const step = Math.ceil((to - from) / hour / count) * hour;
+  // Group hit targets only when they would collide. Entries and their
+  // timestamps stay separate and can still be opened individually.
+  const lanes = new Map<number, { left: number; right: number; items: typeof es }[]>();
+  const min = Math.min(1, 26 / Math.max(1, axisWidth));
+  for (const entry of [...es].reverse()) {
+    const left = Math.min(position(entry.start), 1 - min);
+    const right = Math.max(position(entry.end ?? now), left + min);
+    const groups = lanes.get(entry.projectId) ?? [];
+    const previous = groups.at(-1);
+    if (previous && left + 1e-9 < previous.right) {
+      previous.items.push(entry);
+      previous.right = Math.max(previous.right, right);
+    } else groups.push({ left, right, items: [entry] });
+    lanes.set(entry.projectId, groups);
+  }
+  const choices = selection.length ? es.filter((e) => selection.includes(e.id)) : [];
   const ticks = [];
   for (let t = from; t < to; t += step) {
-    if (today && Math.abs(position(t) - position(now)) < 0.125) continue;
-    const h = new Date(t).getHours();
+    if (today && Math.abs(position(t) - position(now)) * axisWidth < 62) continue;
+    const tick = new Date(t).toLocaleTimeString(undefined, { hour: 'numeric' });
     ticks.push(
       <span key={t} style={{ left: position(t) * 100 + '%' }}>
-        {h % 12 || 12}
-        {h < 12 ? 'a' : 'p'}
+        {tick}
       </span>,
     );
   }
   return (
     <>
-      <Heading title="Day view">
-        <NewProject ui={ui} />
-        <AddTime ui={ui} />
-      </Heading>
+      <EntriesHeader ui={ui} />
+      {choices.length > 0 && (
+        <Dialog title="Choose a time entry" close={() => selectEntries([])}>
+          {choices.map((e) => (
+            <button
+              className="outline entry-choice"
+              key={e.id}
+              onClick={() => {
+                selectEntries([]);
+                ui.open({ kind: 'session', date, entry: e });
+              }}
+            >
+              <span className="cut">
+                {new Date(e.start).toLocaleTimeString()} · {e.note || 'Time entry'}
+              </span>
+              {e.end === null ? 'Running' : duration(e.end - e.start)}
+            </button>
+          ))}
+        </Dialog>
+      )}
       <div className="day">
-        <div className="dayhead">
-          <Picker ui={ui} />
-        </div>
         <div
           className="gantt"
           style={{ '--unit': (100 * step) / (to - from) + '%', '--at': position(now) } as CSSProperties}
         >
           <div className="nowhead">Projects</div>
-          <div className="axis">{ticks}</div>
+          <div className="axis" ref={axis}>
+            {ticks}
+          </div>
           <div />
           {projects.map((p) => (
             <Fragment key={p.id}>
@@ -236,26 +319,40 @@ export function Day({ ui }: { ui: UI }) {
                 />
               </div>
               <div className="project lane" style={style(p.color)}>
-                {es
-                  .filter((e) => e.projectId === p.id)
-                  .map((e) => {
-                    const start = position(e.start),
-                      end = position(e.end ?? now);
-                    const title =
-                      p.name + ' · ' + clock(e.start) + ' – ' + (e.end === null ? 'Now' : clock(e.end));
-                    return (
-                      <button
-                        key={e.id}
-                        className={'block ' + (e.end === null ? 'current' : '')}
-                        title={title}
-                        aria-label={title}
-                        style={{ left: start * 100 + '%', width: (end - start) * 100 + '%' }}
-                        onClick={() => ui.open({ kind: 'session', date, entry: e })}
-                      >
+                {lanes.get(p.id)?.map(({ left, right, items }) => {
+                  const e = items[0];
+                  const multiple = items.length > 1;
+                  const title =
+                    p.name +
+                    ' · ' +
+                    (multiple
+                      ? items.length + ' time entries'
+                      : clock(e.start) + ' – ' + (e.end === null ? 'Now' : clock(e.end)));
+                  return (
+                    <button
+                      key={e.id}
+                      title={title}
+                      aria-label={title}
+                      className={
+                        'block ' +
+                        (items.some((e) => e.end === null) ? 'current ' : '') +
+                        (multiple ? 'grouped' : '')
+                      }
+                      style={{ left: left * 100 + '%', width: (right - left) * 100 + '%' }}
+                      onClick={() =>
+                        multiple
+                          ? selectEntries(items.map((e) => e.id))
+                          : ui.open({ kind: 'session', date, entry: e })
+                      }
+                    >
+                      {multiple ? (
+                        <b>{items.length}</b>
+                      ) : (
                         <span>{span(Math.min(until, e.end ?? now) - Math.max(date, e.start))}</span>
-                      </button>
-                    );
-                  })}
+                      )}
+                    </button>
+                  );
+                })}
               </div>
               <div className="linebutton">
                 {!p.archived &&
@@ -286,7 +383,7 @@ export function Day({ ui }: { ui: UI }) {
             <Running ui={ui} />
           ) : (
             <button className="tlink" onClick={() => ui.go('history')}>
-              View sessions <ArrowUpRight />
+              View time entries <ArrowUpRight />
             </button>
           )}
         </div>
@@ -305,40 +402,47 @@ export function Reports({ ui }: { ui: UI }) {
     .sort((a, b) => d.totals.get(b.id)! - d.totals.get(a.id)!);
   return (
     <>
-      <Heading title="Reports">
+      <Heading title={pages.reports[0]}>
         <Segment first="Day" last="Week" selected={week} set={setWeek} />
       </Heading>
       <div className="spread">
         <Picker ui={ui} weekly={week} />
       </div>
-      <div className="sumbar reporthead">
-        <Stats data={d} exact />
-      </div>
-      <div className="note">
-        {d.total > d.elapsed && (
-          <>
-            Overlapping timers add <strong>{duration(d.total - d.elapsed)}</strong> to the project total.{' '}
-          </>
-        )}
-        Elapsed time counts each minute once.
-      </div>
-      <Strip data={d} ui={ui} />
-      <div className="groupname">
-        Project<span>Tracked time</span>
-      </div>
-      {projects.map((p) => (
-        <div key={p.id} className="project entry" style={style(p.color)}>
-          <Tile p={p} />
-          <div className="stack expand">
-            <strong className="cut">{p.name}</strong>
-            <small>
-              {d.counts.get(p.id)} {d.counts.get(p.id) === 1 ? 'session' : 'sessions'}
-            </small>
+      <HistoryStatus ui={ui} />
+      {ui.historyStatus !== 'loading' && ui.historyStatus !== 'error' && (
+        <>
+          <div className="sumbar reporthead">
+            <Stats data={d} exact seconds={state.settings.seconds} />
           </div>
-          <span className="mono">{duration(d.totals.get(p.id)!)}</span>
-        </div>
-      ))}
-      {!projects.length && <Empty>No time tracked in this period</Empty>}
+          <div className="note">
+            {d.total > d.elapsed && (
+              <>
+                Overlapping timers add{' '}
+                <strong>{duration(d.total - d.elapsed, state.settings.seconds)}</strong> to project
+                hours.{' '}
+              </>
+            )}
+            Elapsed time counts overlapping time only once.
+          </div>
+          <Strip data={d} ui={ui} />
+          <div className="groupname">
+            Project<span>Tracked time</span>
+          </div>
+          {projects.map((p) => (
+            <div key={p.id} className="project entry" style={style(p.color)}>
+              <Tile p={p} />
+              <div className="stack expand">
+                <strong className="cut">{p.name}</strong>
+                <small>
+                  {d.counts.get(p.id)} {d.counts.get(p.id) === 1 ? 'entry' : 'entries'}
+                </small>
+              </div>
+              <span className="mono">{duration(d.totals.get(p.id)!, state.settings.seconds)}</span>
+            </div>
+          ))}
+          {!projects.length && <Empty>No time tracked in this period</Empty>}
+        </>
+      )}
     </>
   );
 }
@@ -377,6 +481,8 @@ function Switch({
   );
 }
 export function Settings({ ui }: { ui: UI }) {
+  const [login, setLogin] = useState(!!ui.setup.login);
+  const [loginError, setLoginError] = useState('');
   const [backups, setBackups] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -423,7 +529,19 @@ export function Settings({ ui }: { ui: UI }) {
   const pending = update?.stage === 'checking' || update?.stage === 'downloading';
   return (
     <>
-      <Heading title="Settings" />
+      <Heading title={pages.settings[0]} />
+      <Setting label="Appearance" sub="System follows your computer’s light or dark mode.">
+        <Appearance ui={ui} />
+      </Setting>
+      <Setting
+        label="Grok Bot & MCP"
+        sub="Manage local access and approval for projects, timers and CSV files."
+      >
+        <button className="outline" onClick={() => ui.go('bot')}>
+          Integrations
+          <ChevronRight />
+        </button>
+      </Setting>
       {update && (
         <Setting
           label={'Tandem ' + update.current}
@@ -446,7 +564,7 @@ export function Settings({ ui }: { ui: UI }) {
             {update.stage === 'checking'
               ? 'Checking…'
               : update.stage === 'downloading'
-                ? 'Downloading…'
+                ? 'Downloading…' + (update.progress === undefined ? '' : ' ' + update.progress + '%')
                 : update.latest
                   ? 'Install update'
                   : 'Check for updates'}
@@ -472,11 +590,12 @@ export function Settings({ ui }: { ui: UI }) {
           </button>
         </div>
       </Setting>
-      {message && (
-        <p className={failed ? 'error' : 'on'} role={failed ? 'alert' : 'status'}>
-          {message}
-        </p>
-      )}
+      <div className="error" role="alert">
+        {failed ? message : ''}
+      </div>
+      <div className="on" role="status">
+        {failed ? '' : message}
+      </div>
       <details className="csv-help">
         <summary>Which CSV format can I import?</summary>
         <p>
@@ -489,23 +608,61 @@ export function Settings({ ui }: { ui: UI }) {
           Planning,2026-01-08T15:00:00Z,2026-01-08T15:30:00Z,Review
         </code>
       </details>
-      <Setting label="Show seconds" sub="Show seconds on project timers and in history.">
+      {ui.setup.moveToApplications && (
+        <Setting
+          label="Install Tandem"
+          sub="Move the app to Applications before copying your connector settings."
+        >
+          <button
+            className="outline"
+            onClick={async () => {
+              try {
+                if (await api.moveToApplications()) return;
+              } catch {
+                /* Show manual fallback below. */
+              }
+              setLoginError('Quit Tandem and drag the app to Applications.');
+            }}
+          >
+            Move to Applications
+          </button>
+        </Setting>
+      )}
+      {ui.setup.installed && (
+        <Setting
+          label="Open at login"
+          sub="Start in the menu bar or system tray with the main window hidden."
+        >
+          <input
+            className="toggle"
+            role="switch"
+            type="checkbox"
+            aria-label="Open at login"
+            checked={login}
+            onChange={async (e) => {
+              const enabled = e.target.checked;
+              setLoginError('');
+              try {
+                const saved = await api.setLogin(enabled);
+                setLogin(saved);
+                if (saved === enabled) return;
+              } catch {
+                /* Report the OS refusal. */
+              }
+              setLoginError('Could not change startup. Check your system login settings.');
+            }}
+          />
+        </Setting>
+      )}
+      <div role="alert">{loginError}</div>
+      <Setting label="Show seconds" sub="Show seconds on timers and time entries.">
         <Switch ui={ui} k="seconds" label="Show seconds" />
       </Setting>
       <Setting
         label="Number shortcuts"
-        sub="Use 1–9 to toggle projects in list order while Timers, Day view or the tray has focus."
+        sub="Use 1–9 to toggle projects in list order while Timers, Timeline or the mini timer has focus."
       >
         <Switch ui={ui} k="shortcuts" label="Number shortcuts" />
-      </Setting>
-      <Setting
-        label="Grok Bot & MCP"
-        sub="Manage local access and approval for projects, timers and CSV files."
-      >
-        <button className="outline" onClick={() => ui.go('bot')}>
-          Open
-          <ChevronRight />
-        </button>
       </Setting>
       <Setting label="Local data" sub={ui.setup.path}>
         <span className="loc">SQLite</span>
@@ -514,7 +671,7 @@ export function Settings({ ui }: { ui: UI }) {
         label="Close or quit"
         sub="Closing the window keeps Tandem in the tray or menu bar. Timers include sleep and time while the app is closed. Stop them to finish tracking."
       >
-        <button onClick={api.quit} className="outline">
+        <button onClick={() => api.quit()} className="outline">
           Quit Tandem
         </button>
       </Setting>
@@ -526,6 +683,7 @@ function CopyButton({ k, children }: { k: 'helper' | 'prompt' | 'mcp'; children:
   return (
     <button
       className="outline"
+      aria-live="polite"
       onClick={async () => {
         await api.copy(k);
         setDone(true);
@@ -563,7 +721,11 @@ export function Bot({ ui }: { ui: UI }) {
   }
   return (
     <>
-      <Heading title="Grok Bot & MCP" sub="Connect tools on this computer" />
+      <button className="tlink back-settings" onClick={() => ui.go('settings')}>
+        <ChevronLeft />
+        Back to settings
+      </button>
+      <Heading title={pages.bot[0]} sub="Connect Grok Bot and MCP clients on this computer" />
       <div className="connector">
         <span className="tile">
           <PlugZap />
@@ -609,7 +771,7 @@ export function Bot({ ui }: { ui: UI }) {
           </button>
           <CopyButton k="helper">Copy test command</CopyButton>
         </div>
-        {result && settings.connector && <p role="status">{result}</p>}
+        <div role="status">{settings.connector && result}</div>
         <details>
           <summary>Preview instructions</summary>
           <pre>{ui.setup.prompt}</pre>

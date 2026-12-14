@@ -6,6 +6,7 @@ export type BackupJob =
   | { kind: 'csv-read' | 'csv-write'; file: string }
   | { kind: 'csv-commit' | 'csv-cancel' }
   | { kind: 'automatic' | 'close' | 'list' | 'create' | 'folder' }
+  | { kind: 'delete'; file: string }
   | { kind: 'preview' | 'external'; file: string; revision: number }
   | { kind: 'restore'; token: string; resume: boolean; revision: number };
 export type Request = { id: number; job: BackupJob };
@@ -15,11 +16,14 @@ export class BackupClient {
   private worker?: Worker;
   private next = 0;
   private pending = new Map<number, (r: BackupReply) => void>();
-  constructor(private dir: string) {
+  constructor(
+    private dir: string,
+    private workerPath = join(__dirname, 'backup-worker.cjs'),
+  ) {
     this.folder = join(dir, 'Backups');
   }
   private launch() {
-    const worker = new Worker(join(__dirname, 'backup-worker.cjs'), { workerData: this.dir });
+    const worker = new Worker(this.workerPath, { workerData: this.dir });
     this.worker = worker;
     worker.on('message', ({ id, reply }: Response) => {
       this.pending.get(id)?.(reply);
@@ -34,6 +38,9 @@ export class BackupClient {
       this.pending.clear();
     });
     return worker;
+  }
+  async terminate() {
+    if (this.worker) await this.worker.terminate();
   }
   run(job: BackupJob): Promise<BackupReply> {
     const worker = this.worker ?? this.launch();

@@ -21,7 +21,7 @@ assert.equal(await digest(setup), expected);
 const root = join(process.env.LOCALAPPDATA, 'Programs', 'Tandem Time Tracker');
 const exe = join(root, 'App', 'Tandem.exe'),
   uninstall = join(root, 'App', 'Uninstall Tandem.exe');
-const home = join(process.env.APPDATA, 'Tandem Time Tracker');
+const home = join(process.env.LOCALAPPDATA, 'Tandem Time Tracker');
 const registry = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TandemTimeTracker';
 const shell = (script) =>
   execFileSync(
@@ -34,7 +34,7 @@ const shortcuts = ['DesktopDirectory', 'Programs'].map((n) =>
 );
 const keyExists = () => shell("Test-Path -LiteralPath '" + registry + "'") === 'True';
 assert.equal(keyExists(), false);
-for (const path of [home, root, ...shortcuts])
+for (const path of [home, join(process.env.APPDATA, 'Tandem Time Tracker'), root, ...shortcuts])
   assert.ok(!existsSync(path), 'Refusing to touch existing ' + path);
 const run = (file, args) => execFileSync(file, args, { timeout: 120000, stdio: 'inherit' });
 const version = JSON.parse(await readFile('package.json', 'utf8')).version;
@@ -45,10 +45,13 @@ async function verify() {
     shell(
       "Get-ItemProperty -LiteralPath '" +
         registry +
-        "' | Select-Object DisplayVersion,UninstallString | ConvertTo-Json",
+        "' | Select-Object DisplayVersion,UninstallString,URLInfoAbout,EstimatedSize,Publisher | ConvertTo-Json",
     ),
   );
   assert.equal(meta.DisplayVersion, version);
+  assert.equal(meta.Publisher, 'Tandem');
+  assert.equal(meta.URLInfoAbout, 'https://github.com/trytandem/tandem');
+  assert.ok(meta.EstimatedSize > 100000);
   assert.equal(meta.UninstallString, '"' + uninstall + '"');
   for (const path of shortcuts) {
     assert.ok(existsSync(path));

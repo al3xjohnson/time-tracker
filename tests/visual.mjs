@@ -38,6 +38,17 @@ try {
     const path = join(actual, name + '.png'),
       reference = join(baselines, name + '.png');
     await page.mouse.move(1, 1);
+    if (await page.locator('dialog[open]').count()) {
+      // Make keyboard focus deterministic even if another window was active.
+      await page.bringToFront();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      assert.ok(
+        await page
+          .locator('dialog[open] [data-initial]')
+          .evaluate((el) => el === document.activeElement && el.matches(':focus-visible')),
+      );
+    }
     await page.evaluate(async () => {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -102,8 +113,21 @@ try {
   await page.getByRole('dialog').waitFor();
   await capture('overlap');
   await click(page, 'Cancel');
-  await click(page, 'Day view');
+  await click(page, 'Time entries');
+  await click(page, 'Timeline');
   await capture('timeline');
+  for (const width of [404, 680, 900, 1024]) {
+    await page.setViewportSize({ width, height: 710 });
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const labels = [...document.querySelectorAll('.axis span,.needle span')]
+        .map((el) => el.getBoundingClientRect())
+        .sort((a, b) => a.left - b.left);
+      if (!labels.length || labels.some((r, i) => i > 0 && labels[i - 1].right > r.left))
+        throw Error('Overlapping timeline hours');
+    });
+  }
   await click(page, 'Reports');
   await capture('reports');
   await click(page, 'Settings');

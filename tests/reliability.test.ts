@@ -47,10 +47,9 @@ test('committed timer updates match SQLite on parallel starts, switches and week
 for (const phase of ['timer', 'backup', 'restore']) {
   test('forced shutdown during ' + phase + ' preserves the last commit and usable backups', (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'tandem-crash-'));
-    let reopened: Tracker | undefined;
+    const connections: Tracker[] = [];
     t.after(() => {
-      // Windows holds the SQLite files open until the connection is closed.
-      reopened?.close();
+      for (const db of connections) db.close();
       rmSync(dir, { recursive: true, force: true, maxRetries: 4 });
     });
     const file = join(dir, 'tandem.sqlite');
@@ -60,7 +59,7 @@ for (const phase of ['timer', 'backup', 'restore']) {
     const saved = b.create('manual');
     const before = store.apply({ ...project, name: 'Second' });
     store.close();
-    const child = spawnSync(process.execPath, ['--import', 'tsx', 'tests/crash-child.cjs', dir, phase], {
+    const child = spawnSync(process.execPath, ['--import', 'tsx', 'tests/crash-child.mjs', dir, phase], {
       encoding: 'utf8',
       timeout: 10000,
     });
@@ -68,7 +67,7 @@ for (const phase of ['timer', 'backup', 'restore']) {
     assert.notEqual(child.status, 0, child.stderr);
     assert.equal(readFileSync(join(dir, 'boundary'), 'utf8'), phase);
     const db = new Tracker(file);
-    reopened = db;
+    connections.push(db);
     const backups = new Backups(dir, db);
     if (phase === 'timer') {
       assert.equal(db.snapshot().entries.length, 1);

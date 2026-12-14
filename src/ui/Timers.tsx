@@ -1,4 +1,4 @@
-import { ArrowUpRight, Maximize2, ChevronDown, Plus, Timer, PictureInPicture2 } from 'lucide-react';
+import { Pencil, ArrowUpRight, Maximize2, ChevronDown, Plus, Timer, PictureInPicture2 } from 'lucide-react';
 import { dayStart, ordered, summary } from '../model';
 import {
   type UI,
@@ -21,7 +21,7 @@ import {
   dateLabel,
   duration,
   pages,
-  type Page,
+  destinations,
 } from './shared';
 export function Timers({ ui }: { ui: UI }) {
   const { state, now, open } = ui;
@@ -47,11 +47,20 @@ export function Timers({ ui }: { ui: UI }) {
         <Name
           p={p}
           sub={compact ? undefined : sub}
-          onClick={() => (compact ? api.show('projects') : open({ kind: 'project', project: p }))}
+          onClick={() => (compact ? api.show('edit:' + p.id) : open({ kind: 'project', project: p }))}
         />
         <div className="row">
+          {current && !compact && (
+            <button
+              className="iconbutton edit-live"
+              title={'Edit ' + p.name + ' time entry'}
+              onClick={() => open({ kind: 'session', entry: current, date: start })}
+            >
+              <Pencil />
+            </button>
+          )}
           {current && (
-            <span className="wave" aria-label="Running">
+            <span className="wave" aria-hidden="true">
               <i />
               <i />
               <i />
@@ -79,7 +88,7 @@ export function Timers({ ui }: { ui: UI }) {
             <button className="iconbutton" title="Open Tandem" onClick={() => api.show('timers')}>
               <Maximize2 />
             </button>
-            <button className="iconbutton" title="Hide" onClick={api.hide}>
+            <button className="iconbutton" title="Hide mini timer" onClick={() => api.hide()}>
               <ChevronDown />
             </button>
           </div>
@@ -102,8 +111,8 @@ export function Timers({ ui }: { ui: UI }) {
             </div>
           </div>
         </div>
-        <nav className="appnav">
-          {(['day', 'history', 'reports', 'projects', 'settings'] as Page[]).map((k) => {
+        <nav className="appnav" aria-label="Open in Tandem">
+          {destinations.map((k) => {
             const [label, I] = pages[k];
             return (
               <button className="navitem" key={k} onClick={() => api.show(k)}>
@@ -118,7 +127,7 @@ export function Timers({ ui }: { ui: UI }) {
   if (!rows.length)
     return (
       <>
-        <Heading title="Today" sub={dateLabel(start)} />
+        <Heading title={pages.timers[0]} sub={dateLabel(start)} />
         <div className="welcome">
           <div className="illustration" aria-hidden>
             <div />
@@ -157,7 +166,7 @@ export function Timers({ ui }: { ui: UI }) {
     );
   return (
     <>
-      <Heading title="Today" sub={dateLabel(start)}>
+      <Heading title={pages.timers[0]} sub={dateLabel(start)}>
         <NewProject ui={ui} />
       </Heading>
       <div className="toc">
