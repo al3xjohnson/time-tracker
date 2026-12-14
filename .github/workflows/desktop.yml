@@ -10,13 +10,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: clockstitch-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: clockstitch-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  # Re-running an older commit must not interrupt the current push.
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.run_attempt == '1' }}
 
 jobs:
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    outputs:
+      release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -38,6 +41,15 @@ jobs:
         with:
           node-version: '24.6.0'
           cache: npm
+      - name: Check whether this push has a new release version
+        id: version
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" |
+            node scripts/installer-plan.mjs >> "$GITHUB_OUTPUT"
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm run format:check
@@ -100,6 +112,8 @@ jobs:
 
   build:
     needs: quality
+    # Only skip a confirmed non-release push. PRs and manual runs always test installers.
+    if: github.event_name != 'push' || needs.quality.outputs.release != 'false'
     runs-on: macos-15
     timeout-minutes: 30
     steps:

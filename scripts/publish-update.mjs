@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { checkBuild, isNewVersion, latestBuildId } from './release-policy.mjs';
+import { checkBuild, isNewVersion, latestBuildId, requireAttestationJob } from './release-policy.mjs';
 import { releaseChanges } from './release-notes.mjs';
 
 // Never pass signing material to git or gh, or write the environment key to disk.
@@ -66,6 +66,7 @@ function checkTarget() {
   }
 }
 checkTarget();
+requireAttestationJob(api('actions/runs/' + id + '/jobs?per_page=100').jobs);
 const changes = releaseChanges(run('git', 'show', head + ':CHANGELOG.md'), version);
 if (flag === '--check') {
   summary(

@@ -36,12 +36,14 @@ Check the [workflow runs](https://github.com/clockstitch/clockstitch/actions/wor
 2. After **Clockstitch desktop** passes on `main`, open [Publish Clockstitch](https://github.com/clockstitch/clockstitch/actions/workflows/publish.yml). Only a version newer than every stable `vX.Y.Z` tag requests approval. Check the proposed version, tested commit, workflow and publishing scripts before approving.
 3. Choose **Review deployments**, select **release**, then **Approve and deploy**. Approve while both installer artifacts are available. The publisher rechecks the tested push, current head and tags, verifies the two downloads and signs the update. Check all five files on the resulting release.
 
-To start from GitHub, open **Actions → Publish Clockstitch → Run workflow** and keep the branch on **main**. Wait for the desktop push build for the latest commit to pass. No run ID is needed.
+A push to `main` with an already tagged or superseded version runs quality and visual checks only. To exercise both installers without a version bump, trigger **Actions → Clockstitch desktop → Run workflow**. These manual test builds cannot publish.
 
-- **Verify only** is the default. It checks the changelog, downloads the tested installers and verifies their checksums and GitHub build provenance. It works for an already tagged version. It has read-only access and no signing secret.
+To start from GitHub, open **Actions → Publish Clockstitch → Run workflow** and keep the branch on **main**. Wait for the latest desktop push to pass, including the **attest** job. No run ID is needed.
+
+- **Verify only** is the default. It uses read-only access and no signing secret to check the changelog, download the tested installers and verify their checksums and GitHub build provenance. It can verify an already tagged version while its full push build is still current and the artifacts are available. A push that skipped installers has nothing to verify.
 - **Publish** requests your approval for a new version. Review the run summary for a link to the tested build or the reason no release was requested. If a deployment is already waiting, approve that run directly. The publisher checks the version again before creating a tag.
 
-A newer push makes an old candidate ineligible. Use the new successful run. If the installers have expired, rerun the full desktop **push** run for the current commit. Pull requests and manually dispatched desktop builds cannot publish. If publication fails, check for a partial draft or existing tag before retrying. Never overwrite an existing release.
+A newer push makes an old candidate ineligible. Use the new successful run. If the installers have expired and the version is still new, rerun the full desktop **push** run for the current commit. Pull requests and manually dispatched desktop builds cannot publish. If publication fails, check for a partial draft or existing tag before retrying. Never overwrite an existing release.
 
 Maintain the `release` environment with only the `main` branch allowed, the release owner as required reviewer and administrator bypass disabled. Allow self-review so the owner can approve their own merge. Store the PEM as the environment secret `CLOCKSTITCH_UPDATE_PRIVATE_KEY`. For an encrypted PEM, also set `CLOCKSTITCH_PUBLISH_PASSPHRASE`. Keep a secure offline recovery copy. Only the approved publisher step receives those values. It runs without installing dependencies or writing a key file. This signs the update manifest. Windows and Apple signing remain separate.
 
