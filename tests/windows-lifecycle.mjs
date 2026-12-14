@@ -1,26 +1,31 @@
 // Run against a disposable Windows profile only. The installer writes real
 // per-user shortcuts and registry values and the test refuses existing installs.
 import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { readFile, readdir, rename } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { openDesktop, getState, click, captureFailure } from './desktop-fixture.mjs';
+import {
+  requireLifecycleToken,
+  runVerifiedUninstall,
+  writeOwnershipState,
+} from './windows-lifecycle-ownership.mjs';
 import { digest } from '../scripts/runtime.mjs';
 
 const keepInstalled = process.argv.includes('--keep-installed');
 const uninstallOnly = process.argv.includes('--uninstall-only');
 const stateFile = resolve('.cache/windows-lifecycle-state.json');
 const exeMarker = resolve('.cache/installed-windows-exe');
-const tokenMarker = resolve('.cache/installed-windows-token');
 
 if (
   process.platform !== 'win32' ||
   (process.env.RUNNER_ENVIRONMENT !== 'github-hosted' && !process.argv.includes('--disposable-profile'))
 )
   throw Error('Use a disposable Windows profile with --disposable-profile.');
+// Require a caller-supplied per-run token before installing or removing split lifecycle phases.
+const lifecycleToken = keepInstalled || uninstallOnly ? requireLifecycleToken(process.env) : '';
 const setup = resolve('release/Clockstitch-Setup.exe');
 if (process.env.RUNNER_ARCH) assert.equal(process.arch, process.env.RUNNER_ARCH.toLowerCase());
 const name = 'Clockstitch Time Tracker';
@@ -59,52 +64,17 @@ async function verifyData(copies) {
 }
 
 if (uninstallOnly) {
-  assert.ok(existsSync(stateFile), 'Missing Windows lifecycle ownership marker: ' + stateFile);
-  const state = JSON.parse(await readFile(stateFile, 'utf8'));
-  const expectedToken = process.env.GITHUB_ACTIONS
-    ? process.env.CLOCKSTITCH_LIFECYCLE_TOKEN || ''
-    : process.env.CLOCKSTITCH_LIFECYCLE_TOKEN ||
-      (existsSync(tokenMarker) ? (await readFile(tokenMarker, 'utf8')).trim() : '');
-  assert.ok(
-    typeof state.token === 'string' && state.token.length >= 16 && state.token === expectedToken,
-    'Refusing to uninstall: lifecycle run token is missing or does not match.',
-  );
-  if (process.env.GITHUB_RUN_ID) {
-    assert.equal(state.runId, process.env.GITHUB_RUN_ID, 'Lifecycle state belongs to a different CI run.');
-    assert.equal(
-      state.runAttempt,
-      process.env.GITHUB_RUN_ATTEMPT || '',
-      'Lifecycle state belongs to a different CI attempt.',
-    );
-  }
-  assert.equal(state.root, root, 'Lifecycle state install root mismatch.');
-  assert.equal(state.exe, exe, 'Lifecycle state executable path mismatch.');
-  assert.equal(state.uninstall, uninstall, 'Lifecycle state uninstaller path mismatch.');
-  assert.equal(state.home, home, 'Lifecycle state profile path mismatch.');
-  const installIdFile = join(root, 'App', 'clockstitch-install.id');
-  assert.ok(
-    existsSync(exe) && existsSync(uninstall) && existsSync(installIdFile),
-    'Installed app files missing before verified uninstall.',
-  );
-  assert.equal(
-    (await readFile(installIdFile, 'utf8')).trim(),
-    state.installId,
-    'Installed app identity does not match the version installed by this run.',
-  );
-  assert.equal(
-    await digest(uninstall),
-    state.uninstallerSha256,
-    'Uninstaller digest does not match the installation created by this run.',
-  );
-  assert.equal(
-    await digest(exe),
-    state.exeSha256,
-    'Executable digest does not match the installation created by this run.',
-  );
-  const copies = new Map(Object.entries(state.backups));
-  await remove();
-  await verifyData(copies);
-  await Promise.all([stateFile, exeMarker, tokenMarker].map((marker) => rm(marker, { force: true })));
+  await runVerifiedUninstall({
+    stateFile,
+    exeMarker,
+    env: process.env,
+    root,
+    exe,
+    uninstall,
+    home,
+    remove,
+    verifyData,
+  });
   console.log('Windows removal passed and preserved local database and backup hashes.');
   process.exit(0);
 }
@@ -223,25 +193,17 @@ await reopen();
 await verifyData(copies);
 console.log('Reinstalled and verified shortcuts, uninstall registration, timer and backup hashes.');
 if (keepInstalled) {
-  const token = process.env.CLOCKSTITCH_LIFECYCLE_TOKEN || randomBytes(16).toString('hex');
-  const installId = (await readFile(join(root, 'App', 'clockstitch-install.id'), 'utf8')).trim();
-  const state = {
-    token,
-    runId: process.env.GITHUB_RUN_ID || '',
-    runAttempt: process.env.GITHUB_RUN_ATTEMPT || '',
+  await writeOwnershipState({
+    stateFile,
+    exeMarker,
+    token: lifecycleToken,
+    env: process.env,
     root,
     exe,
     uninstall,
     home,
-    installId,
-    exeSha256: await digest(exe),
-    uninstallerSha256: await digest(uninstall),
-    backups: Object.fromEntries(copies),
-  };
-  await mkdir(resolve('.cache'), { recursive: true });
-  await writeFile(stateFile, JSON.stringify(state) + '\n');
-  await writeFile(exeMarker, exe + '\n');
-  await writeFile(tokenMarker, token + '\n');
+    backups: copies,
+  });
   process.exit(0);
 }
 for (const [test, args] of [
