@@ -37,6 +37,7 @@ import {
   dayStart,
   weekStart,
   addDays,
+  nextMinuteDelay,
   summary,
 } from '../model';
 declare global {
@@ -109,12 +110,17 @@ export const style = (color: number) =>
   ({ '--light': colors[color][1], '--dark': colors[color][2] }) as CSSProperties;
 import { duration, span, local } from '../time-format';
 export { duration, span, local } from '../time-format';
-const clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-const preciseClock = new Intl.DateTimeFormat(undefined, {
-  hour: 'numeric',
-  minute: '2-digit',
-  second: '2-digit',
-});
+const clockOptions = { hour: 'numeric', minute: '2-digit' } as const;
+let clockFormat = new Intl.DateTimeFormat(undefined, clockOptions);
+let preciseClock = new Intl.DateTimeFormat(undefined, { ...clockOptions, second: '2-digit' });
+function refreshClockFormats() {
+  const next = new Intl.DateTimeFormat(undefined, clockOptions);
+  const { timeZone, hourCycle, locale } = next.resolvedOptions();
+  const old = clockFormat.resolvedOptions();
+  if (timeZone === old.timeZone && hourCycle === old.hourCycle && locale === old.locale) return;
+  clockFormat = next;
+  preciseClock = new Intl.DateTimeFormat(undefined, { ...clockOptions, second: '2-digit' });
+}
 export const clock = (ms: number, seconds = false) => (seconds ? preciseClock : clockFormat).format(ms);
 export const dateLabel = (t: number, short = false) =>
   new Date(t).toLocaleDateString(undefined, {
@@ -453,7 +459,7 @@ export function Strip({ ui, data }: { ui: UI; data: ReturnType<typeof summary> }
         return amount ? (
           <div
             key={p.id}
-            title={p.name + ' · ' + duration(amount)}
+            title={p.name + ' · ' + duration(amount, ui.state.settings.seconds)}
             className="project slice"
             style={{ ...style(p.color), flex: amount }}
           />
@@ -462,26 +468,37 @@ export function Strip({ ui, data }: { ui: UI; data: ReturnType<typeof summary> }
     </div>
   );
 }
-export function useClock(live: boolean) {
+export function useClock(state: State, visible: boolean, weekly: boolean) {
   const [, setTime] = useState(0);
+  const active = visible && running(state).length > 0;
+  const seconds = !!state.pending || (active && state.settings.seconds);
+  const entries = active && !seconds ? state.entries : null;
+  const { sundayStart } = state.settings;
   useEffect(() => {
-    const tick = () => setTime(Date.now());
     let timer: ReturnType<typeof setTimeout>;
-    function visibility() {
+    function tick() {
       clearTimeout(timer);
-      if (!document.hidden) {
-        tick();
-        timer = setTimeout(visibility, live ? 1000 - (Date.now() % 1000) : 60000 - (Date.now() % 60000));
-      }
+      if (document.hidden) return;
+      const now = Date.now();
+      setTime(now);
+      const period = seconds ? 1000 : 60000;
+      const delay = entries
+        ? nextMinuteDelay(entries, weekly ? weekStart(now, sundayStart) : dayStart(now), now)
+        : period - (now % period);
+      timer = setTimeout(tick, delay);
     }
-    visibility();
-    document.addEventListener('visibilitychange', visibility);
-    window.addEventListener('focus', tick);
+    function focus() {
+      refreshClockFormats();
+      tick();
+    }
+    tick();
+    document.addEventListener('visibilitychange', tick);
+    window.addEventListener('focus', focus);
     return () => {
       clearTimeout(timer);
-      document.removeEventListener('visibilitychange', visibility);
-      window.removeEventListener('focus', tick);
+      document.removeEventListener('visibilitychange', tick);
+      window.removeEventListener('focus', focus);
     };
-  }, [live]);
+  }, [entries, seconds, weekly, sundayStart]);
   return Date.now();
 }

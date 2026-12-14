@@ -39,7 +39,7 @@ import { Tracker } from './store';
 import { Service } from './service';
 import { LocalBridge } from './bridge';
 import { BackupClient } from './backup-client';
-import { Updates } from './updates';
+import { Updates, releases } from './updates';
 import { publicKeys } from './update-key.json';
 import { isDamagedDatabase, recoverDatabase } from './recovery';
 import type { Entry, State, StateUpdate, Setup, BackupTask, BackupReply, TransferResult } from './model';
@@ -660,6 +660,15 @@ function enableUpdates() {
     trusted(e);
     if (e.sender !== main.webContents) throw Error('Use the main window.');
     if (op === 'status') return updates.status();
+    if (op === 'releases' && updates.status().manualDownload) {
+      // Only open the built-in release page, never a renderer or manifest URL.
+      try {
+        await shell.openExternal(releases);
+      } catch {
+        dialog.showErrorBox('Could not open GitHub Releases', 'Visit ' + releases);
+      }
+      return updates.status();
+    }
     if (op !== 'check' && op !== 'install') throw Error('Unknown update operation.');
     if (op === 'install') {
       if (!updates.status().latest) return updates.status();
@@ -958,13 +967,10 @@ app.on('before-quit', (event) => {
   void Promise.race([
     backups.run({ kind: 'close' }).catch((e) => console.error(e)),
     new Promise<void>((resolve) => {
-      timer = setTimeout(
-        () => {
-          void backups.terminate();
-          resolve();
-        },
-        process.platform === 'win32' ? 8000 : 3000,
-      );
+      timer = setTimeout(() => {
+        void backups.terminate();
+        resolve();
+      }, 8000);
     }),
   ]).finally(() => {
     clearTimeout(timer);

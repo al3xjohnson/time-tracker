@@ -430,6 +430,8 @@ test('Update proofs bind both dates to the exact payload and a trusted key, incl
   }
   fields = good;
   assert.equal((await updates.run('check')).stage, 'available');
+  fields = validity(payload, key, now - 86400001);
+  assert.equal((await updates.run('check')).stage, 'available');
   now = good.expires;
   assert.match((await updates.run('install')).error!, /expired/);
   assert.equal(updates.status().latest, undefined);
@@ -494,7 +496,8 @@ test('a manifest expiring during download clears the offer and removes the insta
   });
   assert.equal((await updates.run('check')).stage, 'available');
   const result = await updates.run('install');
-  assert.match(result.error!, /Update information expired/);
+  assert.match(result.error!, /Update information expired.*GitHub Releases/);
+  assert.equal(result.manualDownload, true);
   assert.equal(result.latest, undefined);
   assert.deepEqual(readdirSync(dir), []);
 });
@@ -516,9 +519,13 @@ test('A quiet release cycle does not invalidate an authenticated current version
       download: async (_url, _limit, consume) =>
         consume(Buffer.from(JSON.stringify({ payload, signature, ...fields }))),
     });
-    assert.equal((await updates.run('check')).stage, current === '0.4.0' ? 'error' : 'current');
+    const status = await updates.run('check');
+    assert.equal(status.stage, current === '0.4.0' ? 'error' : 'current');
+    assert.equal(!!status.manualDownload, current === '0.4.0');
+    if (status.manualDownload) assert.match(status.error!, /GitHub Releases/);
     assert.equal((await updates.run('install')).latest, undefined);
     fields = { ...dates, expires: dates.expires + 1 };
     assert.equal((await updates.run('check')).stage, 'error');
+    assert.equal(updates.status().manualDownload, undefined);
   }
 });

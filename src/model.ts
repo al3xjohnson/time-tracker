@@ -79,12 +79,13 @@ export type TransferResult = { counts?: TransferCounts; error?: string; canceled
 export type UpdateStatus = {
   current: string;
   latest?: string;
+  manualDownload?: boolean;
   error?: string;
   progress?: number;
   stage: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'opened' | 'error';
 };
 export type Bridge = {
-  updates: (op: 'status' | 'check' | 'install') => Promise<UpdateStatus>;
+  updates: (op: 'status' | 'check' | 'install' | 'releases') => Promise<UpdateStatus>;
   onUpdate: (listener: (status: UpdateStatus) => void) => () => void;
   transfer: (op: 'import' | 'export') => Promise<TransferResult>;
   get: () => Promise<State>;
@@ -204,4 +205,27 @@ export function summary(entries: Entry[], from: number, to: number, now: number)
     counts.set(e.projectId, (counts.get(e.projectId) ?? 0) + 1);
   }
   return { total, elapsed, totals, counts };
+}
+
+// Wall time, individual timers and cumulative totals can roll over at different moments.
+// Each project has at most one running entry. Concurrent project hours advance faster.
+export function nextMinuteDelay(entries: Entry[], from: number, now: number) {
+  const untilMinute = (value: number, rate = 1) => Math.ceil((60000 - (value % 60000)) / rate);
+  const data = summary(entries, from, now, now);
+  let delay = untilMinute(now);
+  let count = 0;
+  for (const e of entries) {
+    if (e.end !== null) continue;
+    const start = Math.max(e.start, from);
+    if (start >= now) {
+      // Let a new timer contribute to the summary as soon as it has positive duration.
+      delay = Math.min(delay, start - now + 1);
+      continue;
+    }
+    count++;
+    delay = Math.min(delay, untilMinute(now - start), untilMinute(data.totals.get(e.projectId) ?? 0));
+  }
+  if (count) delay = Math.min(delay, untilMinute(data.elapsed), untilMinute(data.total, count));
+  if (count > 1) delay = Math.min(delay, untilMinute(data.total - data.elapsed, count - 1));
+  return delay;
 }

@@ -554,19 +554,27 @@ export function Settings({ ui }: { ui: UI }) {
                   : 'Checks GitHub for updates automatically. No time entries are sent.')
           }
         >
-          <button
-            className={update.latest ? 'primary' : 'outline'}
-            disabled={pending}
-            onClick={() => void api.updates(update.latest ? 'install' : 'check')}
-          >
-            {update.stage === 'checking'
-              ? 'Checking…'
-              : update.stage === 'downloading'
-                ? 'Downloading…' + (update.progress === undefined ? '' : ' ' + update.progress + '%')
-                : update.latest
-                  ? 'Install update'
-                  : 'Check for updates'}
-          </button>
+          <div className="update-actions">
+            {update.manualDownload && (
+              <button className="outline" onClick={() => void api.updates('releases')}>
+                Open releases
+                <ArrowUpRight />
+              </button>
+            )}
+            <button
+              className={update.latest ? 'primary' : 'outline'}
+              disabled={pending}
+              onClick={() => void api.updates(update.latest ? 'install' : 'check')}
+            >
+              {update.stage === 'checking'
+                ? 'Checking…'
+                : update.stage === 'downloading'
+                  ? 'Downloading…' + (update.progress === undefined ? '' : ' ' + update.progress + '%')
+                  : update.latest
+                    ? 'Install update'
+                    : 'Check for updates'}
+            </button>
+          </div>
         </Setting>
       )}
       <Setting label="Local backups" sub="Save a copy or restore a backup from this computer or a file.">

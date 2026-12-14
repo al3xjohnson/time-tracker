@@ -124,7 +124,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     (!past ||
       (page === 'reports' && weekly && weekStart(past, sundayStart) === weekStart(Date.now(), sundayStart)) ||
       page === 'projects');
-  const now = useClock(!!state.pending || (visibleClock && running(state).length > 0)),
+  const now = useClock(state, visibleClock, page === 'reports' && weekly),
     today = dayStart(now);
   const date = past ?? today;
   const week = weekStart(date, sundayStart);

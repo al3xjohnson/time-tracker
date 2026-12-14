@@ -234,6 +234,39 @@ try {
   await go('Back to Settings');
   assert.equal((await calls()).filter((c) => c.startsWith('copied ')).length, 3);
   assert.ok((await calls()).includes('opened Backups'));
+  const expired = issued - 86400000;
+  const pastManifest = JSON.stringify({
+    payload,
+    signature: signed(payload),
+    issued: expired - 86400000,
+    expires: expired,
+    proof: signed(JSON.stringify([payload, expired - 86400000, expired])),
+  });
+  await app.evaluate(({ shell }, manifest) => {
+    globalThis.validFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(manifest);
+    shell.openExternal = async (url) => globalThis.calls.push('release page ' + url);
+  }, pastManifest);
+  await go('Check for updates');
+  await p.getByText(/expired.*GitHub Releases/).waitFor();
+  assert.equal(await p.getByRole('button', { name: 'Install update' }).count(), 0);
+  const size = await p.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  await p.setViewportSize({ width: 680, height: 520 });
+  await audit('Expired update');
+  const updateRow = p.locator('.setting').filter({ hasText: 'Update information expired' });
+  assert.ok(
+    await updateRow.evaluate((el) => {
+      const text = el.querySelector('.stack').getBoundingClientRect();
+      const actions = el.querySelector('.update-actions').getBoundingClientRect();
+      return text.right <= actions.left && actions.right <= innerWidth && el.scrollWidth <= el.clientWidth;
+    }),
+  );
+  await go('Open releases');
+  await p.setViewportSize(size);
+  assert.ok((await calls()).includes('release page https://github.com/clockstitch/clockstitch/releases'));
+  await app.evaluate(() => {
+    globalThis.fetch = globalThis.validFetch;
+  });
   await go('Check for updates');
   await p.locator('.update-badge').waitFor();
   await go('Install update');

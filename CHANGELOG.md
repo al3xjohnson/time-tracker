@@ -20,13 +20,13 @@ Track several projects at once on Windows or Mac. Clockstitch keeps your time en
 - Choose System, Light or Dark in Settings. The main window and mini timer share one logo and consistent Start and Stop colors.
 - Restore window position and size, launch hidden at login when enabled, and review running timers after a long lock or sleep.
 - Use clearer keyboard focus, zoom commands, improved contrast and local time formats. The project list adapts to narrow windows.
-- The mini timer loads on first use. Windows Setup offers an optional desktop shortcut and remembers when you remove it.
-- Clockstitch waits for you to unlock the computer before asking about time tracked during sleep. Windows gives pending backups up to eight seconds to finish on exit.
+- The mini timer loads on first use. When seconds are hidden, the clock refreshes as minute totals change. Windows Setup offers an optional desktop shortcut and remembers when you remove it.
+- Clockstitch waits for you to unlock the computer before asking about time tracked during sleep. Pending backups get up to eight seconds to finish on exit.
 
 ### Data and updates
 
 - Preview a backup before restoring. Delete individual manual and safety copies with confirmation. Automatic copies follow retention rules.
 - CSV preserves entries that started and stopped in the same millisecond. Import skips matching running timers and records other exported timers as finished entries. Restore and CSV import keep safety copies. Invalid backup contents, incompatible databases and invalid CSV records are rejected before replacement.
 - Choose **Settings → Open data folder** to find your files. Clockstitch stores your data in SQLite under Local App Data on Windows and Application Support on macOS.
-- If your version is current, update checks keep working after the signed download window closes. An expired download prompts you to check again. Follow installer download progress in Settings. Slow downloads can continue while data is arriving. Future update notices require a signed validity period, and platform-specific installer hashes are verified.
+- If your version is current, update checks keep working after the signed download window closes. If a newer offer has expired, choose **Open releases** to get the installer from GitHub. Follow installer download progress in Settings. Slow downloads can continue while data is arriving. Future update notices require a signed validity period, and platform-specific installer hashes are verified.
 - Local connector requests expire even after sleep. Changes and CSV transfers require approval. Integration setup lives in **Settings → Integrations**.

@@ -622,6 +622,11 @@
   .setting .stack {
     max-width: 430px;
   }
+  .setting .update-actions {
+    display: grid;
+    flex: none;
+    gap: 8px;
+  }
   .setting > .row {
     flex-shrink: 0;
   }

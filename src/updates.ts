@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { UpdateStatus } from './model';
 
-const releases = 'https://github.com/clockstitch/clockstitch/releases';
+export const releases = 'https://github.com/clockstitch/clockstitch/releases';
+const expiredMessage = 'Update information expired. Download the latest installer from GitHub Releases.';
 const agent =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
@@ -107,6 +108,7 @@ export class Updates {
       latest: this.release?.version,
       stage,
       ...(error ? { error } : {}),
+      ...(error?.startsWith(expiredMessage) && !this.release ? { manualDownload: true } : {}),
       ...(progress !== undefined ? { progress } : {}),
     };
     this.options.change(this.state);
@@ -134,8 +136,13 @@ export class Updates {
         const now = clock();
         const next = readManifest(Buffer.concat(chunks), publicKeys, now);
         // An authenticated, already installed version cannot trigger a download.
-        if (next.expires <= now && newer(next.version, current))
-          return this.send('error', 'Update information expired. Check for updates again.');
+        if (next.expires <= now && newer(next.version, current)) {
+          // A replayed stale response must not displace a valid cached offer.
+          if (this.release && this.release.expires > now && !newer(next.version, this.release.version))
+            return this.send('available');
+          this.release = undefined;
+          return this.send('error', expiredMessage);
+        }
         if (
           !this.release ||
           newer(next.version, this.release.version) ||
@@ -155,7 +162,7 @@ export class Updates {
     if (!release) return this.state;
     if (release.expires <= clock()) {
       this.release = undefined;
-      return this.send('error', 'Update information expired. Check for updates again.');
+      return this.send('error', expiredMessage);
     }
     this.send('downloading', undefined, 0);
     let dir: string | undefined;
@@ -192,7 +199,7 @@ export class Updates {
         throw Error('Checksum mismatch');
       if (release.expires <= clock()) {
         this.release = undefined;
-        throw Error('Update information expired. Check for updates again.');
+        throw Error(expiredMessage);
       }
       await install(path);
       return this.send('opened');
