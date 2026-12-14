@@ -127,7 +127,7 @@ export class Backups {
     checksum: string;
     file: string;
     modified: number;
-    projects: Data['projects'];
+    data?: Data;
   };
   private selection?: { preview: RestorePreview; file: string; checksum: string };
   constructor(
@@ -246,11 +246,7 @@ export class Backups {
         const stat = lstatSync(join(this.folder, this.last.file), { throwIfNoEntry: false });
         if (!stat?.isFile() || stat.mtimeMs !== this.last.modified) this.last = undefined;
       }
-      if (
-        this.last?.projects === data.projects &&
-        (!active || now - this.last.created < hour) &&
-        !this.warning
-      )
+      if (this.last?.data === data && (!active || now - this.last.created < hour) && !this.warning)
         return false;
       if (!this.last) {
         const latest = this.list().find((i) => i.kind === 'auto');
@@ -263,7 +259,6 @@ export class Backups {
                 checksum: backup.checksum,
                 file: latest.file,
                 modified: lstatSync(join(this.folder, latest.file)).mtimeMs,
-                projects: backup.data.projects,
               };
           } catch {
             /* Start a new chain if the last file is damaged. */
@@ -276,7 +271,7 @@ export class Backups {
         this.last.checksum ===
           fingerprint(data.since === undefined ? data : this.store.snapshot(), this.last.created, 'auto')
       ) {
-        this.last.projects = data.projects;
+        this.last.data = data;
         if (this.warning) {
           this.finishAutomatic();
           return true;
@@ -287,7 +282,7 @@ export class Backups {
       this.last = {
         ...saved,
         modified: lstatSync(join(this.folder, saved.file)).mtimeMs,
-        projects: data.projects,
+        data,
       };
       return true;
     } catch {

@@ -5,9 +5,12 @@ import { mkdir, copyFile, writeFile } from 'node:fs/promises';
 import { tempHome, clean, click } from './desktop-fixture.mjs';
 import assert from 'node:assert/strict';
 const update = process.argv.includes('--update');
-if (update && process.env.CI) throw Error('Baseline updates are local only.');
-const baselines = resolve('tests/baselines'),
+const hosted = process.argv.includes('--macos-15-runner');
+if (update && (process.env.CI || hosted)) throw Error('Baseline updates are local only.');
+// Choose one reviewed image set before capture. Never fall back on a mismatch.
+const baselines = resolve('tests/baselines', hosted ? 'macos-15-runner' : '.'),
   actual = resolve('.cache/visual');
+console.log('Comparing against', baselines);
 await mkdir(actual, { recursive: true });
 if (update) await mkdir(baselines, { recursive: true });
 const now = new Date(2026, 6, 15, 14, 32, 15).getTime();

@@ -5,6 +5,8 @@ import {
   type Action,
   type Proposal,
   type Data,
+  type Entry,
+  mergeTimers,
   type Tool,
   ordered,
   dayStart,
@@ -26,7 +28,7 @@ export class Service {
   private data: Data;
   constructor(
     private store: Tracker,
-    private onChange: (s: State) => void,
+    private onChange: (s: State, changed?: Entry[]) => void,
     private timeout = 45000,
   ) {
     this.data = store.current();
@@ -51,9 +53,17 @@ export class Service {
       this.restoring = false;
     }
   }
-  private publish() {
+  private apply(action: Action) {
+    const changed = this.store.commit(action);
+    if (changed && this.data.since === this.store.currentSince()) {
+      this.data = { ...this.data, entries: mergeTimers(this.data.entries, changed) };
+      return changed;
+    }
+    this.data = this.store.current();
+  }
+  private publish(changed?: Entry[]) {
     this.revision++;
-    this.onChange(this.snapshot());
+    this.onChange(this.snapshot(), changed);
   }
   private cancel(message: string) {
     const current = this.pending;
@@ -71,6 +81,7 @@ export class Service {
     if (revision !== this.revision)
       throw Error('Timers or projects changed. Check the current list and try again.');
     const a = schema.parse(input);
+    let changed: Entry[] | undefined;
     if (a.kind === 'answer') {
       const p = this.pending;
       if (!p || p.request.id !== a.request) throw Error('Request is no longer active.');
@@ -82,20 +93,19 @@ export class Service {
       const { op, projectId: id } = p.request;
       const needsChoice = op === 'start' && this.data.entries.some((e) => e.end === null);
       if (needsChoice !== (a.decision !== 'allow')) throw Error('Choose a timer action.');
-      this.data = this.store.apply(
+      changed = this.apply(
         op === 'stop'
           ? { kind: 'stop', id }
           : { kind: 'start', id, mode: a.decision === 'allow' ? undefined : a.decision },
-        true,
       );
       this.pending = null;
       p.cleanup();
       p.resolve({ projectId: id, running: op === 'start', switched: a.decision === 'switch' });
     } else {
-      this.data = this.store.apply(a, true);
+      changed = this.apply(a);
       this.cancel('Tandem changed while approval was pending. Request again.');
     }
-    this.publish();
+    this.publish(changed);
   }
   async tool(source: Proposal['source'], input: Tool, signal: AbortSignal) {
     if (this.restoring) throw Error('Restore in progress. Try again shortly.');

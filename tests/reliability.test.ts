@@ -7,9 +7,43 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'n
 import { Tracker } from '../src/store';
 import { Service } from '../src/service';
 import { Backups, readBackup } from '../src/backups';
-import { addDays, weekStart, summary } from '../src/model';
+import { addDays, weekStart, summary, receiveUpdate, type Action, type StateUpdate } from '../src/model';
 
 const project = { kind: 'create', name: 'First', start: false, color: 2, icon: 1, pinned: true } as const;
+
+test('committed timer updates match SQLite on parallel starts, switches and week changes', (t) => {
+  let now = new Date(2026, 11, 10, 12).getTime();
+  const db = new Tracker(':memory:', () => now);
+  const updates: StateUpdate[] = [];
+  const service = new Service(db, (state, changed) => {
+    updates.push(changed ? { changed, pending: state.pending, revision: state.revision } : state);
+  });
+  t.after(() => service.close());
+  let view = service.snapshot();
+  const apply = (action: Action, rows?: number) => {
+    service.dispatch(view.revision, action);
+    const message = updates.at(-1)!;
+    assert.equal('changed' in message ? message.changed.length : undefined, rows);
+    const next = receiveUpdate(view, message);
+    assert.deepEqual(next, { ...db.current(), revision: view.revision + 1, pending: null });
+    view = next!;
+  };
+  for (const name of ['First', 'Second', 'Third']) apply({ ...project, name });
+  const before = view;
+  apply({ kind: 'start', id: 1 }, 1);
+  apply({ kind: 'start', id: 2, mode: 'parallel' }, 1);
+  assert.equal(receiveUpdate(before, updates.at(-1)!), undefined);
+  assert.equal(receiveUpdate(view, updates.at(-2)!), view);
+  apply({ kind: 'start', id: 3, mode: 'switch' }, 3);
+  apply({ kind: 'stop', id: 3 }, 1);
+  apply({ kind: 'stopAll' }, 0);
+  apply({ kind: 'start', id: 3 }, 1);
+  now = addDays(now, 21);
+  apply({ kind: 'stopAll' });
+  assert.equal(view.entries.length, 1);
+  assert.deepEqual(receiveUpdate(before, updates.at(-1)!), view);
+});
+
 for (const phase of ['timer', 'backup', 'restore']) {
   test('forced shutdown during ' + phase + ' preserves the last commit and usable backups', (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'tandem-crash-'));

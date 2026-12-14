@@ -24,8 +24,12 @@ try {
   await click(first.main, 'Create project');
   await first.main.getByRole('button', { name: 'Start Committed after backup' }).waitFor();
   const child = app.process();
+  // On Windows Playwright launches through cmd.exe. Killing that wrapper
+  // leaves Electron alive with the test profile locked.
+  const electronPid = await app.evaluate(() => process.pid);
+  assert.ok(Number.isSafeInteger(electronPid) && electronPid > 0 && electronPid !== process.pid);
   const exited = once(child, 'exit');
-  assert.equal(child.kill('SIGKILL'), true);
+  process.kill(electronPid, 'SIGKILL');
   await exited;
   app = undefined;
   const second = await openDesktop(home);

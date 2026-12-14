@@ -66,8 +66,6 @@ try {
   };
   console.log('Performance', JSON.stringify(results));
   assert.ok(rows < 1000, 'History must be loaded on demand');
-  assert.ok(results.clickP95Ms < 100, '95th percentile start/stop exceeded 100 ms');
-  assert.ok(results.clickMaxMs < 250, 'A start/stop took over 250 ms');
   const { samples: during, copy } = await page.evaluate(measure, true);
   assert.ok(!copy.error, copy.error);
   const saved = copy.status.items.find((i) => i.kind === 'manual');
@@ -79,8 +77,6 @@ try {
     check.close();
   }
   console.log('Concurrent backup click p95 (ms)', percentile(during, 0.95));
-  assert.ok(percentile(during, 0.95) < 100, 'Backup delayed start/stop');
-  assert.ok(percentile(during, 1) < 250, 'Backup stalled a timer action');
   await click(page, 'History');
   const t = new Date(base + 100 * 86400000);
   const date = [
@@ -113,6 +109,11 @@ try {
       ].join('\n'),
     );
   }
+  // Report both series before enforcing the limits so regressions stay visible.
+  assert.ok(results.clickP95Ms < 100, '95th percentile start/stop exceeded 100 ms');
+  assert.ok(results.clickMaxMs < 250, 'A start/stop took over 250 ms');
+  assert.ok(percentile(during, 0.95) < 100, 'Backup delayed start/stop');
+  assert.ok(percentile(during, 1) < 250, 'Backup stalled a timer action');
   assert.ok(past < 500, 'Loading a day took over 500 ms');
   await page.getByText('History 5000', { exact: true }).click();
   await page.getByLabel('Note (optional)').fill('Edited older entry');

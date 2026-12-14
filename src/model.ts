@@ -19,6 +19,22 @@ export type Proposal = {
   expires: number;
 };
 export type State = Data & { revision: number; pending: Proposal | null };
+export type StateUpdate = State | (Pick<State, 'revision' | 'pending'> & { changed: Entry[] });
+// The main process and both windows apply the same committed timer rows.
+export function mergeTimers(entries: Entry[], changed: Entry[]) {
+  if (!changed.length) return entries;
+  const ids = new Set(changed.map((e) => e.id));
+  return [...changed, ...entries.filter((e) => !ids.has(e.id))].sort(
+    (a, b) => b.start - a.start || b.id - a.id,
+  );
+}
+export function receiveUpdate(state: State, update: StateUpdate): State | undefined {
+  if (update.revision <= state.revision) return state;
+  if (!('changed' in update)) return update;
+  if (update.revision !== state.revision + 1) return undefined;
+  const { revision, pending, changed } = update;
+  return { ...state, revision, pending, entries: mergeTimers(state.entries, changed) };
+}
 export type Setup = { mcp: string; helper: string; prompt: string; path: string };
 export type BackupKind = 'auto' | 'manual' | 'safety';
 export type BackupItem = { file: string; created: number; kind: BackupKind; size: number };
@@ -49,7 +65,7 @@ export type Bridge = {
   backup: (task: BackupTask) => Promise<BackupReply>;
   onBackup: (listener: (status: BackupStatus) => void) => () => void;
   dispatch: (revision: number, action: Action) => Promise<{ error?: string }>;
-  subscribe: (listener: (snapshot: State) => void) => () => void;
+  subscribe: (listener: (update: StateUpdate) => void) => () => void;
   show: (view: string) => void;
   onShow: (listener: (view: string) => void) => () => void;
   copy: (key: 'mcp' | 'helper' | 'prompt') => Promise<void>;

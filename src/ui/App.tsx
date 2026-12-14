@@ -9,6 +9,8 @@ import {
   type Action,
   type Setup,
   type State,
+  type StateUpdate,
+  receiveUpdate,
   type Project,
   type StartAction,
 } from '../model';
@@ -138,11 +140,21 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [message, notify] = useState('');
   const busy = useRef(false);
   useEffect(() => {
-    const update = (s: State) => setState((old) => (s.revision > old.revision ? s : old));
+    let current = initial;
+    const update = (message: StateUpdate) => {
+      const next = receiveUpdate(current, message);
+      if (!next) {
+        // A window that missed an event needs a fresh snapshot before applying more changes.
+        void api.get().then(update);
+      } else if (next !== current) {
+        current = next;
+        setState(next);
+      }
+    };
     const off = api.subscribe(update);
     void api.get().then(update);
     return off;
-  }, []);
+  }, [initial]);
   useEffect(() => {
     // A connector asking for permission must not discard an unsaved form.
     setEditor((current) => {

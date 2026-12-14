@@ -23,7 +23,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run runtime
       - run: npm run build
-      - run: npm run test:visual
+      - run: npm run test:visual -- --macos-15-runner
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -122,12 +122,17 @@ jobs:
           path: release
       - run: npm ci --ignore-scripts
       - run: npm run check
-      - name: Install, replace and profile the actual disk-image app
+      - name: Verify the disk image and install Tandem
         run: |
           bash tests/mount-dmg.sh
           app="$(cat .cache/installed-mac-path)"
-          exe="$app/Contents/MacOS/Tandem"
-          node tests/desktop.mjs "$exe"
-          node tests/desktop-crash.mjs "$exe"
-          node --import tsx tests/performance.mjs "$exe"
-          node tests/mac-upgrade.mjs "$app" "$app"
+          echo "APP_BUNDLE=$app" >> "$GITHUB_ENV"
+          echo "APP_EXE=$app/Contents/MacOS/Tandem" >> "$GITHUB_ENV"
+      - name: Exercise timers, backups, restore and MCP
+        run: node tests/desktop.mjs "$APP_EXE"
+      - name: Recover after forced shutdown
+        run: node tests/desktop-crash.mjs "$APP_EXE"
+      - name: Measure the installed app against 100,000 sessions
+        run: node --import tsx tests/performance.mjs "$APP_EXE"
+      - name: Replace and reinstall the app
+        run: node tests/mac-upgrade.mjs "$APP_BUNDLE" "$APP_BUNDLE"

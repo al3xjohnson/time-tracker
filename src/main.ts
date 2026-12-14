@@ -22,7 +22,7 @@ import { Service } from './service';
 import { LocalBridge } from './bridge';
 import { BackupClient } from './backup-client';
 import { isDamagedDatabase, recoverDatabase } from './recovery';
-import type { State, Setup, BackupTask, BackupReply } from './model';
+import type { Entry, State, StateUpdate, Setup, BackupTask, BackupReply } from './model';
 
 const mac = process.platform === 'darwin';
 const dir = resolve(process.env.TANDEM_DATA_DIR || join(app.getPath('appData'), 'Tandem Time Tracker'));
@@ -188,7 +188,9 @@ function trayImage(count: number) {
   return image;
 }
 let previousCount = -1;
-function broadcast(state: State) {
+function broadcast(state: State, changed?: Entry[]) {
+  const update: StateUpdate = changed ? { revision: state.revision, pending: state.pending, changed } : state;
+  for (const w of [main, mini]) if (!w.isDestroyed()) w.webContents.send('state', update);
   bridge.sync(state.settings.connector);
   const n = state.entries.filter((e) => e.end === null).length;
   if (n !== previousCount) {
@@ -197,7 +199,6 @@ function broadcast(state: State) {
     if (mac) tray.setTitle(n ? ' ' + n : '');
     previousCount = n;
   }
-  for (const w of [main, mini]) if (!w.isDestroyed()) w.webContents.send('state', state);
   if (state.pending) showMain();
 }
 async function checkBackups() {

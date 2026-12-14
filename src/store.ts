@@ -51,7 +51,10 @@ export class Tracker {
     return Tracker.readData(this.db);
   }
   current(): Data {
-    return Tracker.readData(this.db, addDays(weekStart(this.clock()), -7));
+    return Tracker.readData(this.db, this.currentSince());
+  }
+  currentSince() {
+    return addDays(weekStart(this.clock()), -7);
   }
   version() {
     return this.db.prepare('PRAGMA data_version').get()!.data_version;
@@ -115,9 +118,14 @@ export class Tracker {
       throw error;
     }
   }
-  apply(input: Action, recent = false) {
+  apply(input: Action) {
+    this.commit(input);
+    return this.snapshot();
+  }
+  commit(input: Action): Entry[] | undefined {
     const a = schema.parse(input),
       t = this.clock();
+    const changed: Entry[] = [];
     const run = (sql: string, ...args: (number | string | null)[]) => this.db.prepare(sql).run(...args);
     const get = (sql: string, ...args: (number | string | null)[]) => this.db.prepare(sql).get(...args);
     const project = (id: number) => {
@@ -130,8 +138,12 @@ export class Tracker {
         throw Error('This project name is already in use. Check archived projects too.');
     };
     const end = (id?: number) => {
-      if (id === undefined) run('UPDATE sessions SET end=MAX(?,start) WHERE end IS NULL', t);
-      else run('UPDATE sessions SET end=MAX(?,start) WHERE projectId=? AND end IS NULL', t, id);
+      const sql =
+        'UPDATE sessions SET end=MAX(?,start) WHERE end IS NULL' +
+        (id === undefined ? '' : ' AND projectId=?') +
+        ' RETURNING *';
+      const rows = this.db.prepare(sql).all(...(id === undefined ? [t] : [t, id]));
+      for (const row of rows) changed.push(row as Entry);
     };
     const start = (id: number, mode?: Choice) => {
       if (project(id).archived) throw Error('Restore this project before starting a timer.');
@@ -142,7 +154,9 @@ export class Tracker {
       }
       if (get('SELECT id FROM sessions WHERE projectId=? AND end>?', id, t))
         throw Error('Check the system clock before starting this timer.');
-      run('INSERT INTO sessions(projectId,start) VALUES(?,?)', id, t);
+      changed.push(
+        this.db.prepare('INSERT INTO sessions(projectId,start) VALUES(?,?) RETURNING *').get(id, t) as Entry,
+      );
     };
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -248,6 +262,7 @@ export class Tracker {
       this.db.exec('ROLLBACK');
       throw e;
     }
-    return recent ? this.current() : this.snapshot();
+    // Only pure timer actions leave projects, settings and all other rows unchanged.
+    return a.kind === 'start' || a.kind === 'stop' || a.kind === 'stopAll' ? changed : undefined;
   }
 }
