@@ -1916,6 +1916,9 @@ select {
     border-radius: 13px;
     padding: 18px 20px;
   }
+  .copy-path {
+    overflow-wrap: anywhere;
+  }
   .backup-status svg {
     width: 20px;
     height: 20px;

@@ -6,7 +6,7 @@ Use [GitHub private vulnerability reporting](https://github.com/clockstitch/cloc
 
 ## Local data
 
-Clockstitch stores projects, entries and notes in SQLite under your operating system account. See **Settings → Local data**. SQLite files, backups and CSV files contain readable data. Use account permissions and disk encryption where appropriate. Keep live databases out of shared and synchronized folders. Backups share the local drive unless you copy them elsewhere.
+Clockstitch stores projects, entries and notes in SQLite under your operating system account. See **Settings → Local data**. SQLite files, backups and CSV files contain readable data. Use account permissions and disk encryption where appropriate. Keep live databases out of shared and synchronized folders. Backups share the local drive by default. If you enable extra copies, choose a private folder. Your sync provider controls remote access, upload and deletion. The destination and retry information stay in the local profile and are excluded from backups.
 
 Backups are checked for structure, SQLite integrity, foreign keys, supported versions, logical constraints and a SHA-256 checksum. A checksum detects damage. Someone who can rewrite a file can also recompute it. Only restore files you trust. Restore disables connector permissions.
 

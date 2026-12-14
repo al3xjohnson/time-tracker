@@ -45,7 +45,7 @@ import {
 } from './shared';
 import { addDays, ordered, dayStart, summary, weekStart } from '../model';
 import { Dialog } from './Dialogs';
-import { BackupSettings } from './Backups';
+import { BackupSettings, BackupDestination } from './Backups';
 
 function Empty({ children }: { children: ReactNode }) {
   return (
@@ -626,6 +626,7 @@ export function Settings({ ui }: { ui: UI }) {
           <ChevronRight />
         </button>
       </Setting>
+      <BackupDestination />
       <Setting
         label="Projects and time entries"
         sub="Export includes notes and time tracked so far. Import adds stopped entries and skips duplicates."

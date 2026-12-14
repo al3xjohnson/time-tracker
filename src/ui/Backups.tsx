@@ -33,6 +33,89 @@ const when = (ms: number) =>
 const size = (bytes: number) =>
   bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.ceil(bytes / 1024) + ' KB';
 
+export function BackupDestination() {
+  const [destination, setDestination] = useState<BackupStatus['destination']>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let pending = true;
+    const off = api.onBackup((status) => {
+      pending = false;
+      setDestination(status.destination);
+    });
+    void api
+      .backup({ kind: 'list' })
+      .then((reply) => {
+        if (pending) {
+          setDestination(reply.status?.destination);
+          if (!reply.status && reply.error) setError(reply.error);
+        }
+      })
+      .catch(() => {
+        if (pending) setError('Could not load the backup destination.');
+      });
+    return () => {
+      pending = false;
+      off();
+    };
+  }, []);
+  async function choose(kind: 'chooseDestination' | 'stopCopies') {
+    setBusy(true);
+    setError('');
+    try {
+      const reply = await api.backup({ kind });
+      if (reply.status) setDestination(reply.status.destination);
+      if (reply.error) setError(reply.error);
+    } catch {
+      setError('Could not change the backup destination.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="setting">
+      <div className="stack">
+        <strong>Backup destination</strong>
+        {destination?.folder ? (
+          <>
+            <p>{destination.folder}</p>
+            <p>
+              {destination.cleanup
+                ? 'Automatic copies: newest five plus one per day for seven prior active days.'
+                : 'Automatic cleanup is off.'}
+            </p>
+            <p role="status">
+              {destination.copiedAt ? 'Last copied to folder on ' + when(destination.copiedAt) + '. ' : ''}
+              Check your sync app for upload status. Stopping leaves existing files in place.
+            </p>
+          </>
+        ) : (
+          <p>
+            Keep local backups and copy new ones to a private folder in OneDrive, Google Drive or another
+            location.
+          </p>
+        )}
+        {(error || destination?.warning) && (
+          <p className="danger" role="alert">
+            {error || destination?.warning}
+          </p>
+        )}
+      </div>
+      <div className="update-actions">
+        <button className="outline" disabled={busy} onClick={() => choose('chooseDestination')}>
+          <FolderOpen />
+          {destination?.folder ? 'Change folder' : 'Choose folder'}
+        </button>
+        {(destination?.folder || destination?.warning) && (
+          <button className="ghost" disabled={busy} onClick={() => choose('stopCopies')}>
+            {destination?.folder ? 'Stop copying' : 'Clear setting'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
   const [status, setStatus] = useState<BackupStatus>({ items: [], warning: '' });
   const [loaded, setLoaded] = useState(false);
@@ -134,6 +217,16 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
             {latest ? 'Last automatic backup on ' + when(latest.created) + '. ' : ''}Clockstitch checks for
             changes every 30 seconds and backs up running timers every hour.
           </p>
+          {status.destination?.folder && (
+            <p className="copy-path">
+              Extra copies go to {status.destination.folder}. Restore from file opens this folder.
+            </p>
+          )}
+          {status.destination?.warning && (
+            <p className="danger" role="alert">
+              {status.destination.warning}
+            </p>
+          )}
           {status.warning && (
             <p className="danger" role="alert">
               {status.warning}
