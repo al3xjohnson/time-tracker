@@ -1,9 +1,17 @@
 // Deliberately stop only this isolated test process at a known commit boundary.
+import { DatabaseSync } from 'node:sqlite';
 import { Tracker } from '../src/store.ts';
 import { Backups } from '../src/backups.ts';
 import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
 const [dir, phase] = process.argv.slice(2);
+if (phase === 'migration') {
+  const exec = DatabaseSync.prototype.exec;
+  DatabaseSync.prototype.exec = function (sql) {
+    exec.call(this, sql);
+    if (sql === 'PRAGMA user_version=2') interrupt();
+  };
+}
 const db = new Tracker(join(dir, 'clockstitch.sqlite'));
 const copies = new Backups(dir, db);
 function interrupt() {

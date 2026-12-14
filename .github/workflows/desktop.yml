@@ -32,7 +32,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          fetch-depth: ${{ inputs.release_tree && '0' || '1' }}
+          # The upgrade test builds a profile from each stable Clockstitch tag.
+          fetch-depth: 0
       - name: Review dependency changes
         if: github.event_name == 'pull_request'
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
@@ -69,6 +70,8 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm run check
+      - name: Test direct upgrades
+        run: npm run test:upgrades
       - run: npm audit --audit-level=high
       - name: Check UTC, midnight DST and half-hour clock changes
         run: |

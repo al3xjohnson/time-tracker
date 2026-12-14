@@ -1,6 +1,6 @@
 // The hosted release workflow builds its own candidate. Local publishing uses a tested push.
 import { execFileSync } from 'node:child_process';
-import { createHash, createPrivateKey, sign, verify } from 'node:crypto';
+import { createHash, createPrivateKey } from 'node:crypto';
 import {
   appendFileSync,
   createReadStream,
@@ -18,6 +18,7 @@ import {
   releaseTagRefs,
   requireAttestationJob,
 } from './release-policy.mjs';
+import { requireUpgradeTests, sharedUpdateKeys, signedManifest } from './upgrade-policy.mjs';
 import { stageRelease } from './stage-release.mjs';
 import { releaseChanges } from './release-notes.mjs';
 
@@ -63,16 +64,24 @@ function checkTarget() {
       summary('Main has advanced. This preview covers the selected commit only. Start a new run to publish.');
     } else throw Error('Main has changed. Start a new release from main.');
   }
-  if (!candidate && flag === '--verify') return;
   const pages = JSON.parse(gh('api', '--paginate', '--slurp', 'repos/' + repo + '/tags?per_page=100'));
   const refs = releaseTagRefs(pages);
   if (candidate && candidate.previous !== latestStableTag(refs))
     throw Error('The latest release changed. Start a new release from main.');
-  if (!isNewVersion(version, refs))
+  if ((candidate || flag !== '--verify') && !isNewVersion(version, refs))
     throw Error('Version already tagged or superseded. Start a new release from main.');
+  // The privileged publisher only reads public key data, never historical code.
+  const commits = new Map(pages.flat().map((tag) => [tag.name, tag.commit?.sha]));
+  return sharedUpdateKeys(publicKeys, [...commits.keys()], (tag) => {
+    const commit = run('git', 'rev-parse', 'refs/tags/' + tag + '^{commit}');
+    if (commits.get(tag) !== commit) throw Error('Release tag changed. Fetch tags and start a new run.');
+    return JSON.parse(run('git', 'show', commit + ':src/update-key.json')).publicKeys;
+  });
 }
 checkTarget();
-requireAttestationJob(api('actions/runs/' + id + '/jobs?per_page=100').jobs, hosted);
+const { jobs } = api('actions/runs/' + id + '/jobs?per_page=100');
+requireUpgradeTests(jobs, hosted);
+requireAttestationJob(jobs, hosted);
 mkdirSync('release', { recursive: true });
 const dir = mkdtempSync(join('release', 'CI-' + head.slice(0, 7) + '-'));
 console.log('Saving verified release files under', dir);
@@ -123,32 +132,23 @@ if (flag === '--verify') {
   summary('## Release preview · Clockstitch ' + version + '\n\n' + notes);
   checkTarget();
   summary(
-    'Verified both installer checksums, release notes and GitHub build provenance. No key was used or release published.',
+    'Verified direct upgrade tests, compatible public keys, installer checksums, release notes and GitHub build provenance. No signing key was used or release published.',
   );
   if (process.env.RELEASE_OPERATION === 'Publish')
     summary('Choose **Review deployments** and approve **release** to publish Clockstitch ' + version + '.');
   process.exit(0);
 }
-checkTarget();
+const signers = checkTarget();
 if (hosted && (process.env.RELEASE_OPERATION !== 'Publish' || !signingKey))
   throw Error('Missing approval or release environment signing key.');
 const key = createPrivateKey({
   key: signingKey ?? readFileSync(resolve('.publisher', 'updates-private.pem')),
   passphrase,
 });
-const payload = JSON.stringify({ version, windows, mac });
-const signature = sign(null, Buffer.from(payload), key).toString('base64');
-if (!publicKeys.some((pub) => verify(null, Buffer.from(payload), pub, Buffer.from(signature, 'base64'))))
-  throw Error('Publisher key mismatch.');
-// Bind the verified installer hashes to a signed validity window.
-const issued = Date.now();
-const expires = issued + 90 * 86400000;
-const proof = sign(null, Buffer.from(JSON.stringify([payload, issued, expires])), key).toString('base64');
+const update = signedManifest({ version, windows, mac }, key, signers);
 const manifest = join(dir, 'clockstitch-update.json');
-writeFileSync(manifest, JSON.stringify({ payload, signature, issued, expires, proof }) + '\n', {
-  flag: 'wx',
-});
-console.log(payload);
+writeFileSync(manifest, JSON.stringify(update) + '\n', { flag: 'wx' });
+console.log(update.payload);
 writeFileSync(join(dir, 'release-notes.md'), notes + '\n', { flag: 'wx' });
 if (flag === '--publish') {
   checkTarget();

@@ -20,6 +20,7 @@ import { recoverDatabase, isDamagedDatabase } from '../src/recovery';
 import { planImport } from '../src/transfers';
 import { profileDir, databasePath } from '../src/profile';
 import { Tracker } from '../src/store';
+import { schemaVersion } from '../src/migrations';
 import { Backups, expiredAutos, readBackup } from '../src/backups';
 import { Service } from '../src/service';
 import { dayStart, type Action, type BackupItem } from '../src/model';
@@ -64,18 +65,13 @@ test('a backup failure returns the current list and only exposes messages from e
 test('post-write verification rejects a valid SQLite file whose rows changed after hashing', (t) => {
   const { b, project, store } = fixture(t);
   project('Original');
-  const read = Tracker.readData;
-  // Simulate a well-formed but inconsistent copy. The stored header hash and quick_check still pass.
-  t.mock.method(
-    Tracker,
-    'readData',
-    (db: DatabaseSync) => {
-      const rows = read(db);
-      db.exec("UPDATE projects SET name='Unexpected change'");
-      return rows;
-    },
-    { times: 1 },
-  );
+  // Change the copy between hashing its rows and inserting the checksum.
+  const prepare = DatabaseSync.prototype.prepare;
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (this: DatabaseSync, sql: string) {
+    if (sql.startsWith('INSERT INTO clockstitch_backup'))
+      this.exec("UPDATE projects SET name='Unexpected change'");
+    return prepare.call(this, sql);
+  });
   assert.throws(() => b.create('manual'), /intact/);
   assert.deepEqual(readdirSync(b.folder), []);
   assert.equal(store.snapshot().projects[0].name, 'Original');
@@ -470,7 +466,7 @@ test('a new installation can restore a copied backup, including its notes and ar
 test('Only manual and safety copies can be removed and the file must match its header', (t) => {
   const { b, project } = fixture(t);
   project('one');
-  for (const kind of ['manual', 'safety', 'import'] as const) {
+  for (const kind of ['manual', 'safety', 'import', 'upgrade'] as const) {
     const { file } = b.create(kind);
     assert.throws(() => b.remove('../' + file), /Only manual/);
     b.remove(file);
@@ -487,7 +483,7 @@ test('Refuse a newer schema without mutating it; recovery rolls back when a WAL 
   const { b, project, dir } = fixture(t);
   const path = join(dir, 'future.sqlite');
   const newer = new DatabaseSync(path);
-  newer.exec('PRAGMA user_version=2');
+  newer.exec('PRAGMA user_version=' + (schemaVersion + 1));
   newer.close();
   const before = readFileSync(path);
   assert.throws(() => new Tracker(path), /newer version/);

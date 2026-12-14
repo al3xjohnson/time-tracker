@@ -11,6 +11,7 @@ import { Backups, readBackup } from '../src/backups';
 import { parseCommand } from '../src/commands';
 import { receiveUpdate, type Action, type Tool } from '../src/model';
 import { Connections } from '../src/connections';
+import { migrate, schemaVersion } from '../src/migrations';
 
 function fixture(t: test.TestContext, path = ':memory:') {
   let now = new Date(2026, 11, 14, 14).getTime();
@@ -373,10 +374,17 @@ test('migrating client defaults and request digests preserves failed migrations 
       CREATE TABLE activity(id INTEGER PRIMARY KEY, request TEXT);
       INSERT INTO activity VALUES(1, 'original');
       CREATE TRIGGER blocked BEFORE UPDATE ON activity BEGIN SELECT RAISE(ABORT,'migration blocked'); END;`);
-    assert.throws(() => new Connections(db), /migration blocked/);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM time_requests').get()!.n, 0);
+    assert.throws(() => migrate(db, ':memory:'), /migration blocked/);
+    assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 0);
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='time_requests'").get(), undefined);
+    assert.equal(
+      db.prepare("SELECT 1 FROM pragma_table_info('clients') WHERE name='assistant'").get(),
+      undefined,
+    );
     assert.equal(db.prepare('SELECT request FROM activity').get()!.request, 'original');
     db.exec('DROP TRIGGER blocked');
+    migrate(db, ':memory:');
+    assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, schemaVersion);
     const migrated = new Connections(db);
     assert.equal(migrated.list()[0].assistant, 'other');
     assert.throws(() => migrated.checkRequest('original'), /already added/);
