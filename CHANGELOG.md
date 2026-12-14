@@ -2,9 +2,20 @@
 
 ## Unreleased
 
-- See the current version at the top of Settings. Click **Install update** below the navigation bar to download, verify, install and restart Clockstitch on Windows and Mac. Active timers keep counting.
-- Connect multiple assistants, choose permissions separately and review recent changes. You can allow routine time tracking and undo unchanged automatic entries.
-- Follow guided setup on Windows and Mac with the bundled local helper and optional reusable Clockstitch skill. See the [Windows walkthrough](docs/grok-bot-windows.md).
+### Added
+
+- See your installed version in Settings. Choose **Install update** to update and restart Clockstitch on Windows or Mac. Active timers keep counting. (#7)
+- Save a second copy of verified backups in a OneDrive or Google Drive folder. (#3)
+- Connect multiple assistants on Windows or Mac with guided setup and an optional Clockstitch skill. Set permissions for each assistant, review recent activity and undo automatic time entries. See the [Windows walkthrough](https://github.com/clockstitch/clockstitch/blob/main/docs/grok-bot-windows.md). (#19)
+
+### Changed
+
+- Pinned projects no longer show a second label below the project name. (#17)
+
+### Fixed
+
+- Deleting a time entry from another screen now shows a confirmation. (#6)
+- Keyboard navigation and high-contrast controls are easier to use. (#2)
 
 ## 0.5.0
 

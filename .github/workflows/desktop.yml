@@ -5,22 +5,34 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_tree:
+        required: true
+        type: string
+      bump:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: clockstitch-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: clockstitch-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  # Re-running an older commit must not interrupt the current push.
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.run_attempt == '1' }}
 
 jobs:
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    outputs:
+      release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.release_tree && '0' || '1' }}
       - name: Review dependency changes
         if: github.event_name == 'pull_request'
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
@@ -30,7 +42,7 @@ jobs:
         run: |
           version=1.7.12
           archive="actionlint_${version}_linux_amd64.tar.gz"
-          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}" -o "/tmp/${archive}"
+          curl -fsSL --retry 3 --retry-all-errors "https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}" -o "/tmp/${archive}"
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/${archive}" | sha256sum -c -
           tar -xzf "/tmp/${archive}" -C /tmp actionlint
           /tmp/actionlint
@@ -38,6 +50,21 @@ jobs:
         with:
           node-version: '24.6.0'
           cache: npm
+      - name: Apply the planned release version
+        if: inputs.release_tree != ''
+        env:
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: node scripts/stage-release.mjs
+      - name: Check whether this push has a new release version
+        id: version
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100" |
+            node scripts/installer-plan.mjs >> "$GITHUB_OUTPUT"
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm run format:check
@@ -66,10 +93,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.release_tree && '0' || '1' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
+      - name: Apply the planned release version
+        if: inputs.release_tree != ''
+        env:
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: node scripts/stage-release.mjs
       - run: npm ci --ignore-scripts
       - name: Resolve Electron version
         id: electron
@@ -100,16 +134,25 @@ jobs:
 
   build:
     needs: quality
+    # Only skip a confirmed non-release push. PRs and manual runs always test installers.
+    if: github.event_name != 'push' || needs.quality.outputs.release != 'false'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.release_tree && '0' || '1' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
+      - name: Apply the planned release version
+        if: inputs.release_tree != ''
+        env:
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: node scripts/stage-release.mjs
       - run: npm ci --ignore-scripts
       - run: npm run test:coverage
       - name: Resolve Electron version
@@ -156,7 +199,7 @@ jobs:
             release/Clockstitch-Setup.exe
             release/Clockstitch-Setup.exe.sha256
           if-no-files-found: error
-          retention-days: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 7 || 1 }}
+          retention-days: ${{ (github.event_name == 'push' || inputs.release_tree != '') && github.ref == 'refs/heads/main' && 7 || 1 }}
           compression-level: 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -165,7 +208,7 @@ jobs:
             release/Clockstitch.dmg
             release/Clockstitch.dmg.sha256
           if-no-files-found: error
-          retention-days: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 7 || 1 }}
+          retention-days: ${{ (github.event_name == 'push' || inputs.release_tree != '') && github.ref == 'refs/heads/main' && 7 || 1 }}
           compression-level: 0
 
   windows:
@@ -175,15 +218,22 @@ jobs:
       matrix:
         os: [windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.release_tree && '0' || '1' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
+      - name: Apply the planned release version
+        if: inputs.release_tree != ''
+        env:
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: node scripts/stage-release.mjs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: setup
@@ -193,7 +243,8 @@ jobs:
       - name: Run Setup, check shortcuts, replace, uninstall and reinstall
         id: install
         shell: pwsh
-        timeout-minutes: 6
+        # Windows ARM has taken 5m59s for a passing run.
+        timeout-minutes: 12
         run: |
           $token = [guid]::NewGuid().ToString('N')
           $env:CLOCKSTITCH_LIFECYCLE_TOKEN = $token
@@ -220,7 +271,7 @@ jobs:
       - name: Uninstall and verify local data retention
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         shell: pwsh
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: node tests/windows-lifecycle.mjs --uninstall-only
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
@@ -238,15 +289,23 @@ jobs:
       matrix:
         os: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Node setup alone has taken over 11 minutes on Intel Mac runners.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.release_tree && '0' || '1' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
+      - name: Apply the planned release version
+        if: inputs.release_tree != ''
+        env:
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: node scripts/stage-release.mjs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: disk-image
@@ -291,7 +350,7 @@ jobs:
 
   attest:
     needs: [build, windows, mac]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || inputs.release_tree != '') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

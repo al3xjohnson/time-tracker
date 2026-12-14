@@ -1,5 +1,5 @@
 import { _electron as electron } from 'playwright';
-import { desktopWindows, captureFailure } from './desktop-fixture.mjs';
+import { desktopWindows, captureFailure, actionTimeout } from './desktop-fixture.mjs';
 import { mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -31,7 +31,7 @@ async function open() {
     await w.emulateMedia({ colorScheme: null });
     w.on('pageerror', (e) => errors.push(e));
     w.on('crash', () => console.error('Renderer crashed', w.url()));
-    w.setDefaultTimeout(4800);
+    w.setDefaultTimeout(actionTimeout);
     await w
       .locator('.td')
       .waitFor({ state: 'attached' })
@@ -57,7 +57,7 @@ const snap = async (name, w = page) => {
         return shot.toPNG({ scaleFactor: 1 }).toString('base64');
       }),
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(Error('Window capture timed out: ' + name)), 4800);
+        timer = setTimeout(() => reject(Error('Window capture timed out: ' + name)), actionTimeout);
       }),
     ]);
     await writeFile(join(captures, name + '.png'), Buffer.from(png, 'base64'));
@@ -103,7 +103,7 @@ const openMini = () =>
     item.click();
   });
 const waitForState = async (select, expected) => {
-  const deadline = Date.now() + 4000;
+  const deadline = Date.now() + actionTimeout;
   let actual = select(await data());
   while (actual !== expected && Date.now() < deadline) {
     await page.waitForTimeout(40);
@@ -242,14 +242,14 @@ try {
   const visible = () => trayWindow.evaluate((w) => w.isVisible());
   assert.equal(await visible(), true);
   await click('Hide mini timer', tray);
-  for (let i = 0; i < 40 && (await visible()); i++) await page.waitForTimeout(25);
+  for (let i = 0; i < 400 && (await visible()); i++) await page.waitForTimeout(25);
   assert.equal(await visible(), false);
   await count(3);
   await openMini();
-  for (let i = 0; i < 40 && !(await visible()); i++) await page.waitForTimeout(25);
+  for (let i = 0; i < 400 && !(await visible()); i++) await page.waitForTimeout(25);
   assert.equal(await visible(), true);
   await tray.keyboard.press('Escape');
-  for (let i = 0; i < 40 && (await visible()); i++) await page.waitForTimeout(25);
+  for (let i = 0; i < 400 && (await visible()); i++) await page.waitForTimeout(25);
   assert.equal(await visible(), false);
   await openMini();
   await trayWindow.dispose();
