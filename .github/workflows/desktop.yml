@@ -87,9 +87,14 @@ jobs:
           echo "$PWD/.cache/tools/bin" >> "$GITHUB_PATH"
           echo "OPENSSL_CONF=/dev/null" >> "$GITHUB_ENV"
           python3 -m pip install --require-hashes --target .cache/tools/pylib -r scripts/installers/requirements.txt
-      - name: Package and inspect the test builds
+      - name: Package both architectures for each platform
+        run: npm run package:all
+      - name: Sign and compress Windows Setup
+        run: npm run installers:windows
+      - name: Build the universal Mac disk image
+        run: npm run installers:mac
+      - name: Verify installer payloads and checksums
         run: |
-          npm run installers
           node tests/windows-package.mjs .cache/installers/windows-*
           (cd release && shasum -a 256 -c SHA256SUMS.txt)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

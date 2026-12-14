@@ -22,7 +22,7 @@ export async function desktopWindows(app) {
   if (lazy) await tray.evaluate(() => window.tandem.hide());
   return { main, tray };
 }
-export async function openDesktop(home, exe = process.argv[2], { useProfile = false } = {}) {
+export async function openDesktop(home, exe = process.argv[2], { useProfile = false, previousProfile } = {}) {
   const env = { ...process.env, TANDEM_DATA_DIR: home, TANDEM_NO_UPDATE_CHECK: '1' };
   if (useProfile) delete env.TANDEM_DATA_DIR;
   delete env.ELECTRON_RUN_AS_NODE;
@@ -37,8 +37,9 @@ export async function openDesktop(home, exe = process.argv[2], { useProfile = fa
     await main.waitForURL(/#main$/);
     const tray = app.windows().find((p) => p.url().endsWith('#tray'));
     await main.locator('.td').waitFor({ state: 'attached', timeout: 12000 });
-    assert.equal(await main.evaluate(async () => (await window.tandem.setup()).path), resolve(home));
-    return { app, main, tray };
+    const profile = await main.evaluate(async () => (await window.tandem.setup()).path);
+    if (!previousProfile || profile !== resolve(previousProfile)) assert.equal(profile, resolve(home));
+    return { app, main, tray, profile };
   } catch (e) {
     await app.close();
     throw e;

@@ -4,6 +4,9 @@ import { createHash, createPrivateKey, sign, verify } from 'node:crypto';
 import { createReadStream, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
+// Keep the optional signing passphrase out of git and gh subprocesses.
+const passphrase = process.env.TANDEM_PUBLISH_PASSPHRASE;
+delete process.env.TANDEM_PUBLISH_PASSPHRASE;
 const repo = 'trytandem/tandem';
 const [id, flag, ...other] = process.argv.slice(2);
 if (!/^\d+$/.test(id) || other.length || !['--prepare', '--publish'].includes(flag)) {
@@ -38,7 +41,7 @@ function checkTarget() {
 checkTarget();
 const key = createPrivateKey({
   key: readFileSync(resolve('.publisher', 'updates-private.pem')),
-  passphrase: process.env.TANDEM_PUBLISH_PASSPHRASE,
+  passphrase,
 });
 mkdirSync('release', { recursive: true });
 const dir = mkdtempSync(join('release', 'CI-' + head.slice(0, 7) + '-'));

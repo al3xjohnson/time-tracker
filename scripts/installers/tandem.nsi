@@ -19,6 +19,7 @@ VIAddVersionKey "LegalCopyright" "Tandem contributors"
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
+!include "Sections.nsh"
 !include "x64.nsh"
 !include "WordFunc.nsh"
 !include "payload.nsh"
@@ -45,7 +46,6 @@ VIAddVersionKey "LegalCopyright" "Tandem contributors"
 
 Var Arch
 Var Mutex
-Var IsUpgrade
 !macro Init
   SetShellVarContext current
   SetRegView 64
@@ -60,30 +60,6 @@ Var IsUpgrade
     Abort
   ${EndIf}
 !macroend
-
-Function .onInit
-  !insertmacro Init
-  ${If} ${IsNativeARM64}
-    StrCpy $Arch "arm64"
-  ${ElseIf} ${IsNativeAMD64}
-    StrCpy $Arch "x64"
-  ${Else}
-    MessageBox MB_ICONSTOP|MB_OK "Tandem requires 64-bit Windows on Intel, AMD or ARM." /SD IDOK
-    SetErrorLevel 1
-    Abort
-  ${EndIf}
-  StrCpy $IsUpgrade "0"
-  ReadRegStr $1 HKCU "${REMOVE_KEY}" "DisplayVersion"
-  ${If} $1 != ""
-    StrCpy $IsUpgrade "1"
-    ${VersionCompare} "$1" "${VERSION}" $2
-    ${If} $2 = 1
-      MessageBox MB_ICONSTOP|MB_OK "A newer version of Tandem is already installed." /SD IDOK
-      SetErrorLevel 1
-      Abort
-    ${EndIf}
-  ${EndIf}
-FunctionEnd
 
 Function un.onInit
   !insertmacro Init
@@ -193,12 +169,36 @@ Section "Tandem"
   done:
 SectionEnd
 
-Section "Desktop shortcut" DesktopShortcut
-  ${If} $IsUpgrade == "0"
-  ${OrIf} ${FileExists} "$DESKTOP\Tandem.lnk"
-    CreateShortCut "$DESKTOP\Tandem.lnk" "$INSTDIR\App\Tandem.exe"
-  ${EndIf}
+Section "Create desktop shortcut" DesktopShortcut
+  CreateShortCut "$DESKTOP\Tandem.lnk" "$INSTDIR\App\Tandem.exe"
 SectionEnd
+
+Function .onInit
+  !insertmacro Init
+  ${If} ${IsNativeARM64}
+    StrCpy $Arch "arm64"
+  ${ElseIf} ${IsNativeAMD64}
+    StrCpy $Arch "x64"
+  ${Else}
+    MessageBox MB_ICONSTOP|MB_OK "Tandem requires 64-bit Windows on Intel, AMD or ARM." /SD IDOK
+    SetErrorLevel 1
+    Abort
+  ${EndIf}
+  ReadRegStr $1 HKCU "${REMOVE_KEY}" "DisplayVersion"
+  ${If} $1 != ""
+    ; Default to the existing choice on repair and silent updates.
+    ; The components page can still opt back in on an interactive install.
+    ${IfNot} ${FileExists} "$DESKTOP\Tandem.lnk"
+      !insertmacro UnselectSection ${DesktopShortcut}
+    ${EndIf}
+    ${VersionCompare} "$1" "${VERSION}" $2
+    ${If} $2 = 1
+      MessageBox MB_ICONSTOP|MB_OK "A newer version of Tandem is already installed." /SD IDOK
+      SetErrorLevel 1
+      Abort
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
 
 Section "Uninstall"
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Tandem Time Tracker"

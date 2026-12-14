@@ -21,7 +21,8 @@ assert.equal(await digest(setup), expected);
 const root = join(process.env.LOCALAPPDATA, 'Programs', 'Tandem Time Tracker');
 const exe = join(root, 'App', 'Tandem.exe'),
   uninstall = join(root, 'App', 'Uninstall Tandem.exe');
-const home = join(process.env.LOCALAPPDATA, 'Tandem Time Tracker');
+const localHome = join(process.env.LOCALAPPDATA, 'Tandem Time Tracker');
+const previousHome = join(process.env.APPDATA, 'Tandem Time Tracker');
 const registry = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TandemTimeTracker';
 const shell = (script) =>
   execFileSync(
@@ -34,11 +35,11 @@ const shortcuts = ['DesktopDirectory', 'Programs'].map((n) =>
 );
 const keyExists = () => shell("Test-Path -LiteralPath '" + registry + "'") === 'True';
 assert.equal(keyExists(), false);
-for (const path of [home, join(process.env.APPDATA, 'Tandem Time Tracker'), root, ...shortcuts])
+for (const path of [localHome, previousHome, root, ...shortcuts])
   assert.ok(!existsSync(path), 'Refusing to touch existing ' + path);
 const run = (file, args) => execFileSync(file, args, { timeout: 120000, stdio: 'inherit' });
 const version = JSON.parse(await readFile('package.json', 'utf8')).version;
-async function verify() {
+async function verify(desktopShortcut = true) {
   assert.ok(existsSync(exe) && existsSync(uninstall));
   assert.ok(keyExists());
   const meta = JSON.parse(
@@ -53,7 +54,8 @@ async function verify() {
   assert.equal(meta.URLInfoAbout, 'https://github.com/trytandem/tandem');
   assert.ok(meta.EstimatedSize > 100000);
   assert.equal(meta.UninstallString, '"' + uninstall + '"');
-  for (const path of shortcuts) {
+  assert.equal(existsSync(shortcuts[0]), desktopShortcut);
+  for (const path of desktopShortcut ? shortcuts : shortcuts.slice(1)) {
     assert.ok(existsSync(path));
     const target = shell(
       "(New-Object -ComObject WScript.Shell).CreateShortcut('" + path.replaceAll("'", "''") + "').TargetPath",
@@ -80,7 +82,14 @@ const seed = process.env.TANDEM_PREVIOUS_SETUP ? resolve(process.env.TANDEM_PREV
 run(seed, ['/S']);
 if (seed === setup) await verify();
 console.log('Installed Windows build on', process.arch);
-const { app, main } = await openDesktop(home, exe, { useProfile: true });
+const {
+  app,
+  main,
+  profile: home,
+} = await openDesktop(localHome, exe, {
+  useProfile: true,
+  previousProfile: seed === setup ? undefined : previousHome,
+});
 let expectedState;
 try {
   await click(main, 'Create your first project');
@@ -104,6 +113,11 @@ async function verifyData() {
 async function reopen() {
   const { app, main } = await openDesktop(home, exe, { useProfile: true });
   try {
+    const appId = await app.evaluate(
+      ({ shell }, path) => shell.readShortcutLink(path).appUserModelId,
+      shortcuts[1],
+    );
+    assert.equal(appId, 'app.tandem.timetracker');
     const after = await getState(main);
     assert.deepEqual(after.projects, expectedState.projects);
     assert.deepEqual(after.entries, expectedState.entries);
@@ -112,11 +126,13 @@ async function reopen() {
   }
 }
 await verifyData();
+// A user who removed the desktop shortcut must keep that choice on repair.
+await rename(shortcuts[0], join(root, 'saved-desktop.lnk'));
 // Exercise the real replacement/repair path, including replacing a missing resource.
 await rename(join(root, 'App', 'resources', 'NOTICES.txt'), join(root, 'saved-notices.txt'));
 run(setup, ['/S']);
 assert.ok(existsSync(join(root, 'App', 'resources', 'NOTICES.txt')));
-await verify();
+await verify(false);
 await verifyData();
 await reopen();
 console.log('Repair restored missing resources and preserved the timer and backups.');
