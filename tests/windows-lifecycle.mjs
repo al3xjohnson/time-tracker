@@ -213,7 +213,7 @@ execFileSync(
 );
 await verify(false);
 await reopen();
-await verifyData();
+await verifyData(copies);
 console.log('Silent update relaunched Clockstitch and preserved the shortcut preference and data.');
 await remove();
 await verifyData(copies);

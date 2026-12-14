@@ -96,7 +96,7 @@ Shortcuts apply while Clockstitch has focus. Number keys work on today’s Timer
 
 **How do I check my version and update?** Open **Settings** to see **Current version** or choose **Check for updates**. Installed copies check 30 seconds after launch and every six hours while running. When a new version is available, click **Install update** below the main navigation. Clockstitch verifies the download, installs it and restarts. Timers keep counting.
 
-If the update expires or the installation folder is read-only, choose **Settings → Open releases** to get the installer from [GitHub Releases](https://github.com/clockstitch/clockstitch/releases). For manual updates, quit the app and close connector clients first.
+If the update expires, choose **Check for updates** in the banner to get a fresh offer. **Open releases** in the same banner takes you to [GitHub Releases](https://github.com/clockstitch/clockstitch/releases) for a manual download. If the installation folder is read-only, use **Settings → Open releases**. For manual updates, quit the app and close connector clients first.
 
 **How do I uninstall?** Use Windows Installed apps or move the Mac app to Trash. Local data stays in place.
 
