@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  constants,
+  copyFileSync,
+  realpathSync,
+  readFileSync,
+  writeFileSync,
   closeSync,
   fsyncSync,
   lstatSync,
@@ -9,7 +14,7 @@ import {
   renameSync,
   rmSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import {
@@ -136,7 +141,207 @@ export function expiredAutos(items: BackupItem[]) {
   });
 }
 
+const copyRecord = z.strictObject({
+  file: z.string().regex(filePattern),
+  checksum: z.string().regex(/^[a-f0-9]{64}$/),
+});
+type CopyRecord = z.infer<typeof copyRecord>;
+const copySettings = z.strictObject({
+  folder: z.string().refine(isAbsolute),
+  copiedAt: instant.optional(),
+  pending: z.array(copyRecord),
+  cleanup: z.boolean(),
+  managed: z.array(copyRecord),
+});
+
+function canonicalPath(path: string) {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return realpathSync(path);
+  }
+}
+
+// Device-only preferences and retry queue. Never include these in a restored database.
+class BackupCopies {
+  private settings?: z.infer<typeof copySettings>;
+  private warning = '';
+  private queueDirty = false;
+  private readonly config: string;
+  constructor(
+    private local: string,
+    private clock: () => number = Date.now,
+  ) {
+    this.config = join(local, '..', 'backup-destination.json');
+    try {
+      const stat = lstatSync(this.config, { throwIfNoEntry: false });
+      if (stat) {
+        if (!stat.isFile()) throw Error('Invalid destination configuration.');
+        this.settings = copySettings.parse(JSON.parse(readFileSync(this.config, 'utf8')));
+      }
+    } catch {
+      this.warning = 'Cannot read the backup destination. Choose a folder again.';
+    }
+  }
+  get status() {
+    if (!this.settings && !this.warning) return undefined;
+    return {
+      folder: this.settings?.folder ?? '',
+      cleanup: this.settings?.cleanup ?? false,
+      copiedAt: this.settings?.copiedAt,
+      warning: this.warning,
+    };
+  }
+  private save(next: typeof this.settings) {
+    const temp = this.config + '.' + randomUUID() + '.partial';
+    try {
+      if (next) {
+        writeFileSync(temp, JSON.stringify(next), { flag: 'wx', mode: 0o600, flush: true });
+        renameSync(temp, this.config);
+      } else rmSync(this.config, { force: true });
+      this.settings = next;
+      this.queueDirty = false;
+    } finally {
+      rmSync(temp, { force: true });
+    }
+  }
+  private resolveFolder(path: string) {
+    if (!path) throw Error('Choose an existing folder.');
+    const folder = canonicalPath(path);
+    if (!lstatSync(folder).isDirectory()) throw Error('Choose an existing folder.');
+    const dataDir = canonicalPath(dirname(this.local));
+    const rel = relative(dataDir, folder);
+    if (!rel || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)))
+      throw Error('Choose a folder outside the local Backups folder and data directory.');
+    return folder;
+  }
+  select(path: string | null, cleanup: boolean) {
+    const folder = path === null ? null : this.resolveFolder(path);
+    const existing = folder && folder === this.settings?.folder ? this.settings : undefined;
+    this.save(folder ? { pending: [], managed: [], ...existing, folder, cleanup } : undefined);
+    this.warning = '';
+  }
+  private publish(folder: string, file: string, checksum: string) {
+    const source = join(this.local, file);
+    const target = join(folder, file);
+    if (lstatSync(target, { throwIfNoEntry: false })) {
+      if (readBackup(target).checksum !== checksum) throw Error('Backup name conflict.');
+      return;
+    }
+    const temp = join(folder, '.Clockstitch-' + randomUUID() + '.partial');
+    // A retry may happen after the source was edited or replaced. Validate it
+    // before any bytes enter the selected sync folder.
+    if (readBackup(source).checksum !== checksum) throw Error(invalid);
+    try {
+      copyFileSync(source, temp, constants.COPYFILE_EXCL);
+      if (readBackup(temp).checksum !== checksum) throw Error(invalid);
+      const fd = openSync(temp, 'r+');
+      try {
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(temp, target);
+    } finally {
+      try {
+        rmSync(temp, { force: true });
+      } catch {
+        /* Sync clients or antivirus on Windows may briefly hold the partial file. */
+      }
+    }
+  }
+  // Only manage automatic files published by this installation. Never discover
+  // deletion candidates by scanning a shared folder or guessing from a name.
+  private prune(folder: string, managed: CopyRecord[]) {
+    const days = new Set<number>();
+    let failed = false;
+    // Missing files must not push the remaining recovery points out of retention.
+    const available = managed
+      .map((record) => {
+        const match = filePattern.exec(record.file);
+        return match && match[2] === 'auto' ? { record, created: Number(match[1]) } : undefined;
+      })
+      .filter(
+        (item): item is { record: CopyRecord; created: number } =>
+          !!item && !!lstatSync(join(folder, item.record.file), { throwIfNoEntry: false })?.isFile(),
+      )
+      .sort((a, b) => b.created - a.created || b.record.file.localeCompare(a.record.file));
+    const kept = available
+      .filter(({ record, created }, index) => {
+        const day = dayStart(created);
+        const daily = !days.has(day) && days.size < 8;
+        days.add(day);
+        if (index < 5 || daily) return true;
+        try {
+          const path = join(folder, record.file);
+          const backup = readBackup(path);
+          if (backup.kind !== 'auto' || backup.checksum !== record.checksum || backup.created !== created) {
+            failed = true;
+            return false;
+          }
+          rmSync(path);
+          return false;
+        } catch {
+          failed = true;
+          return true;
+        }
+      })
+      .map(({ record }) => record);
+    return { kept, failed };
+  }
+  // Copy failures must not turn a successful local backup, restore or import into a failure.
+  flush(newCopy?: CopyRecord) {
+    const settings = this.settings;
+    // A cleanup warning alone is retried with the next backup, not on every idle check.
+    if (!settings || (!newCopy && !settings.pending.length)) return false;
+    const previousJson = JSON.stringify(settings);
+    const previousWarning = this.warning;
+    // Keep the job in memory if the configuration file is temporarily locked.
+    // Persist it before touching the destination, even on an idle retry.
+    if (newCopy) {
+      settings.pending.push(newCopy);
+      this.queueDirty = true;
+    }
+    let next = settings;
+    try {
+      if (this.queueDirty) this.save(settings);
+      const pending = next.pending.filter(({ file }) =>
+        lstatSync(join(this.local, file), { throwIfNoEntry: false })?.isFile(),
+      );
+      const { folder } = next;
+      if (this.resolveFolder(folder) !== folder) throw Error('Destination changed.');
+      const remaining: CopyRecord[] = [];
+      const managed = new Map(next.managed.map((record) => [record.file, record]));
+      let copiedAt = next.copiedAt;
+      for (const item of pending) {
+        try {
+          this.publish(folder, item.file, item.checksum);
+          if (next.cleanup && item.file.includes('-auto-')) managed.set(item.file, item);
+          copiedAt = this.clock();
+        } catch {
+          remaining.push(item);
+        }
+      }
+      const { kept, failed } = next.cleanup
+        ? this.prune(folder, [...managed.values()])
+        : { kept: next.managed, failed: false };
+      next = { ...next, copiedAt, pending: remaining, managed: kept };
+      if (JSON.stringify(next) !== JSON.stringify(this.settings)) this.save(next);
+      this.warning = remaining.length
+        ? 'Some backups could not be copied. Check space and permissions. Clockstitch will retry.'
+        : failed
+          ? 'Could not clean up older automatic copies. Check the backup destination.'
+          : '';
+    } catch {
+      this.warning =
+        'Cannot save backup copies. Check the folder and its permissions. Clockstitch will retry.';
+    }
+    return JSON.stringify(this.settings) !== previousJson || this.warning !== previousWarning;
+  }
+}
+
 export class Backups {
+  private copies: BackupCopies;
   readonly folder: string;
   private warning = '';
   private last?: {
@@ -153,6 +358,12 @@ export class Backups {
     private clock: () => number = Date.now,
   ) {
     this.folder = join(dir, 'Backups');
+    this.copies = new BackupCopies(this.folder, clock);
+  }
+  setDestination(path: string | null, cleanup = true) {
+    if (path) this.ensure();
+    this.copies.select(path, cleanup);
+    if (path) this.create('manual');
   }
   ensure() {
     mkdirSync(this.folder, { recursive: true, mode: 0o700 });
@@ -186,11 +397,12 @@ export class Backups {
   }
   status(): BackupStatus {
     try {
-      return { items: this.list(), warning: this.warning };
+      return { items: this.list(), warning: this.warning, destination: this.copies.status };
     } catch {
       return {
         items: [],
         warning: 'Cannot open the local Backups folder. Check its permissions and available space.',
+        destination: this.copies.status,
       };
     }
   }
@@ -264,10 +476,15 @@ export class Backups {
       rmSync(temporary, { force: true });
     }
     if (kind === 'auto') this.finishAutomatic();
+    this.copies.flush({ file, checksum });
     return { file, created, checksum };
   }
   // Called at launch, on a 30-second timer and before shutdown. Unchanged idle stores cost no writes.
   automatic(data: Data): boolean {
+    const retried = this.copies.flush();
+    return this.checkLocal(data) || retried;
+  }
+  private checkLocal(data: Data): boolean {
     const active = data.entries.some((e) => e.end === null);
     const now = this.clock();
     if (

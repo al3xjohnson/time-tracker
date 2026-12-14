@@ -54,7 +54,8 @@ export type Setup = {
 };
 export type BackupKind = 'auto' | 'manual' | 'safety' | 'import';
 export type BackupItem = { file: string; created: number; kind: BackupKind; size: number };
-export type BackupStatus = { items: BackupItem[]; warning: string };
+export type CopyStatus = { folder: string; cleanup: boolean; copiedAt?: number; warning: string };
+export type BackupStatus = { items: BackupItem[]; warning: string; destination?: CopyStatus };
 export type RestorePreview = {
   token: string;
   created: number;
@@ -64,7 +65,7 @@ export type RestorePreview = {
   revision: number;
 };
 export type BackupTask =
-  | { kind: 'list' | 'create' | 'folder' | 'browse' }
+  | { kind: 'list' | 'create' | 'folder' | 'browse' | 'chooseDestination' | 'stopCopies' }
   | { kind: 'preview' | 'delete'; file: string }
   | { kind: 'restore'; token: string; resume: boolean };
 export type BackupReply = {
