@@ -21,6 +21,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Review dependency changes
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+      - name: Lint GitHub Actions workflows
+        run: |
+          version=1.7.12
+          archive="actionlint_${version}_linux_amd64.tar.gz"
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}" -o "/tmp/${archive}"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/${archive}" | sha256sum -c -
+          tar -xzf "/tmp/${archive}" -C /tmp actionlint
+          /tmp/actionlint
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
@@ -28,6 +41,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm run format:check
+      - run: npm run check
       - run: npm audit --audit-level=high
       - name: Check UTC, midnight DST and half-hour clock changes
         run: |
@@ -37,6 +51,7 @@ jobs:
 
   visual:
     name: ${{ matrix.check }}
+    needs: quality
     strategy:
       fail-fast: false
       matrix:
@@ -56,10 +71,16 @@ jobs:
           node-version: '24.6.0'
           cache: npm
       - run: npm ci --ignore-scripts
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      - name: Resolve Electron version
+        id: electron
+        shell: bash
+        run: |
+          version="$(node -p "require('./node_modules/electron/package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/electron
-          key: clockstitch-electron-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('package-lock.json') }}
+          key: clockstitch-electron-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-v${{ steps.electron.outputs.version }}
       - run: npm run runtime
       - run: npm run build
       - if: runner.os == 'macOS'
@@ -80,6 +101,7 @@ jobs:
           retention-days: ${{ job.status == 'success' && 1 || 5 }}
 
   build:
+    needs: quality
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -91,26 +113,41 @@ jobs:
           node-version: '24.6.0'
           cache: npm
       - run: npm ci --ignore-scripts
-      - run: npm run check
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      - run: npm run test:coverage
+      - name: Resolve Electron version
+        id: electron
+        run: |
+          version="$(node -p "require('./node_modules/electron/package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/electron
-          key: clockstitch-electron-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('package-lock.json') }}
+          key: clockstitch-electron-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-v${{ steps.electron.outputs.version }}
+      - id: tools-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/tools/bottles
+            .cache/tools/wheels
+          key: clockstitch-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/installers/ci-tools.mjs', 'scripts/installers/requirements.txt') }}
       - name: Prepare packaging tools
         run: |
           node scripts/installers/ci-tools.mjs
           echo "$PWD/.cache/tools/bin" >> "$GITHUB_PATH"
           echo "OPENSSL_CONF=/dev/null" >> "$GITHUB_ENV"
-          python3 -m pip install --require-hashes --target .cache/tools/pylib -r scripts/installers/requirements.txt
-      - name: Package both architectures for each platform
-        run: npm run package:all
-      - name: Sign and compress Windows Setup
-        run: npm run installers:windows
-      - name: Build the universal Mac disk image
-        run: npm run installers:mac
+          rm -rf .cache/tools/pylib
+          mkdir -p .cache/tools/wheels
+          if ! python3 -m pip install --no-index --find-links .cache/tools/wheels --require-hashes --target .cache/tools/pylib -r scripts/installers/requirements.txt; then
+            rm -rf .cache/tools/wheels .cache/tools/pylib
+            mkdir -p .cache/tools/wheels
+            python3 -m pip download --require-hashes --dest .cache/tools/wheels -r scripts/installers/requirements.txt
+            python3 -m pip install --no-index --find-links .cache/tools/wheels --require-hashes --target .cache/tools/pylib -r scripts/installers/requirements.txt
+          fi
+      - name: Build Windows Setup and universal Mac disk image
+        run: npm run installers:ci
       - name: Verify installer payloads and checksums
         run: |
-          node tests/windows-package.mjs .cache/installers/windows-*
+          node tests/windows-package.mjs
           (cd release && shasum -a 256 -c SHA256SUMS.txt)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -119,7 +156,7 @@ jobs:
             release/Clockstitch-Setup.exe
             release/Clockstitch-Setup.exe.sha256
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 7 || 1 }}
           compression-level: 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -128,7 +165,7 @@ jobs:
             release/Clockstitch.dmg
             release/Clockstitch.dmg.sha256
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 7 || 1 }}
           compression-level: 0
 
   windows:
@@ -152,9 +189,47 @@ jobs:
           name: setup
           path: release
       - run: npm ci --ignore-scripts
-      - run: npm run check
-      - name: Run Setup, check shortcuts, replace, uninstall, reinstall and exercise the installed app
-        run: node tests/windows-lifecycle.mjs
+      - run: npm run test:coverage
+      - name: Run Setup, check shortcuts, replace, uninstall and reinstall
+        id: install
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $token = [guid]::NewGuid().ToString('N')
+          $env:CLOCKSTITCH_LIFECYCLE_TOKEN = $token
+          node tests/windows-lifecycle.mjs --keep-installed
+          $exe = (Get-Content .cache/installed-windows-exe -Raw).Trim()
+          Add-Content -Path $env:GITHUB_ENV -Value "APP_EXE=$exe"
+          Add-Content -Path $env:GITHUB_ENV -Value "CLOCKSTITCH_LIFECYCLE_TOKEN=$token"
+      - name: Exercise timers, backups, restore and MCP
+        shell: pwsh
+        timeout-minutes: 6
+        run: node tests/desktop.mjs "$env:APP_EXE"
+      # Each suite uses a fresh profile. Keep diagnostic results from the other
+      # suites if one fails, while still failing the job on any test error.
+      - name: Recover after forced shutdown
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        shell: pwsh
+        timeout-minutes: 4
+        run: node tests/desktop-crash.mjs "$env:APP_EXE"
+      - name: Measure the installed app against 100,000 sessions
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        shell: pwsh
+        timeout-minutes: 6
+        run: node --import tsx tests/performance.mjs "$env:APP_EXE"
+      - name: Uninstall and verify local data retention
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: node tests/windows-lifecycle.mjs --uninstall-only
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: windows-failures-${{ matrix.os }}
+          path: .cache/test-failures/**
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 5
 
   mac:
     needs: build
@@ -177,25 +252,68 @@ jobs:
           name: disk-image
           path: release
       - run: npm ci --ignore-scripts
-      - run: npm run check
+      - name: Run unit tests on Intel Mac
+        if: matrix.os != 'macos-15'
+        run: npm run test:coverage
       - name: Verify the disk image and install Clockstitch
         id: install
+        timeout-minutes: 4
         run: |
           bash tests/mount-dmg.sh
           app="$(cat .cache/installed-mac-path)"
           echo "APP_BUNDLE=$app" >> "$GITHUB_ENV"
           echo "APP_EXE=$app/Contents/MacOS/Clockstitch" >> "$GITHUB_ENV"
       - name: Exercise timers, backups, restore and MCP
+        timeout-minutes: 6
         run: node tests/desktop.mjs "$APP_EXE"
       # Each suite uses a fresh profile. Keep diagnostic results from the other
       # suites if one fails, while still failing the job on any test error.
       - name: Recover after forced shutdown
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        timeout-minutes: 4
         run: node tests/desktop-crash.mjs "$APP_EXE"
       - name: Measure the installed app against 100,000 sessions
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        timeout-minutes: 6
         run: node --import tsx tests/performance.mjs "$APP_EXE"
       - name: Replace and reinstall the app
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         timeout-minutes: 4
         run: node tests/mac-upgrade.mjs "$APP_BUNDLE" "$APP_BUNDLE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: mac-failures-${{ matrix.os }}
+          path: .cache/test-failures/**
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 5
+
+  attest:
+    needs: [build, windows, mac]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: setup
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: disk-image
+          path: release
+      - name: Verify installer checksums before attestation
+        run: (cd release && sha256sum -c Clockstitch-Setup.exe.sha256 Clockstitch.dmg.sha256)
+      - name: Attest Windows installer provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/Clockstitch-Setup.exe
+      - name: Attest macOS disk image provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/Clockstitch.dmg
