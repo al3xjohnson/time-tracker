@@ -12,7 +12,7 @@ These 36 captures use the desktop renderer with example projects and a fixed clo
 
 [![Timers](timers.png)](timers.png)
 
-### Update available
+### Restart to update
 
 [![Sample update banner below the navigation bar](update.png)](update.png)
 

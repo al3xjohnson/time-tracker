@@ -132,8 +132,7 @@ export type UpdateStatus = {
   restartFailed?: boolean;
   error?: string;
   progress?: number;
-  stage:
-    'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'installing' | 'restarting' | 'error';
+  stage: 'idle' | 'checking' | 'current' | 'ready' | 'downloading' | 'installing' | 'restarting' | 'error';
 };
 export type Bridge = {
   updates: (op: 'status' | 'check' | 'install' | 'releases') => Promise<UpdateStatus>;

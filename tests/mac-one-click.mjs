@@ -25,10 +25,10 @@ async function activate() {
   if (result.error) throw Error(result.error);
   const before = await api.get();
   const status = await api.updates('check');
-  if (status.stage !== 'available') throw Error('No verified offer');
+  if (status.stage !== 'ready') throw Error('No verified offer');
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const button = document.querySelector('.update-banner button');
-  if (button?.textContent !== 'Install update') throw Error('No install button');
+  if (button?.textContent !== 'Restart to update') throw Error('No restart button');
   button.click();
   return before;
 }
@@ -46,7 +46,9 @@ function observe(app, fs, root, next, activateScript) {
   process.env.CLOCKSTITCH_NO_UPDATE_CHECK = '1';
   if (!next) {
     globalThis.fetch = async (url) => {
+      if (globalThis.downloaded) throw Error('Restart must work offline');
       const file = url.endsWith('.json') ? 'manifest.json' : 'Clockstitch.dmg';
+      if (file === 'Clockstitch.dmg') globalThis.downloaded = true;
       const bytes = fs.readFileSync(root + '/' + file);
       return new Response(bytes, { headers: { 'content-length': String(bytes.length) } });
     };
@@ -155,10 +157,7 @@ try {
     !(await readdir(dirname(installed))).some((name) => name.startsWith('.clockstitch-update-')),
     'Abandoned staged app',
   );
-  assert.ok(
-    !(await readdir(root)).some((name) => name.startsWith('clockstitch-update-')),
-    'Abandoned download',
-  );
+  assert.deepEqual(await readdir(join(root, 'profile', 'Updates')), [], 'Abandoned download');
   launch([]);
   const before = JSON.parse(await readFile('before.json', 'utf8'));
   assert.equal(before.version, meta.version);

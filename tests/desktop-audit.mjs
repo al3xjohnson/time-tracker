@@ -47,9 +47,8 @@ try {
   assert.equal(app.windows().length, 1);
   assert.equal(p.url(), 'app://clockstitch/index.html#main');
   await app.evaluate(
-    ({ Notification, dialog, shell, clipboard, app }, { manifest, bytes }) => {
+    ({ dialog, shell, clipboard, app }, { manifest, bytes }) => {
       globalThis.calls = [];
-      Notification.isSupported = () => false;
       globalThis.fetch = async (url) => {
         globalThis.calls.push(String(url));
         return new Response(url.endsWith('.json') ? manifest : bytes);
@@ -347,7 +346,7 @@ try {
   }, pastManifest);
   await go('Check for updates');
   await p.getByText(/expired.*GitHub Releases/).waitFor();
-  assert.equal(await p.getByRole('button', { name: 'Install update' }).count(), 0);
+  assert.equal(await p.getByRole('button', { name: 'Restart to update' }).count(), 0);
   const size = await p.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   await p.setViewportSize({ width: 680, height: 520 });
   await audit('Expired update');
@@ -380,41 +379,10 @@ try {
   await updateRow.getByRole('button', { name: 'Open releases' }).press('Enter');
   await p.setViewportSize(size);
   assert.ok((await calls()).includes('release page https://github.com/clockstitch/clockstitch/releases'));
-  await app.evaluate(() => {
-    globalThis.fetch = globalThis.validFetch;
-  });
-  await go('Check for updates');
-  await offer.getByText('Clockstitch 99.9.9 is ready.').waitFor();
-  assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
-  assert.equal(
-    await currentVersion.innerText(),
-    installed,
-    'Settings must show the running version even with an update available.',
-  );
-  await go('Timers');
-  for (const colorScheme of ['light', 'dark']) {
-    await p.emulateMedia({ colorScheme });
-    for (const width of [404, 680, 1056]) {
-      await p.setViewportSize({ width, height: 520 });
-      assert.ok(
-        await offer.evaluate(
-          (el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= window.innerHeight,
-        ),
-      );
-      assert.equal(await p.getByRole('button', { name: 'Install update' }).count(), 1);
-    }
-    // Check the settled theme, not an intermediate frame of the button background transition.
-    await p.evaluate(async () => {
-      const transitions = document.getAnimations().filter((a) => a instanceof CSSTransition);
-      await Promise.allSettled(transitions.map((a) => a.finished));
-    });
-    await audit('Update banner ' + colorScheme);
-  }
-  await p.setViewportSize(size);
-  assert.equal((await calls()).filter((c) => c.startsWith('https')).length, 1);
-  // Hold a verified download halfway through and ensure one activation is enough.
+  // Hold the automatic download halfway through. Tracking must stay interactive.
   await app.evaluate(() => {
     globalThis.fetch = async (url) => {
+      if (url.endsWith('.json')) return globalThis.validFetch(url);
       const bytes = new Uint8Array(await (await globalThis.validFetch(url)).arrayBuffer());
       const half = Math.floor(bytes.length / 2);
       return new Response(
@@ -431,14 +399,57 @@ try {
       );
     };
   });
-  await offer.getByRole('button', { name: 'Install update' }).press('Enter');
-  await offer.getByRole('progressbar').waitFor();
-  assert.ok(await offer.getByRole('button').isDisabled());
-  assert.equal(
-    await p.evaluate(async () => (await window.clockstitch.updates('install')).stage),
-    'downloading',
-  );
+  await go('Check for updates');
+  await updateRow.getByRole('progressbar', { name: 'Download progress' }).waitFor();
+  assert.equal(await offer.count(), 0);
+  assert.equal(await updateRow.getByRole('button').count(), 0);
+  assert.equal(await p.locator('main').evaluate((el) => el.inert), false);
+  await audit('Background download');
+  for (const op of ['install', 'check']) {
+    assert.equal(
+      await p.evaluate(async (op) => (await window.clockstitch.updates(op)).stage, op),
+      'downloading',
+    );
+  }
+  await go('Timers');
+  await go('Start Studio');
+  await p.getByRole('button', { name: 'Stop Studio' }).waitFor();
+  assert.equal(await offer.count(), 0);
+  await go('Settings');
+  await updateRow.getByRole('progressbar').waitFor();
   await app.evaluate(() => globalThis.finishUpdate());
+  await offer.getByText('Clockstitch 99.9.9 is ready.').waitFor();
+  assert.equal(await updateRow.getByRole('progressbar').count(), 0);
+  assert.equal((await getState(p)).entries.filter((e) => e.end === null).length, 1);
+  assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
+  assert.equal(
+    await currentVersion.innerText(),
+    installed,
+    'Settings must show the running version even with an update available.',
+  );
+  await go('Timers');
+  await go('Stop Studio');
+  for (const colorScheme of ['light', 'dark']) {
+    await p.emulateMedia({ colorScheme });
+    for (const width of [404, 680, 1056]) {
+      await p.setViewportSize({ width, height: 520 });
+      assert.ok(
+        await offer.evaluate(
+          (el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= window.innerHeight,
+        ),
+      );
+      assert.equal(await p.getByRole('button', { name: 'Restart to update' }).count(), 1);
+    }
+    // Check the settled theme, not an intermediate frame of the button background transition.
+    await p.evaluate(async () => {
+      const transitions = document.getAnimations().filter((a) => a instanceof CSSTransition);
+      await Promise.allSettled(transitions.map((a) => a.finished));
+    });
+    await audit('Update banner ' + colorScheme);
+  }
+  await p.setViewportSize(size);
+  assert.equal((await calls()).filter((c) => c.startsWith('https')).length, 2);
+  await offer.getByRole('button', { name: 'Restart to update' }).press('Enter');
   await offer.getByText(/Only installed copies/).waitFor();
   assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
   assert.equal((await calls()).filter((c) => c.startsWith('https')).length, 2);
@@ -451,10 +462,11 @@ try {
   await app.evaluate((_, expires) => {
     globalThis.realNow = Date.now;
     Date.now = () => expires;
+    globalThis.fetch = globalThis.validFetch;
   }, expires);
   await offer.getByRole('button', { name: 'Retry update' }).press('Enter');
   await offer.getByText(/expired.*GitHub Releases/).waitFor();
-  assert.equal(await offer.getByRole('button', { name: /Install update|Retry update/ }).count(), 0);
+  assert.equal(await offer.getByRole('button', { name: /Restart to update|Retry update/ }).count(), 0);
   assert.equal(await p.locator('main').evaluate((el) => el.inert), false);
   assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
   await go('Settings');
@@ -494,7 +506,7 @@ try {
     globalThis.fetch = globalThis.validFetch;
   });
   await offer.getByRole('button', { name: 'Check for updates' }).press('Enter');
-  await offer.getByRole('button', { name: 'Install update' }).waitFor();
+  await offer.getByRole('button', { name: 'Restart to update' }).waitFor();
   await go('Timers');
   await go('Start Studio');
   await go('New project');

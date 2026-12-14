@@ -66,7 +66,7 @@ try {
   await load('empty');
   await take('welcome');
   await load('update');
-  await p.getByRole('button', { name: 'Install update' }).waitFor();
+  await p.getByRole('button', { name: 'Restart to update' }).waitFor();
   await take('update');
   await load();
   await take('timers');

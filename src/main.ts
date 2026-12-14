@@ -7,7 +7,6 @@ import {
   app,
   BrowserWindow,
   Menu,
-  Notification,
   Tray,
   screen,
   nativeImage,
@@ -666,30 +665,15 @@ function recoverOnLaunch() {
   });
 }
 function enableUpdates() {
-  let notified = '';
   const updates = new Updates({
     current: app.getVersion(),
     restartFailed: process.argv.includes('--update-failed'),
     publicKeys,
     windows: !mac,
-    temp: app.getPath('temp'),
+    cache: join(dir, 'Updates'),
     change(status) {
       if (quitting || main.isDestroyed()) return;
       main.webContents.send('update-status', status);
-      if (
-        status.stage === 'available' &&
-        status.latest &&
-        notified !== status.latest &&
-        Notification.isSupported()
-      ) {
-        notified = status.latest;
-        const notification = new Notification({
-          title: 'Clockstitch ' + status.latest + ' is ready',
-          body: 'Open Clockstitch to install and restart. Timers keep running.',
-        });
-        notification.on('click', () => showMain());
-        notification.show();
-      }
     },
     async install(file, version, expires) {
       const restart = async (options: { execPath: string; args: string[] }) => {

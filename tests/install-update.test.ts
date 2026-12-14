@@ -22,7 +22,7 @@ test('a failed replacement is visible on restart with access to manual recovery'
   const updates = new Updates({
     current: '0.5.0',
     publicKeys: [],
-    temp: tmpdir(),
+    cache: join(tmpdir(), 'unused'),
     windows: true,
     restartFailed: true,
     change: () => {},
