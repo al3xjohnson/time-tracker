@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { TriangleAlert } from 'lucide-react';
+import { CircleArrowUp, Download, TriangleAlert } from 'lucide-react';
 import {
   dayStart,
   weekStart,
@@ -56,12 +56,11 @@ function Navigation({ ui }: { ui: UI }) {
     };
   }, []);
   const count = running(ui.state).length;
-  const attention = [backupWarning, ui.update?.latest && 'Update available'].filter(Boolean).join(' · ');
   function link(page: Page) {
     const [label, Icon] = pages[page];
     const selected = (ui.page === 'day' ? 'history' : ui.page === 'bot' ? 'settings' : ui.page) === page;
     const description =
-      page === 'settings' ? attention : page === 'timers' && count ? count + ' running' : '';
+      page === 'settings' ? backupWarning : page === 'timers' && count ? count + ' running' : '';
     return (
       <button
         key={page}
@@ -79,11 +78,6 @@ function Navigation({ ui }: { ui: UI }) {
             {count}
           </b>
         )}
-        {page === 'settings' && ui.update?.latest && (
-          <b className="badge update-badge" aria-hidden="true" title="Update available">
-            ↑
-          </b>
-        )}
       </button>
     );
   }
@@ -95,6 +89,52 @@ function Navigation({ ui }: { ui: UI }) {
         {destinations.map(link)}
       </nav>
     </header>
+  );
+}
+function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean }) {
+  const { latest, stage, progress, error } = update;
+  const failed = stage === 'error';
+  const label =
+    stage === 'checking'
+      ? 'Checking…'
+      : stage === 'downloading'
+        ? progress === undefined
+          ? 'Downloading…'
+          : 'Updating ' + progress + '%'
+        : stage === 'installing'
+          ? 'Installing…'
+          : stage === 'restarting'
+            ? 'Restarting…'
+            : !latest
+              ? 'Check for updates'
+              : failed
+                ? 'Retry update'
+                : 'Install update';
+  return (
+    <section className="update-banner" aria-label="Clockstitch update">
+      {failed ? <TriangleAlert /> : <CircleArrowUp />}
+      <div role="status">
+        <strong>
+          {failed
+            ? 'Update unsuccessful.'
+            : !latest
+              ? 'Checking for updates.'
+              : busy
+                ? 'Updating Clockstitch to ' + latest + '.'
+                : 'Clockstitch ' + latest + ' is ready.'}
+        </strong>{' '}
+        <span>{error ?? (latest ? 'Timers keep running while the app restarts.' : '')}</span>
+      </div>
+      <button
+        className="primary"
+        disabled={busy || stage === 'checking'}
+        onClick={() => void api.updates(latest ? 'install' : 'check')}
+      >
+        {!busy && latest && <Download />}
+        {label}
+      </button>
+      {progress !== undefined && <progress aria-label="Download progress" value={progress} max={100} />}
+    </section>
   );
 }
 const screens = {
@@ -110,10 +150,29 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [state, setState] = useState(initial);
   const [theme, setTheme] = useState(setup.theme);
   const [update, setUpdate] = useState<UpdateStatus>();
+  // Keep the banner through a re-check after an expired offer or failed restart,
+  // so the check's progress and any error stay where the user clicked.
+  const [updateBannerVisible, setUpdateBannerVisible] = useState(false);
+  function receive(value: UpdateStatus) {
+    setUpdate(value);
+    setUpdateBannerVisible(
+      (shown) =>
+        !!(value.latest || value.manualDownload) ||
+        (shown && (value.stage === 'checking' || value.stage === 'error')),
+    );
+  }
+  const updating =
+    update?.stage === 'downloading' || update?.stage === 'installing' || update?.stage === 'restarting';
   useEffect(() => {
     if (compact) return;
-    const off = api.onUpdate(setUpdate);
-    void api.updates('status').then(setUpdate);
+    let received = false;
+    const off = api.onUpdate((value) => {
+      received = true;
+      receive(value);
+    });
+    void api.updates('status').then((value) => {
+      if (!received) receive(value);
+    });
     return off;
   }, []);
   const [page, setPage] = useState<Page>('timers');
@@ -228,7 +287,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   }, [message]);
   useEffect(() => {
     const off = api.onShow((view) => {
-      if (document.querySelector('dialog[open]')) return;
+      if (updating || document.querySelector('dialog[open]')) return;
       if (/^edit:\d+$/.test(view)) {
         const project = state.projects.find((p) => p.id === Number(view.slice(5)));
         if (project) open({ kind: 'project', project });
@@ -257,7 +316,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       off();
       window.removeEventListener('blur', hide);
     };
-  }, [state.projects]);
+  }, [state.projects, updating]);
   useEffect(() => {
     if (!compact && !document.querySelector('dialog[open]'))
       document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
@@ -368,6 +427,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       }
     },
     update,
+    updateBannerVisible,
     weekly,
     setWeekly,
     state: displayed,
@@ -407,6 +467,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
+        updating ||
         e.defaultPrevented ||
         e.repeat ||
         e.metaKey ||
@@ -438,7 +499,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [state, page, date, today, editor, conflict]);
+  }, [state, page, date, today, editor, conflict, updating]);
   const Screen = screens[page];
   return (
     <div data-revision={state.revision} className={'td ' + (compact ? 'tray' : 'list')}>
@@ -447,7 +508,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       ) : (
         <div className="page">
           <Navigation ui={ui} />
-          <main className="main" key={page === 'settings' ? page + preferencesVisit : page}>
+          {update && updateBannerVisible && <UpdateBanner update={update} busy={updating} />}
+          <main className="main" inert={updating} key={page === 'settings' ? page + preferencesVisit : page}>
             <Screen ui={ui} />
           </main>
         </div>

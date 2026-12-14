@@ -32,6 +32,7 @@ import {
   existsSync,
 } from 'node:fs';
 import { execFile } from 'node:child_process';
+import { promises as originalFs } from 'node:original-fs';
 import { promisify } from 'node:util';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -39,7 +40,8 @@ import { Tracker } from './store';
 import { Service } from './service';
 import { LocalBridge } from './bridge';
 import { BackupClient } from './backup-client';
-import { Updates, releases } from './updates';
+import { InstallError, ManualInstallError, Updates, releases } from './updates';
+import { macUpdate, windowsUpdate } from './install-update';
 import { publicKeys } from './update-key.json';
 import { isDamagedDatabase, recoverDatabase } from './recovery';
 import type { Entry, State, StateUpdate, Setup, BackupTask, BackupReply, TransferResult } from './model';
@@ -338,9 +340,9 @@ function windowFor(compact: boolean) {
   w.webContents.session.setPermissionRequestHandler((_wc, _p, reply) => reply(false));
   w.webContents.session.setPermissionCheckHandler(() => false);
   w.on('close', (e) => {
-    if (!quitting) {
+    if (!flushed) {
       e.preventDefault();
-      w.hide();
+      if (!quitting) w.hide();
     }
   });
   if (compact) {
@@ -677,6 +679,7 @@ function enableUpdates() {
   let notified = '';
   const updates = new Updates({
     current: app.getVersion(),
+    restartFailed: process.argv.includes('--update-failed'),
     publicKeys,
     windows: !mac,
     temp: app.getPath('temp'),
@@ -692,17 +695,45 @@ function enableUpdates() {
         notified = status.latest;
         const notification = new Notification({
           title: 'Clockstitch ' + status.latest + ' is ready',
-          body: 'Open Settings to install the update.',
+          body: 'Open Clockstitch to install and restart. Timers keep running.',
         });
-        notification.on('click', () => showMain('settings'));
+        notification.on('click', () => showMain());
         notification.show();
       }
     },
-    async install(file) {
-      if (quitting || transferring || service.snapshot().pending) throw Error('Finish pending tasks.');
-      const error = await shell.openPath(file);
-      if (error) throw Error(error);
-      app.quit();
+    async install(file, version, expires) {
+      const restart = async (options: { execPath: string; args: string[] }) => {
+        // Recheck after staging. A connector or a transfer may have started during the download.
+        if (quitting || transferring || choosingDestination || confirmingDelete || service.snapshot().pending)
+          throw new InstallError('Finish the pending request, then try the update again.');
+        try {
+          await prepareToQuit();
+          if (Date.now() >= expires) throw new InstallError('The update expired.');
+          app.relaunch(options);
+        } catch (error) {
+          // No relaunch was armed. Resume normal operation and let the caller
+          // remove the staged update and report the failure in the banner.
+          quitting = false;
+          backupTimer = setInterval(checkBackups, 30_000);
+          bridge.sync(service.snapshot().settings.connector);
+          throw error;
+        }
+        // An armed relaunch cannot be cancelled. Run the will-quit cleanup
+        // explicitly, then exit even if a window would veto a normal quit.
+        try {
+          closeResources();
+        } catch (error) {
+          console.error(error);
+        } finally {
+          app.exit(0);
+        }
+      };
+      if (!app.isPackaged)
+        throw new ManualInstallError('Only installed copies of Clockstitch can restart to update.');
+      if (mac) {
+        // Remove the staged app.asar as a file, not Electron's virtual directory.
+        await macUpdate(file, process.execPath, version, restart, { remove: originalFs.rm });
+      } else await restart(windowsUpdate(file, process.execPath, process.env.LOCALAPPDATA ?? ''));
     },
   });
   ipcMain.handle('updates', async (e, op) => {
@@ -719,22 +750,6 @@ function enableUpdates() {
       return updates.status();
     }
     if (op !== 'check' && op !== 'install') throw Error('Unknown update operation.');
-    if (op === 'install') {
-      if (!updates.status().latest) return updates.status();
-      const result = await dialog.showMessageBox(main, {
-        type: 'question',
-        message: 'Install Clockstitch ' + updates.status().latest + '?',
-        detail:
-          'After download and verification, Clockstitch will quit. Running timers keep counting. ' +
-          (mac
-            ? 'Drag Clockstitch to Applications. Choose Replace if prompted.'
-            : 'Follow the steps in Setup to finish the update.'),
-        buttons: ['Cancel', 'Download and install'],
-        cancelId: 0,
-        defaultId: 1,
-      });
-      if (result.response !== 1) return updates.status();
-    }
     return updates.run(op);
   });
   if (app.isPackaged && process.env.CLOCKSTITCH_NO_UPDATE_CHECK !== '1') {
@@ -1008,31 +1023,40 @@ function boot() {
   main.on('session-end', shutdown);
   app.on('activate', () => showMain());
 }
+async function prepareToQuit() {
+  quitting = true;
+  clearInterval(backupTimer);
+  bridge?.stop();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      backups.run({ kind: 'close' }).catch((e) => console.error(e)),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          void backups.terminate();
+          resolve();
+        }, 8000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function closeResources() {
+  bridge?.stop();
+  service?.close();
+  tray?.destroy();
+}
 let flushed = false;
 app.on('before-quit', (event) => {
   if (flushed || !backupTimer) return;
   event.preventDefault();
   if (quitting) return;
-  quitting = true;
-  clearInterval(backupTimer);
-  bridge?.stop();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  void Promise.race([
-    backups.run({ kind: 'close' }).catch((e) => console.error(e)),
-    new Promise<void>((resolve) => {
-      timer = setTimeout(() => {
-        void backups.terminate();
-        resolve();
-      }, 8000);
-    }),
-  ]).finally(() => {
-    clearTimeout(timer);
-    flushed = true;
-    app.quit();
-  });
+  void prepareToQuit()
+    .catch((error) => console.error(error))
+    .finally(() => {
+      flushed = true;
+      app.quit();
+    });
 });
-app.on('will-quit', () => {
-  bridge?.stop();
-  service?.close();
-  tray?.destroy();
-});
+app.on('will-quit', closeResources);

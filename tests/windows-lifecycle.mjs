@@ -185,6 +185,36 @@ await verify(false);
 await verifyData(copies);
 await reopen();
 console.log('Repair restored missing resources and preserved the timer and backups.');
+// The new switch must reopen the installed executable, unlike ordinary /S.
+// Limit the check and cleanup to the child of this specific Setup invocation
+// inside the disposable test account. Reopen normally to check persisted data.
+execFileSync(
+  'powershell.exe',
+  [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    `
+    $ErrorActionPreference = 'Stop'
+    $installer = Start-Process -FilePath '${setup.replaceAll("'", "''")}' -ArgumentList '/S','/CLOCKSTITCHUPDATE' -PassThru
+    if (-not $installer.WaitForExit(120000) -or $installer.ExitCode -ne 0) { throw 'Silent update failed' }
+    $child = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($installer.Id)" |
+      Where-Object { $_.ExecutablePath -eq '${exe.replaceAll("'", "''")}' }
+    if (@($child).Count -ne 1 -or $child.CommandLine -match '--update-failed') { throw 'Setup did not restart Clockstitch' }
+    $window = Get-Process -Id $child.ProcessId
+    try {
+      if (-not $window.WaitForInputIdle(20000)) { throw 'Clockstitch did not reopen' }
+    } finally {
+      if (-not $window.HasExited) { $window.Kill(); $window.WaitForExit() }
+    }
+  `,
+  ],
+  { timeout: 155000, stdio: 'inherit' },
+);
+await verify(false);
+await reopen();
+await verifyData(copies);
+console.log('Silent update relaunched Clockstitch and preserved the shortcut preference and data.');
 await remove();
 await verifyData(copies);
 run(setup, ['/S']);

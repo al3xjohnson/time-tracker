@@ -75,6 +75,7 @@ export type Editor =
   | { kind: 'delete'; id: number };
 export type UI = {
   update?: UpdateStatus;
+  updateBannerVisible: boolean;
   weekly: boolean;
   setWeekly: (value: boolean) => void;
   state: State;

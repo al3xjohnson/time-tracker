@@ -94,7 +94,11 @@ Shortcuts apply while Clockstitch has focus. Number keys work on today’s Timer
 
 **Why is the connector offline?** Open Clockstitch and enable **Settings → Integrations → Local access**. Run **Test local helper**. Copy fresh instructions or MCP configuration if you moved the app. A client needs local execution on this computer.
 
-**How do I update or uninstall?** Installed builds check after launch and every six hours. Choose **Settings → Check for updates** or use the update badge. Confirm **Install update**, then complete Setup or drag Clockstitch into Applications and choose **Replace**. If the signed update window has expired, choose **Open releases** in Settings to get the installer from [GitHub Releases](https://github.com/clockstitch/clockstitch/releases). For manual updates, quit the app and close connector clients first. Use Windows Installed apps or move the Mac app to Trash to uninstall. Local data stays in place.
+**How do I check my version and update?** Open **Settings** to see **Current version** or choose **Check for updates**. Installed copies check 30 seconds after launch and every six hours while running. When a new version is available, click **Install update** below the main navigation. Clockstitch verifies the download, installs it and restarts. Timers keep counting.
+
+If the update expires, choose **Check for updates** in the banner to get a fresh offer. When automatic installation is blocked, such as after an expired offer, a read-only installation or a failed replacement, **Settings → Current version** shows **Open releases** for a manual download from [GitHub Releases](https://github.com/clockstitch/clockstitch/releases). For manual updates, quit the app and close connector clients first.
+
+**How do I uninstall?** Use Windows Installed apps or move the Mac app to Trash. Local data stays in place.
 
 [Report a bug](https://github.com/clockstitch/clockstitch/issues/new/choose) · [Report a vulnerability privately](SECURITY.md)
 

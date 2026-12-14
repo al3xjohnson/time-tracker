@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { UpdateStatus } from './model';
 
 export const releases = 'https://github.com/clockstitch/clockstitch/releases';
-const expiredMessage = 'Update information expired. Download the latest installer from GitHub Releases.';
+const expiredMessage = 'Update information expired. Check again or open GitHub Releases from Settings.';
 const agent =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
@@ -15,6 +15,8 @@ const manifest = z.strictObject({
   mac: hash,
 });
 type Release = z.infer<typeof manifest> & { expires: number };
+export class InstallError extends Error {}
+export class ManualInstallError extends InstallError {}
 const day = 86400000;
 function readManifest(bytes: Buffer, keys: string[], now: number): Release {
   const { payload, signature, issued, expires, proof } = JSON.parse(bytes.toString('utf8'));
@@ -88,34 +90,48 @@ export class Updates {
   constructor(
     private options: {
       current: string;
+      restartFailed?: boolean;
       publicKeys: string[];
       clock?: () => number;
       windows: boolean;
       temp: string;
       change: (status: UpdateStatus) => void;
-      install: (path: string) => Promise<void>;
+      install: (path: string, version: string, expires: number) => Promise<void>;
       download?: typeof download;
     },
   ) {
-    this.state = { current: options.current, stage: 'idle' };
+    this.state = options.restartFailed
+      ? {
+          current: options.current,
+          stage: 'error',
+          restartFailed: true,
+          manualDownload: true,
+          error: 'Close any open connector sessions and check for updates again.',
+        }
+      : { current: options.current, stage: 'idle' };
   }
   status() {
     return this.state;
   }
-  private send(stage: UpdateStatus['stage'], error?: string, progress?: number) {
+  private send(
+    stage: UpdateStatus['stage'],
+    details: Pick<UpdateStatus, 'progress' | 'error' | 'manualDownload'> = {},
+  ) {
     this.state = {
       current: this.options.current,
       latest: this.release?.version,
       stage,
-      ...(error ? { error } : {}),
-      ...(error?.startsWith(expiredMessage) && !this.release ? { manualDownload: true } : {}),
-      ...(progress !== undefined ? { progress } : {}),
+      ...details,
     };
     this.options.change(this.state);
     return this.state;
   }
+  private expired() {
+    this.release = undefined;
+    return this.send('error', { error: expiredMessage, manualDownload: true });
+  }
   async run(action: 'check' | 'install') {
-    if (this.state.stage === 'downloading' || this.state.stage === 'checking') return this.state;
+    if (['checking', 'downloading', 'installing', 'restarting'].includes(this.state.stage)) return this.state;
     const {
       current,
       windows,
@@ -140,8 +156,7 @@ export class Updates {
           // A replayed stale response must not displace a valid cached offer.
           if (this.release && this.release.expires > now && !newer(next.version, this.release.version))
             return this.send('available');
-          this.release = undefined;
-          return this.send('error', expiredMessage);
+          return this.expired();
         }
         if (
           !this.release ||
@@ -152,19 +167,15 @@ export class Updates {
         }
         return this.send(this.release ? 'available' : 'current');
       } catch {
-        return this.send(
-          'error',
-          'Could not verify the latest version. Check your connection and try again.',
-        );
+        return this.send('error', {
+          error: 'Could not verify the latest version. Check your connection and try again.',
+        });
       }
     }
     const release = this.release;
     if (!release) return this.state;
-    if (release.expires <= clock()) {
-      this.release = undefined;
-      return this.send('error', expiredMessage);
-    }
-    this.send('downloading', undefined, 0);
+    if (release.expires <= clock()) return this.expired();
+    this.send('downloading');
     let dir: string | undefined;
     try {
       const file = windows ? 'Clockstitch-Setup.exe' : 'Clockstitch.dmg';
@@ -186,7 +197,7 @@ export class Updates {
               const percent = Math.min(99, Math.floor((received * 100) / total));
               if (percent > lastPercent) {
                 lastPercent = percent;
-                this.send('downloading', undefined, percent);
+                this.send('downloading', { progress: percent });
               }
             }
           },
@@ -197,23 +208,26 @@ export class Updates {
       }
       if (digest.digest('hex') !== (windows ? release.windows : release.mac))
         throw Error('Checksum mismatch');
-      if (release.expires <= clock()) {
-        this.release = undefined;
-        throw Error(expiredMessage);
-      }
-      await install(path);
-      return this.send('opened');
+      if (release.expires <= clock()) throw Error(expiredMessage);
+      this.send('installing');
+      await install(path, release.version, release.expires);
+      return this.send('restarting');
     } catch (error) {
       if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
-      return this.send(
-        'error',
-        error instanceof Error &&
-          /^(Download timed out|Download unavailable|Unexpected download size|Checksum mismatch|Empty response|Update information expired)/.test(
-            error.message,
-          )
-          ? error.message + ' Your installed version is unchanged.'
-          : 'The installer could not be verified or opened. Your installed version is unchanged.',
-      );
+      if (release.expires <= clock()) return this.expired();
+      if (error instanceof ManualInstallError)
+        return this.send('error', { error: error.message, manualDownload: true });
+      return this.send('error', {
+        error:
+          error instanceof InstallError
+            ? error.message
+            : error instanceof Error &&
+                /^(Download timed out|Download unavailable|Unexpected download size|Checksum mismatch|Empty response|Update information expired)/.test(
+                  error.message,
+                )
+              ? error.message + ' Your installed version is unchanged.'
+              : 'Could not install the update. Your installed version is unchanged. Try again.',
+      });
     }
   }
 }

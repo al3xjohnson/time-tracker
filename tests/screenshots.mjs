@@ -65,6 +65,9 @@ try {
   const close = () => p.locator('dialog[open]').getByRole('button', { name: 'Cancel', exact: true }).click();
   await load('empty');
   await take('welcome');
+  await load('update');
+  await p.getByRole('button', { name: 'Install update' }).waitFor();
+  await take('update');
   await load();
   await take('timers');
   await size(680, 520);

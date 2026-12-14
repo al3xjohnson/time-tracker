@@ -104,7 +104,14 @@ function exampleState(state, now, variant) {
 ipcMain.handle('snapshot', (event) =>
   gallery ? exampleState(state, now, new URL(event.sender.getURL()).searchParams.get('scene')) : state,
 );
-ipcMain.handle('updates', () => ({ current: require('../package.json').version, stage: 'idle' }));
+ipcMain.handle('updates', (event) => {
+  const current = require('../package.json').version;
+  if (gallery && new URL(event.sender.getURL()).searchParams.get('scene') === 'update') {
+    const [major, minor, patch] = current.split('.');
+    return { current, latest: [major, minor, Number(patch) + 1].join('.'), stage: 'available' };
+  }
+  return { current, stage: 'idle' };
+});
 // Reproduce the ordering seen on Windows. Hold the first acknowledgement
 // until the renderer sends its next action against the committed revision.
 let acknowledge;
