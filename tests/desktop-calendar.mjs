@@ -127,9 +127,174 @@ try {
   await again.main.getByText('1 to review · 0 upcoming').waitFor();
   await click(again.main, 'Skip meeting');
   await again.main.getByText('All caught up').waitFor();
+  await checkAccounts(app, again.main);
   console.log(
-    'Calendar import, prompts, keyboard review, billing, deferral, restart and accessible layouts passed.',
+    'Multiple accounts, project defaults, calendar import, prompts, keyboard review, billing, deferral, restart and accessible layouts passed.',
   );
 } finally {
   await clean(dir, app);
+}
+
+async function checkAccounts(app, page) {
+  page.setDefaultTimeout(6000);
+  const go = (name) => click(page, name);
+  // Exercise the real main process, loopback callback, IPC and SQLite. All
+  // external traffic and credential storage are stubbed in this test profile.
+  await app.evaluate(({ safeStorage, Notification, shell }) => {
+    Notification.isSupported = () => false;
+    safeStorage.isEncryptionAvailable = () => true;
+    safeStorage.getSelectedStorageBackend = () => 'test';
+    safeStorage.encryptStringAsync = async (text) => Buffer.from(text);
+    safeStorage.decryptStringAsync = async (data) => ({ result: Buffer.from(data).toString() });
+    const callback = globalThis.fetch;
+    let account = 0;
+    shell.openExternal = async (url) => {
+      const request = new URL(url);
+      const target = new URL(request.searchParams.get('redirect_uri'));
+      if (!['127.0.0.1', 'localhost'].includes(target.hostname)) throw Error('Unexpected sign-in redirect');
+      target.searchParams.set('state', request.searchParams.get('state'));
+      target.searchParams.set('code', String(++account));
+      await callback(target);
+    };
+    const end = Math.floor(Date.now() / 60000) * 60000 - 5 * 3600000;
+    const event = {
+      iCalUID: 'sample-work',
+      summary: 'Homepage design review',
+      start: { dateTime: new Date(end - 1800000).toISOString() },
+      end: { dateTime: new Date(end).toISOString() },
+    };
+    globalThis.fetch = async (input, options) => {
+      const url = new URL(input);
+      if (url.pathname.endsWith('/token')) {
+        const id = options.body.get('code') || options.body.get('refresh_token');
+        return Response.json({ access_token: id, refresh_token: id });
+      }
+      const work = options.headers.Authorization === 'Bearer 1';
+      if (url.pathname.endsWith('/calendarList'))
+        return Response.json({
+          items: work
+            ? [
+                { id: 'morgan@example.test', summary: 'Work', primary: true },
+                { id: 'clients', summary: 'Client meetings' },
+                { id: 'team', summary: 'Team events' },
+                { id: 'holidays', summary: 'Holidays' },
+              ]
+            : [{ id: 'morgan.personal@example.test', summary: 'Personal', primary: true }],
+        });
+      if (url.pathname.endsWith('/calendars'))
+        return Response.json({
+          value: [
+            {
+              id: 'office',
+              name: 'Office',
+              isDefaultCalendar: true,
+              owner: { address: 'morgan@studio.example.test' },
+            },
+            { id: 'partner', name: 'Partner meetings' },
+          ],
+        });
+      if (url.pathname.endsWith('/events'))
+        return Response.json({ items: url.pathname.includes('/clients/') ? [event] : [] });
+      if (url.pathname.endsWith('/calendarView')) return Response.json({ value: [] });
+      throw Error('Unexpected provider request');
+    };
+  });
+  await go('New project');
+  await page.getByLabel('Project name').fill('Client work');
+  await go('Create project');
+  await go('Settings');
+  await go('Integrations');
+  await go('Connect Google Calendar');
+  await page.getByLabel('Application client ID').fill('google-app');
+  await go('Continue in browser');
+  const pick = (name) => page.getByLabel('Default project for ' + name + ' (optional)', { exact: true });
+  await pick('Work').waitFor();
+  assert.equal(await pick('Work').inputValue(), '');
+  assert.equal(await pick('Client meetings').isDisabled(), true);
+  await page.getByRole('checkbox', { name: 'Client meetings' }).check();
+  await pick('Client meetings').selectOption({ label: 'Client work' });
+  const save = async () => {
+    await go('Save calendars');
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  };
+  await save();
+  await go('Add account for Google Calendar');
+  await page.getByLabel('Application registration').waitFor();
+  await go('Continue in browser');
+  await pick('Personal').waitFor();
+  await save();
+  await go('Connect Outlook');
+  await page.getByLabel('Application client ID').fill('outlook-app');
+  await go('Continue in browser');
+  await pick('Office').waitFor();
+  await save();
+  const row = (label) => page.getByRole('group', { name: label, exact: true });
+  const manage = async (label) => row(label).getByRole('button', { name: 'Manage calendars' }).click();
+  await page.evaluate(axe.source);
+  for (const [width, theme] of [
+    [680, 'light'],
+    [680, 'dark'],
+    [1056, 'light'],
+    [1056, 'dark'],
+  ]) {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.setViewportSize({ width, height: 850 });
+    for (const screen of ['accounts', 'calendars']) {
+      if (screen === 'calendars') {
+        await manage('morgan@example.test');
+        assert.equal(await pick('Work').inputValue(), '');
+        assert.equal(await pick('Client meetings').inputValue(), '2');
+      }
+      const result = await page.evaluate(async () => {
+        const issues = (
+          await window.axe.run(document, {
+            runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] },
+          })
+        ).violations;
+        return {
+          issues: issues.map((v) => [v.id, v.nodes.map((n) => n.target)]),
+          overflow: [
+            ...document.querySelectorAll(
+              '.main,.calendar-provider,.calendar-picker,.calendar-options,dialog',
+            ),
+          ]
+            .filter((el) => el.scrollWidth > el.clientWidth + 1)
+            .map((el) => el.className),
+        };
+      });
+      assert.deepEqual(result, { issues: [], overflow: [] });
+      if (samples)
+        await page.screenshot({
+          scale: 'css',
+          path: join(samples, 'multi-' + screen + '-' + width + '-' + theme + '.png'),
+        });
+      if (screen === 'calendars') await page.keyboard.press('Escape');
+    }
+  }
+  await go('Review meetings (1)');
+  await page.getByRole('heading', { name: 'Homepage design review' }).waitFor();
+  assert.equal(await page.getByRole('combobox', { name: 'Project', exact: true }).inputValue(), '2');
+  if (samples) await page.screenshot({ scale: 'css', path: join(samples, 'multi-preview.png') });
+  await page.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'Studio' });
+  assert.equal((await getState(page)).entries.length, 2);
+  await go('Settings');
+  await go('Integrations');
+  await manage('morgan@example.test');
+  await pick('Client meetings').selectOption('');
+  await save();
+  await go('Review meetings (1)');
+  await page.getByRole('heading', { name: 'Homepage design review' }).waitFor();
+  assert.equal(await page.getByRole('combobox', { name: 'Project', exact: true }).inputValue(), '0');
+  await go('Settings');
+  await go('Integrations');
+  await manage('morgan.personal@example.test');
+  await go('Disconnect');
+  await go('Cancel');
+  await manage('morgan.personal@example.test');
+  await go('Disconnect');
+  await go('Disconnect account');
+  await row('morgan.personal@example.test').waitFor({ state: 'detached' });
+  await row('morgan@example.test').waitFor();
+  await row('morgan@studio.example.test').waitFor();
+  await page.getByText('Review meetings (1)').waitFor();
 }

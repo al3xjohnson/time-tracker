@@ -8,18 +8,24 @@ const endpoints = {
   google: {
     authorize: 'https://accounts.google.com/o/oauth2/v2/auth',
     token: 'https://oauth2.googleapis.com/token',
-    scope: 'https://www.googleapis.com/auth/calendar.events.readonly',
-    events: 'https://www.googleapis.com/calendar/v3/calendars/primary/events',
+    scope:
+      'https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+    list: 'https://www.googleapis.com/calendar/v3/users/me/calendarList',
+    calendars: 'https://www.googleapis.com/calendar/v3/calendars/',
   },
   outlook: {
     authorize: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
     token: 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
     scope: 'offline_access https://graph.microsoft.com/Calendars.ReadBasic',
-    events: 'https://graph.microsoft.com/v1.0/me/calendarView',
+    list: 'https://graph.microsoft.com/v1.0/me/calendars',
   },
 };
-export type Client = { provider: Provider; clientId: string; secret?: string };
+export type Client = { provider: Provider; clientId: string; secret?: string; shared?: boolean };
 export type Grant = Client & { refresh: string };
+const scope = (client: Client) =>
+  client.provider === 'outlook' && client.shared
+    ? 'offline_access https://graph.microsoft.com/Calendars.Read.Shared'
+    : endpoints[client.provider].scope;
 const random = () => randomBytes(32).toString('base64url');
 const fail = () => Error('Calendar request failed. Check your connection and account permissions.');
 const headers = {
@@ -29,6 +35,7 @@ const headers = {
 const tokens = z.object({ access_token: z.string().min(1), refresh_token: z.string().min(1).optional() });
 async function exchange(client: Client, fields: Record<string, string>) {
   const body = new URLSearchParams({ ...fields, client_id: client.clientId });
+  if (client.provider === 'outlook') body.set('scope', scope(client));
   if (client.provider === 'google' && client.secret) body.set('client_secret', client.secret);
   const res = await fetch(endpoints[client.provider].token, {
     method: 'POST',
@@ -64,11 +71,11 @@ export async function authorize(client: Client, open: (url: string) => Promise<v
       redirect_uri: redirect,
       response_type: 'code',
       state,
-      scope: config.scope,
+      scope: scope(client),
       code_challenge_method: 'S256',
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
       ...(client.provider === 'google'
-        ? { access_type: 'offline', prompt: 'consent' }
+        ? { access_type: 'offline', prompt: 'select_account consent' }
         : { prompt: 'select_account' }),
     }).toString();
     const code = await new Promise<string>((resolve, reject) => {
@@ -173,9 +180,119 @@ const outlookPage = z.object({
   ),
 });
 const utc = (time: string) => Date.parse(/(Z|[+-]\d\d:\d\d)$/i.test(time) ? time : time + 'Z');
-export async function fetchCalendar(provider: Provider, access: string, from: number, until: number) {
-  const endpoint = endpoints[provider].events;
-  const url = new URL(endpoint);
+// Provider IDs are always a single encoded path segment. Only list responses supply them.
+const remoteId = z
+  .string()
+  .min(1)
+  .max(2048)
+  .refine((id) => id !== '.' && id !== '..');
+const googleList = z.object({
+  nextPageToken: z.string().optional(),
+  items: z.array(
+    z.object({
+      id: remoteId,
+      summary: z.string(),
+      summaryOverride: z.string().optional(),
+      primary: z.boolean().optional(),
+    }),
+  ),
+});
+const outlookList = z.object({
+  '@odata.nextLink': z.string().optional(),
+  value: z.array(
+    z.object({
+      id: remoteId,
+      name: z.string(),
+      isDefaultCalendar: z.boolean().optional(),
+      owner: z.object({ address: z.string().nullish() }).nullish(),
+    }),
+  ),
+});
+export class AccessLost extends Error {}
+async function readPage(url: URL, next: URL, access: string) {
+  // Never forward bearer credentials to another pagination path, host or redirect.
+  if (next.origin !== url.origin || next.pathname !== url.pathname || next.username || next.password)
+    throw fail();
+  const response = await fetch(next, {
+    headers: { ...headers, Authorization: 'Bearer ' + access },
+    redirect: 'error',
+    signal: AbortSignal.timeout(20000),
+  });
+  if (response.status === 403 || response.status === 404) throw new AccessLost();
+  if (!response.ok) throw fail();
+  return response.json();
+}
+export type RemoteCalendar = { id: string; name: string; primary: boolean };
+const display = (value: string) =>
+  value
+    .replace(/[\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 320);
+export async function listCalendars(provider: Provider, access: string) {
+  const url = new URL(endpoints[provider].list);
+  url.search = new URLSearchParams(
+    provider === 'google'
+      ? {
+          minAccessRole: 'reader',
+          maxResults: '250',
+          fields: 'nextPageToken,items(id,summary,summaryOverride,primary)',
+        }
+      : { $select: 'id,name,isDefaultCalendar,owner', $top: '100' },
+  ).toString();
+  const items: RemoteCalendar[] = [];
+  let label = '';
+  let next = url;
+  for (let page = 0; ; page++) {
+    if (page >= 40) throw fail();
+    const data = await readPage(url, next, access);
+    if (provider === 'google') {
+      const result = googleList.parse(data);
+      for (const e of result.items) {
+        if (e.primary) label = display(e.id);
+        items.push({
+          id: e.id,
+          name: display(e.summaryOverride || e.summary) || 'Calendar',
+          primary: !!e.primary,
+        });
+      }
+      if (!result.nextPageToken) break;
+      next.searchParams.set('pageToken', result.nextPageToken);
+    } else {
+      const result = outlookList.parse(data);
+      for (const e of result.value) {
+        if (e.isDefaultCalendar) label = display(e.owner?.address || e.name);
+        items.push({ id: e.id, name: display(e.name) || 'Calendar', primary: !!e.isDefaultCalendar });
+      }
+      if (!result['@odata.nextLink']) break;
+      next = new URL(result['@odata.nextLink']);
+    }
+  }
+  const primary = items.filter((e) => e.primary);
+  if (
+    !label ||
+    primary.length !== 1 ||
+    items.length > 10000 ||
+    new Set(items.map((e) => e.id)).size !== items.length
+  )
+    throw fail();
+  return { label, identity: digest(primary[0].id), items };
+}
+export async function fetchCalendar(
+  provider: Provider,
+  access: string,
+  from: number,
+  until: number,
+  id?: string,
+) {
+  const segment = id === undefined ? undefined : encodeURIComponent(remoteId.parse(id));
+  const url = new URL(
+    provider === 'google'
+      ? endpoints.google.calendars + (segment ?? 'primary') + '/events'
+      : segment
+        ? endpoints.outlook.list + '/' + segment + '/calendarView'
+        : 'https://graph.microsoft.com/v1.0/me/calendarView',
+  );
   const start = new Date(from).toISOString(),
     end = new Date(until).toISOString();
   url.search = new URLSearchParams(
@@ -199,15 +316,7 @@ export async function fetchCalendar(provider: Provider, access: string, from: nu
   let next = url;
   const batch: Meeting[] = [];
   for (let page = 0; page < 40; page++) {
-    // Never forward bearer credentials to a pagination host or redirect.
-    if (next.origin !== url.origin || next.pathname !== url.pathname) throw fail();
-    const response = await fetch(next, {
-      headers: { ...headers, Authorization: 'Bearer ' + access },
-      redirect: 'error',
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!response.ok) throw fail();
-    const data = await response.json();
+    const data = await readPage(url, next, access);
     if (provider === 'google') {
       const { items, nextPageToken } = googlePage.parse(data);
       for (const e of items) {

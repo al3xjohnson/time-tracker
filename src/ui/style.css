@@ -2248,6 +2248,73 @@ select {
   .calendar-settings .setting {
     padding-block: 12px;
   }
+  .calendar-provider {
+    border-bottom: 1px solid var(--line);
+    padding: 12px 0;
+    min-width: 0;
+  }
+  .calendar-provider h3 {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 15px;
+    margin: 0;
+  }
+  .calendar-provider h3 svg {
+    width: 19px;
+    height: 19px;
+    color: var(--brand);
+  }
+  .calendar-provider .account-row {
+    padding: 12px 0 8px 28px;
+    border: none;
+  }
+  .account-row .calendar-actions {
+    flex-shrink: 0;
+  }
+  .account-row strong,
+  .calendar-picker,
+  .meeting-origin,
+  .calendar-settings .panel p {
+    overflow-wrap: anywhere;
+  }
+  .panel:has(.calendar-picker) {
+    width: min(570px, calc(100% - 32px));
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .calendar-picker .spread {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .calendar-picker .disconnect {
+    color: var(--bad);
+  }
+  .calendar-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 45%);
+    gap: 16px;
+    align-items: center;
+    border-top: 1px solid var(--line);
+    padding: 10px 6px;
+  }
+  .calendar-columns input[type='checkbox'] {
+    flex: none;
+  }
+  .calendar-labels {
+    font-size: 12px;
+    font-weight: 760;
+    color: var(--dim);
+    border: none;
+    padding-top: 0;
+  }
+  .calendar-options {
+    max-height: 42vh;
+    overflow-y: auto;
+    border-bottom: 1px solid var(--line);
+  }
+  .calendar-options select:disabled {
+    opacity: 0.55;
+  }
   .calendar-actions,
   .billing-summary,
   .meeting-link {

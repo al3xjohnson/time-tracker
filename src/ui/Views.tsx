@@ -182,8 +182,7 @@ function UndoNotice({ restore, dismiss }: NonNullable<UI['undo']>) {
 }
 function EntriesHeader({ ui }: { ui: UI }) {
   const calendar = ui.calendar;
-  const connected =
-    calendar && !!(calendar.files || calendar.pending.length || Object.keys(calendar.accounts).length);
+  const connected = calendar && !!(calendar.files || calendar.pending.length || calendar.accounts.length);
   return (
     <>
       <Heading title={pages.history[0]}>

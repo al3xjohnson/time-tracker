@@ -6,14 +6,22 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { Calendar } from '../src/calendar';
-import { authorize, fetchCalendar, renew, meeting, occurrence } from '../src/providers';
+import {
+  authorize,
+  fetchCalendar,
+  listCalendars,
+  renew,
+  meeting,
+  occurrence,
+  type Client,
+} from '../src/providers';
 import { parseInvites } from '../src/invites';
 import { Tracker } from '../src/store';
 import { Service } from '../src/service';
 import { Backups, readBackup } from '../src/backups';
 import { exportCSV, planImport } from '../src/transfers';
 import { summary } from '../src/model';
-import type { CalendarStatus, ImportBatch, Meeting } from '../src/meetings';
+import type { CalendarAccount, CalendarStatus, ImportBatch, Meeting } from '../src/meetings';
 
 const minute = 60000;
 const noon = new Date(2026, 11, 14, 12).getTime();
@@ -40,6 +48,13 @@ function setup(t: TestContext) {
   const source: { batch?: ImportBatch; fail?: boolean } = {
     batch: { events: [a, b], replaceSeries: [a.series], remove: [] },
   };
+  const auth = {
+    login: async (client: Client) => {
+      assert.ok(client.clientId);
+      return { access: 'test-access', refresh: 'sensitive-token' };
+    },
+    encrypt: async (x: string) => Buffer.from(Buffer.from(x).toString('base64')),
+  };
   const open = () =>
     new Calendar(
       join(dir, 'calendar.sqlite'),
@@ -47,9 +62,9 @@ function setup(t: TestContext) {
       service,
       {
         publish: (s) => publications.push(s),
-        encrypt: async (x) => Buffer.from(Buffer.from(x).toString('base64')),
+        encrypt: (data) => auth.encrypt(data),
         decrypt: async (x) => Buffer.from(x.toString(), 'base64').toString(),
-        login: async () => ({ access: 'test-access', refresh: 'sensitive-token' }),
+        login: (client) => auth.login(client),
         readFile: async () => {
           if (source.fail) throw Error('file');
           return source.batch;
@@ -69,6 +84,7 @@ function setup(t: TestContext) {
     dir,
     service,
     publications,
+    auth,
     source,
     calendar,
     run: (task: unknown) => calendar.handle(task),
@@ -310,12 +326,19 @@ test('OAuth in the system browser uses loopback, state and PKCE for both provide
   t.mock.method(globalThis, 'fetch', async (_: string, options: RequestInit) => {
     const body = options.body as URLSearchParams;
     assert.equal(body.get('code'), 'sample');
+    if (body.has('scope')) assert.match(body.get('scope')!, /Calendars\.ReadBasic$/);
     assert.equal(createHash('sha256').update(body.get('code_verifier')!).digest('base64url'), challenge);
     return Response.json({ access_token: 'access', refresh_token: 'refresh' });
   });
   const browser = async (url: string) => {
     const p = new URL(url).searchParams;
     assert.equal(p.get('code_challenge_method'), 'S256');
+    assert.match(p.get('prompt')!, /select_account/);
+    const scopes = p.get('scope')!;
+    if (new URL(url).hostname === 'accounts.google.com') {
+      assert.match(scopes, /calendar\.calendarlist\.readonly/);
+      assert.match(scopes, /calendar\.events\.readonly/);
+    } else assert.match(scopes, /Calendars\.ReadBasic$/);
     challenge = p.get('code_challenge')!;
     const target = p.get('redirect_uri')!;
     assert.match(target, /^http:\/\/(127\.0\.0\.1|localhost):\d+\/$/);
@@ -332,6 +355,16 @@ test('OAuth in the system browser uses loopback, state and PKCE for both provide
   }
   await assert.rejects(authorize({ provider: 'google', clientId: 'fake-id' }, browser, AbortSignal.abort()));
 });
+const googleList = { items: [{ id: 'work@example.test', summary: 'Work', primary: true }] };
+const choose = (account: CalendarAccount, ...projects: (number | undefined | false)[]) => ({
+  op: 'select',
+  accountId: account.id,
+  calendars: account.calendars.map(({ id }, i) => ({
+    id,
+    enabled: projects[i] !== false,
+    projectId: projects[i] || undefined,
+  })),
+});
 test('Account refresh persists rotations, rejects partial failures and disconnects without modifying tracked time', async (t) => {
   const { run, clock, calendar, publications } = setup(t);
   let failure = false,
@@ -346,18 +379,23 @@ test('Account refresh persists rotations, rejects partial failures and disconnec
         ...(!rotated ? { refresh_token: 'rotated' } : {}),
       });
     }
+    if (String(url).includes('/calendarList')) return Response.json(googleList);
     return Response.json({ items: rotated ? [] : [google] });
   });
   clock.now = Date.parse('2026-12-14T15:35Z');
   const task = { op: 'connect', provider: 'google', clientId: 'test-id', secret: 'desktop-secret' };
   const started = run(task);
-  assert.match((await run({ op: 'disconnect', provider: 'google' })).error!, /Wait/);
   assert.match((await run(task)).error!, /busy/);
   const result = await started;
-  assert.equal(result.status?.pending.length, 1);
+  assert.equal(result.status?.pending.length, 0);
   assert.doesNotMatch(JSON.stringify(result), /sensitive-token|test-access|desktop-secret/);
-  const sync = { op: 'sync', provider: 'google' };
-  await run(sync);
+  const account = result.status!.accounts[0],
+    accountId = account.id;
+  const sync = { op: 'sync', accountId };
+  const selecting = run(choose(account));
+  assert.match((await run({ op: 'disconnect', accountId })).error!, /Wait/);
+  assert.match((await run(sync)).error!, /busy/);
+  assert.equal((await selecting).status?.pending.length, 1);
   rotated = true;
   failure = true;
   assert.match((await run(sync)).error!, /unavailable/);
@@ -377,7 +415,7 @@ test('Account refresh persists rotations, rejects partial failures and disconnec
   calendar.tick();
   await new Promise((r) => setImmediate(r));
   assert.equal(bodies.length, before + 1);
-  assert.deepEqual((await run({ op: 'disconnect', provider: 'google' })).status?.accounts, {});
+  assert.deepEqual((await run({ op: 'disconnect', accountId })).status?.accounts, []);
   assert.ok((await run(sync)).error);
 });
 
@@ -388,7 +426,7 @@ test('Synced backup copies keep billing labels and exclude pending invitations a
   const title = 'Pending meeting not approved';
   source.batch = { events: [a, meeting('private', title, a.start, a.end)], remove: [], replaceSeries: [] };
   await run({ op: 'import' });
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [] }));
+  t.mock.method(globalThis, 'fetch', async () => Response.json(googleList));
   assert.equal(
     (await run({ op: 'connect', provider: 'google', clientId: 'sample-id', secret: 'example-secret' })).error,
     undefined,
@@ -419,10 +457,317 @@ test('Synced backup copies keep billing labels and exclude pending invitations a
   assert.equal(data.entries[0].billing, 'billable');
   const raw = readFileSync(path);
   assert.ok(!raw.includes(title));
+  assert.ok(!raw.includes('work@example.test'));
   const privateCache = new DatabaseSync(join(dir, 'calendar.sqlite'), { readOnly: true });
-  const credential = privateCache.prepare('SELECT credentials FROM accounts').get()!
+  const credential = privateCache.prepare('SELECT credentials FROM connections').get()!
     .credentials as Uint8Array;
   privateCache.close();
   assert.ok(credential.length > 0);
   assert.ok(!raw.includes(Buffer.from(credential)));
+});
+
+test('Calendar discovery follows safe pages and encodes selected IDs as a single path segment', async (t) => {
+  const response: unknown[] = [
+    { ...googleList, nextPageToken: 'second' },
+    { items: [{ id: 'shared/1?x=2', summary: 'Shared', summaryOverride: 'Team' }] },
+    { items: [] },
+    {
+      value: [{ id: 'one', name: 'Default', isDefaultCalendar: true, owner: { address: 'a@example.test' } }],
+      '@odata.nextLink': 'https://graph.microsoft.com/v1.0/me/calendars?$skip=1',
+    },
+    { value: [{ id: 'two', name: 'Other' }] },
+    { value: [], '@odata.nextLink': 'https://graph.microsoft.com/v1.0/me/contacts' },
+    { items: [{ id: '..', summary: 'Suspicious', primary: true }] },
+    { items: [] },
+  ];
+  const requests: URL[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL, options: RequestInit) => {
+    requests.push(new URL(url));
+    assert.equal(new Headers(options.headers).get('authorization'), 'Bearer access');
+    assert.equal(options.redirect, 'error');
+    return Response.json(response.shift());
+  });
+  const g = await listCalendars('google', 'access');
+  assert.equal(g.items[1].name, 'Team');
+  assert.equal(requests[1].searchParams.get('pageToken'), 'second');
+  await fetchCalendar('google', 'access', 0, 1, g.items[1].id);
+  assert.equal(requests[2].pathname, '/calendar/v3/calendars/shared%2F1%3Fx%3D2/events');
+  const o = await listCalendars('outlook', 'access');
+  assert.equal(o.items.length, 2);
+  assert.equal(o.label, 'a@example.test');
+  await assert.rejects(listCalendars('outlook', 'access'));
+  await assert.rejects(listCalendars('google', 'access'));
+  await assert.rejects(listCalendars('google', 'access'));
+  assert.equal(requests.length, 8);
+});
+
+test('Two accounts of each provider keep selections, secrets and projects isolated across restart', async (t) => {
+  const { auth, run, clock, calendar, restart, service, dir } = setup(t);
+  clock.now = Date.parse('2026-12-14T15:35Z');
+  let identity = 'google1';
+  const calls: string[] = [];
+  auth.login = async (client) => {
+    assert.equal(client.provider, identity.slice(0, -1));
+    assert.equal(client.clientId, client.provider + '-app');
+    assert.equal(client.secret, client.provider === 'google' ? 'desktop-secret' : undefined);
+    assert.equal(client.shared, identity === 'outlook2');
+    assert.ok(!('refresh' in client));
+    return { access: identity, refresh: 'private-' + identity };
+  };
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, options: RequestInit) => {
+    if (String(url).includes('/token')) {
+      const body = options.body as URLSearchParams;
+      const id = body.get('refresh_token')!.slice('private-'.length);
+      assert.equal(body.get('client_id'), id.slice(0, -1) + '-app');
+      if (id.startsWith('outlook'))
+        assert.equal(
+          body.get('scope'),
+          'offline_access https://graph.microsoft.com/' +
+            (id === 'outlook2' ? 'Calendars.Read.Shared' : 'Calendars.ReadBasic'),
+        );
+      else assert.equal(body.has('scope'), false);
+      return Response.json({ access_token: id });
+    }
+    const id = new Headers(options.headers).get('authorization')!.slice(7);
+    const path = new URL(url).pathname;
+    if (path.endsWith('calendarList'))
+      return Response.json({
+        items: [
+          { id: id + '@example.test', summary: 'Personal', primary: true },
+          { id: 'remote-team', summary: 'Team' },
+        ],
+      });
+    if (path.endsWith('/calendars'))
+      return Response.json({
+        value: [
+          {
+            id: 'remote-' + id,
+            name: 'Work',
+            isDefaultCalendar: true,
+            owner: { address: id + '@example.test' },
+          },
+          { id: 'remote-team', name: 'Team' },
+        ],
+      });
+    calls.push(id + ' ' + path);
+    if (path.endsWith('/events')) return Response.json({ items: [google] });
+    return Response.json({ value: [outlook] });
+  });
+  const accounts: CalendarAccount[] = [];
+  for (const provider of ['google', 'outlook']) {
+    identity = provider + '1';
+    const first = await run({
+      op: 'connect',
+      provider,
+      clientId: provider + '-app',
+      secret: provider === 'google' ? 'desktop-secret' : undefined,
+    });
+    assert.ifError(first.error);
+    const account = first.status!.accounts.at(-1)!;
+    accounts.push(account);
+    assert.match((await run({ op: 'addAccount', accountId: account.id })).error!, /already connected/);
+    identity = provider + '2';
+    const other = await run({ op: 'addAccount', accountId: account.id, shared: provider === 'outlook' });
+    assert.ifError(other.error);
+    assert.doesNotMatch(JSON.stringify(other), /private-|remote-|desktop-secret|-app/);
+    accounts.push(other.status!.accounts.at(-1)!);
+  }
+  const [g1, g2, o1, o2] = accounts;
+  assert.deepEqual(calls, []);
+  assert.match((await run({ op: 'reconnect', accountId: o1.id, shared: true })).error!, /original account/);
+  assert.ok((await run({ ...choose(g1), accountId: g2.id })).error);
+  const repeated = choose(g1).calendars[0];
+  assert.ok((await run({ ...choose(g1), calendars: [repeated, repeated] })).error);
+  assert.ok((await run({ ...choose(g1), calendars: [] })).error);
+  assert.ok((await run({ ...choose(g1), remote: 'anything' })).error);
+  assert.match((await run(choose(g1, 123))).error!, /active project/);
+  assert.deepEqual(calls, []);
+  const first = await run(choose(g1, undefined, false));
+  assert.ifError(first.error);
+  assert.equal(first.status?.pending[0].projectId, undefined);
+  const saved = await run(choose(g1, 1, false));
+  assert.equal(saved.status?.pending[0].projectId, 1);
+  assert.equal(calls.length, 1);
+  await run(choose(g2, false, 1));
+  await run(choose(o1, 1, undefined));
+  assert.equal(calendar.status().pending[0].projectId, 1);
+  const conflict = await run(choose(o2, false, 2));
+  assert.deepEqual(calls, [
+    'google1 /calendar/v3/calendars/google1%40example.test/events',
+    'google2 /calendar/v3/calendars/remote-team/events',
+    'outlook1 /v1.0/me/calendars/remote-outlook1/calendarView',
+    'outlook1 /v1.0/me/calendars/remote-team/calendarView',
+    'outlook2 /v1.0/me/calendars/remote-team/calendarView',
+  ]);
+  assert.equal(conflict.status?.pending.length, 1);
+  assert.equal(conflict.status?.pending[0].calendars?.length, 5);
+  assert.equal(conflict.status?.pending[0].projectId, undefined);
+  assert.equal(conflict.status?.pending[0].conflictingDefaults, true);
+  assert.equal(service.snapshot().entries.length, 0);
+  const reopened = restart();
+  assert.deepEqual(reopened.status().accounts, conflict.status?.accounts);
+  assert.equal(
+    (await run({ op: 'reconnect', accountId: o2.id, shared: true })).status?.accounts[3].calendars[1]
+      .projectId,
+    2,
+  );
+  service.dispatch(0, { kind: 'archive', id: 2, archived: true });
+  assert.equal(reopened.status().pending[0].projectId, 1);
+  assert.ok((await run(choose(o2, false, 2))).error);
+  service.dispatch(1, { kind: 'archive', id: 2, archived: false });
+  assert.equal((await run(choose(o2, false, undefined))).status?.pending[0].projectId, 1);
+  assert.equal((await run(choose(g1, false, false))).status?.pending[0].calendars?.length, 4);
+  const removed = await run({ op: 'disconnect', accountId: o1.id });
+  assert.equal(removed.status?.pending[0].calendars?.length, 2);
+  assert.deepEqual(
+    removed.status?.accounts.map((a) => a.id),
+    [g1.id, g2.id, o2.id],
+  );
+  assert.ok((await run(choose(o1))).error);
+  const cache = new DatabaseSync(join(dir, 'calendar.sqlite'));
+  assert.equal(cache.prepare('SELECT count(*) AS n FROM connections').get()!.n, 3);
+  assert.equal(cache.prepare('SELECT count(*) AS n FROM calendars WHERE accountId=?').get(o1.id)!.n, 0);
+  assert.equal(cache.prepare('SELECT count(*) AS n FROM events').get()!.n, 2);
+  cache.close();
+  const event = reopened.status().pending[0];
+  const logged = await run({
+    ...ref(event),
+    op: 'log',
+    projectId: 2,
+    from: event.start,
+    to: event.end,
+    billing: 'billable',
+    confirmOverlap: false,
+    revision: 2,
+    note: 'Override',
+  });
+  assert.ifError(logged.error);
+  assert.equal(logged.status?.pending.length, 0);
+  assert.equal((await run({ op: 'sync', accountId: g2.id })).status?.pending.length, 0);
+  await run({ op: 'disconnect', accountId: g2.id });
+  assert.equal(service.snapshot().entries[0].projectId, 2);
+});
+
+test('An inaccessible calendar does not block the others and new calendars start deselected', async (t) => {
+  const { run, clock, calendar, restart } = setup(t);
+  clock.now = Date.parse('2026-12-14T15:35Z');
+  let mode = 'ok',
+    other = 'shared';
+  const seen: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string | URL) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/token')) return Response.json({ access_token: 'access' });
+    if (path.endsWith('/calendarList'))
+      return Response.json({ items: [...googleList.items, { id: other, summary: 'Shared' }] });
+    seen.push(path);
+    if (path.includes('/shared/') && mode !== 'ok')
+      return new Response(null, { status: mode === 'lost' ? 403 : 503 });
+    const work = !path.includes('/shared/');
+    return Response.json({
+      items: [{ ...google, summary: work ? mode : 'private', iCalUID: work ? 'work' : 'shared' }],
+    });
+  });
+  const account = (await run({ op: 'connect', provider: 'google', clientId: 'work-app' })).status!
+    .accounts[0];
+  const sync = { op: 'sync', accountId: account.id };
+  await run(choose(account, 1, 2));
+  assert.equal(calendar.status().pending.length, 2);
+  mode = 'transient';
+  const cache = await run(sync);
+  assert.equal(cache.status?.pending.length, 2);
+  assert.ok(cache.status?.accounts[0].error);
+  assert.ok(cache.status?.accounts[0].calendars[1].error);
+  assert.ok(cache.status?.pending.some((m) => m.title === 'transient' && m.projectId === 1));
+  mode = 'lost';
+  const lost = await run(sync);
+  assert.deepEqual(
+    lost.status?.pending.map((m) => m.title),
+    ['lost'],
+  );
+  assert.ok(restart().status().accounts[0].error);
+  other = 'replacement';
+  const next = await run(sync);
+  assert.equal(next.status?.accounts[0].error, undefined);
+  assert.equal(next.status?.accounts[0].calendars[0].projectId, 1);
+  assert.equal(next.status?.accounts[0].calendars[1].enabled, false);
+  assert.equal(next.status?.accounts[0].calendars[1].projectId, undefined);
+  assert.ok(!seen.some((path) => path.includes('replacement')));
+  assert.ok((await run(choose(account))).error);
+  const paused = await run(choose(next.status!.accounts[0], false, false));
+  assert.equal(paused.status?.pending.length, 0);
+  const before = seen.length;
+  restart().tick();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(seen.length, before);
+});
+
+test('Legacy default calendars retain their encrypted credentials and meetings until an explicit upgrade', async (t) => {
+  const { dir, run, clock, restart, auth } = setup(t);
+  clock.now = Date.parse('2026-12-14T15:35Z');
+  const cache = new DatabaseSync(join(dir, 'calendar.sqlite'));
+  cache.exec('CREATE TABLE accounts(source TEXT PRIMARY KEY,credentials BLOB,synced INTEGER)');
+  const sealed = await auth.encrypt(
+    JSON.stringify({ provider: 'google', clientId: 'legacy-app', refresh: 'previous' }),
+  );
+  cache.prepare("INSERT INTO accounts VALUES('google',?,?)").run(sealed, clock.now);
+  cache
+    .prepare("INSERT INTO events VALUES('google',?,?,?,?,?)")
+    .run(a.key, a.series, a.title, clock.now - 1000, clock.now);
+  cache.close();
+  const migrated = restart().status();
+  assert.equal(migrated.pending[0].title, a.title);
+  const legacy = migrated.accounts[0];
+  assert.equal(legacy.legacy, true);
+  assert.equal(legacy.calendars[0].enabled, true);
+  let id = 'previous';
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, options: RequestInit) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/token')) {
+      assert.equal((options.body as URLSearchParams).get('refresh_token'), id);
+      id = 'rotated';
+      return Response.json({ access_token: 'access', refresh_token: id });
+    }
+    if (path.endsWith('calendarList')) return Response.json(googleList);
+    assert.equal(path, '/calendar/v3/calendars/primary/events');
+    return Response.json({ items: [google] });
+  });
+  const accountId = legacy.id;
+  assert.equal((await run({ op: 'sync', accountId })).status?.pending[0].title, 'Daily');
+  const seal = auth.encrypt;
+  auth.encrypt = async () => {
+    throw Error('sensitive diagnostic');
+  };
+  const denied = await run({ op: 'reconnect', accountId });
+  assert.match(denied.error!, /secure credential storage/);
+  assert.doesNotMatch(JSON.stringify(denied), /sensitive diagnostic/);
+  assert.equal(restart().status().accounts[0].legacy, true);
+  assert.equal((await run({ op: 'sync', accountId })).status?.pending.length, 1);
+  auth.encrypt = seal;
+  const upgraded = await run({ op: 'reconnect', accountId });
+  assert.equal(upgraded.status?.accounts[0].legacy, false);
+  assert.equal(upgraded.status?.accounts[0].calendars[0].enabled, false);
+  assert.equal(upgraded.status?.pending.length, 0);
+  assert.equal(restart().status().accounts.length, 1);
+});
+
+test('Replaced credential blobs fail closed before an account can use another account’s token', async (t) => {
+  const { dir, run } = setup(t);
+  let attempt = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    attempt++;
+    return Response.json({ items: [{ id: 'user' + attempt, primary: true, summary: 'Work' }] });
+  });
+  const connect = { op: 'connect', provider: 'google', clientId: 'work-app' };
+  const accountId = (await run(connect)).accountId!;
+  const second = (await run(connect)).accountId!;
+  const cache = new DatabaseSync(join(dir, 'calendar.sqlite'));
+  cache
+    .prepare('UPDATE connections SET credentials=(SELECT credentials FROM connections WHERE id=?) WHERE id=?')
+    .run(second, accountId);
+  cache.close();
+  const sync = await run({ op: 'sync', accountId });
+  assert.match(sync.error!, /unavailable/);
+  assert.equal(sync.status?.accounts[1].error, undefined);
+  assert.ok((await run({ op: 'addAccount', accountId })).error);
+  assert.equal(attempt, 2);
 });

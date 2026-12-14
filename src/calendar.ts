@@ -1,25 +1,23 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { Tracker } from './store';
 import type { Service } from './service';
-import { dayStart, addDays } from './model';
+import { ordered } from './model';
 import { local } from './time-format';
 import {
   calendarTask,
-  providers,
+  sourceNames,
   type CalendarReply,
   type CalendarSettings,
   type CalendarStatus,
   type CalendarTask,
-  type Provider,
+  type Meeting,
+  type Source,
   type Suggestion,
   type ImportBatch,
 } from './meetings';
-import { fetchCalendar, renew, type Grant, type Client } from './providers';
+import { CalendarAccounts, insertEvents, transaction, type AccountIO } from './calendar-accounts';
 
-type CalendarIO = {
-  login: (client: Client, signal: AbortSignal) => Promise<{ access: string; refresh: string }>;
-  encrypt: (data: string) => Promise<Buffer>;
-  decrypt: (data: Buffer) => Promise<string>;
+type CalendarIO = AccountIO & {
   readFile: (email?: string) => Promise<ImportBatch | undefined>;
   publish: (status: CalendarStatus) => void;
 };
@@ -30,9 +28,8 @@ const changed = 'Meeting changed. Review the current list and try again.';
 // Device-local calendar data is intentionally separate from transferable tracker backups.
 export class Calendar {
   private db: DatabaseSync;
-  private busy = new Set<Provider>();
+  private accounts: CalendarAccounts;
   private stop = new AbortController();
-  private errors: Partial<Record<Provider, string>> = {};
   private lastCheck = 0;
   private nextWake = 0;
   private lastMinute = '';
@@ -48,13 +45,13 @@ export class Calendar {
     this.db = new DatabaseSync(file);
     this.db.exec(`
       PRAGMA secure_delete=ON;
-      CREATE TABLE IF NOT EXISTS accounts(source TEXT PRIMARY KEY, credentials BLOB, synced INTEGER);
       CREATE TABLE IF NOT EXISTS events(source TEXT, key TEXT, series TEXT, title TEXT, start INTEGER, end INTEGER, PRIMARY KEY(source,key));
       CREATE INDEX IF NOT EXISTS series_events ON events(source,series);
       CREATE TABLE IF NOT EXISTS decisions(key TEXT PRIMARY KEY, skipped INTEGER DEFAULT 0, later INTEGER, prompted INTEGER);
       CREATE TABLE IF NOT EXISTS projects(series TEXT PRIMARY KEY,projectId INTEGER);
       CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY,after INTEGER,daily INTEGER,time TEXT,lastDay TEXT);
     `);
+    this.accounts = new CalendarAccounts(this.db, io, this.stop.signal, clock);
     const row = this.db.prepare('SELECT * FROM settings WHERE id=1').get();
     if (row) this.settings = { after: !!row.after, daily: !!row.daily, time: String(row.time) };
   }
@@ -62,92 +59,76 @@ export class Calendar {
     this.stop.abort();
     this.db.close();
   }
-  private account(provider: Provider) {
-    return this.db.prepare('SELECT * FROM accounts WHERE source=?').get(provider);
+  private activeProjects() {
+    return new Set(ordered(this.service.snapshot().projects).map((p) => p.id));
   }
-  private batch(source: Provider | 'ics', batch: ImportBatch) {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      if (source === 'ics') {
-        const series = this.db.prepare("DELETE FROM events WHERE source='ics' AND series=?");
-        const remove = this.db.prepare("DELETE FROM events WHERE source='ics' AND key=?");
-        for (const s of batch.replaceSeries) series.run(s);
-        for (const key of batch.remove) remove.run(key);
-      } else {
-        this.db.prepare('DELETE FROM events WHERE source=?').run(source);
-        this.db.prepare('UPDATE accounts SET synced=? WHERE source=?').run(this.clock(), source);
-      }
-      const insert = this.db.prepare('INSERT OR REPLACE INTO events VALUES(?,?,?,?,?,?)');
-      for (const e of batch.events) insert.run(source, e.key, e.series, e.title, e.start, e.end);
-      this.db.exec('COMMIT');
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
-    }
-  }
-  private async sync(provider: Provider, client?: Client) {
-    if (this.busy.has(provider)) throw Error('Calendar is busy. Try again shortly.');
-    this.busy.add(provider);
-    try {
-      const existing = this.account(provider);
-      if (!!existing === !!client) throw Error();
-      const grant: Grant =
-        client ?? JSON.parse(await this.io.decrypt(Buffer.from(existing!.credentials as Uint8Array)));
-      if (grant.provider !== provider) throw Error();
-      const token = client ? await this.io.login(client, this.stop.signal) : await renew(grant);
-      this.stop.signal.throwIfAborted();
-      if (grant.refresh !== token.refresh) {
-        const encrypted = await this.io.encrypt(JSON.stringify({ ...grant, refresh: token.refresh }));
-        this.stop.signal.throwIfAborted();
-        this.db
-          .prepare(
-            'INSERT INTO accounts VALUES(?,?,0) ON CONFLICT(source) DO UPDATE SET credentials=excluded.credentials',
-          )
-          .run(provider, encrypted);
-      }
-      const day = dayStart(this.clock());
-      const events = await fetchCalendar(provider, token.access, addDays(day, -30), addDays(day, 31));
-      this.stop.signal.throwIfAborted();
-      this.batch(provider, { events, replaceSeries: [], remove: [] });
-      delete this.errors[provider];
-    } catch {
-      const error =
-        'Calendar unavailable. Check your connection, sign-in and app registration. Retry or reconnect in Integrations.';
-      if (!this.stop.signal.aborted) this.errors[provider] = error;
-      throw Error(error);
-    } finally {
-      this.busy.delete(provider);
-    }
+  private importFile(batch: ImportBatch) {
+    transaction(this.db, () => {
+      const series = this.db.prepare("DELETE FROM events WHERE source='ics' AND series=?");
+      const remove = this.db.prepare("DELETE FROM events WHERE source='ics' AND key=?");
+      for (const s of batch.replaceSeries) series.run(s);
+      for (const key of batch.remove) remove.run(key);
+      insertEvents(this.db, 'ics', batch.events);
+    });
   }
   status(schedule = false): CalendarStatus {
-    const accounts: CalendarStatus['accounts'] = {};
-    for (const p of providers) {
-      const a = this.account(p);
-      if (a) accounts[p] = { synced: Number(a.synced), error: this.errors[p] };
-    }
+    const active = this.activeProjects();
+    const accounts = this.accounts.status(active);
     const now = this.clock();
     const pending: Suggestion[] = [];
     let upcoming = 0;
-    const keys = new Set<string>();
+    type Row = Meeting & {
+      source: Source;
+      name: string | null;
+      label: string | null;
+      later: number | null;
+      remembered: number | null;
+      projectId: number | null;
+    };
     const rows = this.db
       .prepare(
-        `SELECT e.*, d.later, p.projectId FROM events e
-      LEFT JOIN decisions d ON e.key=d.key LEFT JOIN projects p ON e.series=p.series
-      WHERE COALESCE(d.skipped,0)=0 ORDER BY e.end DESC,e.source`,
+        `SELECT e.key,e.series,e.title,e.start,e.end,COALESCE(a.provider,'ics') AS source,
+          c.name,a.label,d.later,p.projectId AS remembered,c.projectId
+        FROM events e
+        LEFT JOIN calendars c ON e.source=c.id LEFT JOIN connections a ON c.accountId=a.id
+        LEFT JOIN decisions d ON e.key=d.key LEFT JOIN projects p ON e.series=p.series
+        WHERE COALESCE(d.skipped,0)=0 AND (e.source='ics' OR c.enabled=1)
+        ORDER BY e.end DESC,c.id IS NULL,a.rowid,c.rowid`,
       )
-      .all();
-    let wake = Infinity;
+      .all() as Row[];
+    const byKey = new Map<string, Row[]>();
     for (const row of rows) {
-      const item = row as Suggestion;
-      if (keys.has(item.key) || this.tracker.recordedMeeting(item.key)) continue;
-      keys.add(item.key);
-      if (item.end > now) {
+      const copies = byKey.get(row.key);
+      if (copies) copies.push(row);
+      else byKey.set(row.key, [row]);
+    }
+    let wake = Infinity;
+    for (const copies of byKey.values()) {
+      const { key, series, title, start, end, source, later } = copies[0];
+      if (this.tracker.recordedMeeting(key)) continue;
+      if (end > now) {
         upcoming++;
-        wake = Math.min(wake, item.end);
-      } else {
-        if (item.later && item.later > now) wake = Math.min(wake, item.later);
-        pending.push(item);
+        wake = Math.min(wake, end);
+        continue;
       }
+      if (later && later > now) wake = Math.min(wake, later);
+      // Prefer the user's previous decision for this series. Never break a tie
+      // between calendar defaults by provider or synchronization order.
+      const valid = (id: number | null): id is number => id !== null && active.has(id);
+      const remembered = copies.map((c) => c.remembered).find(valid);
+      const defaults = new Set(copies.map((c) => c.projectId).filter(valid));
+      pending.push({
+        key,
+        series,
+        title,
+        start,
+        end,
+        source,
+        later: later ?? undefined,
+        calendars: copies.map((c) => (c.name ? c.name + ' · ' + c.label : sourceNames[c.source])),
+        projectId: remembered ?? (defaults.size === 1 ? [...defaults][0] : undefined),
+        conflictingDefaults: !remembered && defaults.size > 1,
+      });
     }
     if (schedule) this.nextWake = wake;
     const files = Number(
@@ -200,12 +181,7 @@ export class Calendar {
     const now = this.clock();
     if (!this.lastCheck || now - this.lastCheck >= 5 * minute || now < this.lastCheck) {
       this.lastCheck = now;
-      for (const p of providers)
-        if (this.account(p) && !this.busy.has(p)) {
-          void this.sync(p)
-            .catch(() => {})
-            .then(() => this.refresh());
-        }
+      this.accounts.poll(() => this.refresh());
     }
     const current = local(now).slice(0, 16);
     if (
@@ -261,29 +237,23 @@ export class Calendar {
           message = 'Reminder preferences saved.';
           break;
         case 'connect':
-          await this.sync(task.provider, {
-            provider: task.provider,
-            clientId: task.clientId,
-            secret: task.secret,
-          });
-          message = 'Calendar connected.';
+        case 'addAccount':
+        case 'reconnect': {
+          const result = await this.accounts.connect(task);
+          if (result.error) return { error: result.error };
+          return { accountId: result.accountId, status: this.refresh(), message: 'Account connected.' };
+        }
+        case 'select':
+          await this.accounts.select(task, this.activeProjects());
+          message = 'Calendar choices saved.';
           break;
         case 'sync':
-          await this.sync(task.provider);
-          message = 'Calendar updated.';
+          await this.accounts.sync(task.accountId);
+          message = 'Calendar list updated.';
           break;
         case 'disconnect':
-          if (this.busy.has(task.provider)) throw Error('Wait for sync to finish before disconnecting.');
-          this.db.exec('BEGIN IMMEDIATE');
-          try {
-            this.db.prepare('DELETE FROM accounts WHERE source=?').run(task.provider);
-            this.db.prepare('DELETE FROM events WHERE source=?').run(task.provider);
-            this.db.exec('COMMIT');
-          } catch (error) {
-            this.db.exec('ROLLBACK');
-            throw error;
-          }
-          delete this.errors[task.provider];
+          this.accounts.disconnect(task.accountId);
+          message = 'Account disconnected.';
           break;
         case 'clearFiles':
           this.db.exec("DELETE FROM events WHERE source='ics'");
@@ -299,7 +269,7 @@ export class Calendar {
             };
           }
           if (!batch) return {};
-          this.batch('ics', batch);
+          this.importFile(batch);
           message = batch.events.length + ' timed meetings processed. Repeated invitations appear once.';
           break;
         }
@@ -308,7 +278,7 @@ export class Calendar {
       }
       return { status: this.refresh(), message };
     } catch (err) {
-      if (!this.stop.signal.aborted && (task.op === 'connect' || task.op === 'sync'))
+      if (!this.stop.signal.aborted && (task.op === 'select' || task.op === 'sync'))
         this.io.publish(this.status());
       return {
         error: err instanceof Error ? err.message : 'Could not update calendar.',

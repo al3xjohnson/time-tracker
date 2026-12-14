@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { ListClock, ChevronRight, Bell, CalendarCheck, FileUp, X } from 'lucide-react';
-import { providers, sourceNames, type Provider, type CalendarTask, type Suggestion } from '../meetings';
+import { sourceNames, type CalendarTask, type Suggestion } from '../meetings';
 import { ordered, dayStart } from '../model';
 import { api, Heading, NewProject, AddTime, dateLabel, clock, span, local, type UI } from './shared';
 import { readLocal } from '../time-format';
+import { CalendarConnections } from './CalendarAccounts';
 import { Dialog } from './Dialogs';
 
 export function MeetingTabs({ ui }: { ui: UI }) {
@@ -81,7 +82,7 @@ export function MeetingPrompt({
 
 export function CalendarSettings({ ui }: { ui: UI }) {
   const c = ui.calendar;
-  const [modal, setModal] = useState<Provider | 'reminders' | 'ics' | 'clearFiles'>();
+  const [modal, setModal] = useState<'reminders' | 'ics' | 'clearFiles'>();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -92,7 +93,6 @@ export function CalendarSettings({ ui }: { ui: UI }) {
     try {
       const result = await api.calendar(task);
       if (result.error) {
-        if (task.op === 'connect' && result.status?.accounts[task.provider]) setModal(undefined);
         setError(result.error);
         return;
       }
@@ -119,46 +119,7 @@ export function CalendarSettings({ ui }: { ui: UI }) {
         </button>
       </div>
       <p>Read-only calendars sync every 5 minutes. Meetings need your approval before time is logged.</p>
-      {providers.map((provider) => {
-        const account = c.accounts[provider];
-        return (
-          <div className="setting" key={provider}>
-            <div className="stack">
-              <strong>{sourceNames[provider]}</strong>
-              <p>
-                {account
-                  ? account.error || 'Default calendar · Updated ' + new Date(account.synced).toLocaleString()
-                  : 'Connect your default calendar'}
-              </p>
-            </div>
-            <div className="calendar-actions">
-              {account ? (
-                <>
-                  <button disabled={busy} className="outline" onClick={() => run({ op: 'sync', provider })}>
-                    Sync now
-                  </button>
-                  <button
-                    disabled={busy}
-                    className="ghost"
-                    onClick={() => run({ op: 'disconnect', provider })}
-                  >
-                    Disconnect
-                  </button>
-                </>
-              ) : (
-                <button
-                  disabled={busy}
-                  className="outline"
-                  aria-label={'Connect ' + sourceNames[provider]}
-                  onClick={() => setModal(provider)}
-                >
-                  Connect
-                </button>
-              )}
-            </div>
-          </div>
-        );
-      })}
+      <CalendarConnections ui={ui} />
       <div className="setting">
         <div className="stack">
           <strong>Calendar files</strong>
@@ -202,9 +163,7 @@ export function CalendarSettings({ ui }: { ui: UI }) {
               ? 'Meeting reminders'
               : modal === 'ics'
                 ? 'Import calendar file'
-                : modal === 'clearFiles'
-                  ? 'Clear imported meetings?'
-                  : 'Connect ' + sourceNames[modal]
+                : 'Clear imported meetings?'
           }
           close={close}
         >
@@ -221,14 +180,7 @@ export function CalendarSettings({ ui }: { ui: UI }) {
                   time: String(data.get('time')),
                 });
               else if (modal === 'ics') void run({ op: 'import', email: String(data.get('email')) });
-              else if (modal === 'clearFiles') void run({ op: 'clearFiles' });
-              else
-                void run({
-                  op: 'connect',
-                  provider: modal,
-                  clientId: String(data.get('clientId')),
-                  secret: String(data.get('secret') ?? ''),
-                });
+              else void run({ op: 'clearFiles' });
             }}
           >
             {modal === 'reminders' ? (
@@ -262,44 +214,10 @@ export function CalendarSettings({ ui }: { ui: UI }) {
                 </label>
                 <p>Used only to exclude invitations you declined when several attendees are listed.</p>
               </>
-            ) : modal === 'clearFiles' ? (
-              <p>This removes imported invitations from review. Logged time stays in your history.</p>
             ) : (
-              <>
-                <p>
-                  {modal === 'google'
-                    ? 'Use a Google Desktop app with the Calendar API enabled.'
-                    : 'Use a Microsoft public desktop app with http://localhost as its redirect URI.'}{' '}
-                  Approve read-only access in your browser.
-                </p>
-                <label>
-                  Application client ID
-                  <input
-                    data-initial
-                    required
-                    minLength={5}
-                    maxLength={256}
-                    name="clientId"
-                    autoComplete="off"
-                  />
-                </label>
-                {modal === 'google' && (
-                  <label>
-                    Desktop client secret (if issued)
-                    <input type="password" maxLength={256} name="secret" autoComplete="off" />
-                  </label>
-                )}
-                <p>
-                  Reads meetings from the past 30 days and next 30 days. Disconnect to remove the local
-                  connection and cached invitations.
-                </p>
-              </>
+              <p>This removes imported invitations from review. Logged time stays in your history.</p>
             )}
-            {busy && (
-              <p role="status">
-                Waiting for {modal === 'ics' ? 'file selection' : 'approval in your browser'}…
-              </p>
-            )}
+            {busy && modal === 'ics' && <p role="status">Waiting for file selection…</p>}
             {error && (
               <p className="error" role="alert">
                 {error}
@@ -310,13 +228,7 @@ export function CalendarSettings({ ui }: { ui: UI }) {
                 {busy ? 'Close' : 'Cancel'}
               </button>
               <button className="primary" type="submit" disabled={busy}>
-                {modal === 'reminders'
-                  ? 'Save reminders'
-                  : modal === 'ics'
-                    ? 'Choose file'
-                    : modal === 'clearFiles'
-                      ? 'Clear imports'
-                      : 'Continue in browser'}
+                {modal === 'reminders' ? 'Save reminders' : modal === 'ics' ? 'Choose file' : 'Clear imports'}
               </button>
             </div>
           </form>
@@ -356,7 +268,7 @@ export function MeetingReview({ ui }: { ui: UI }) {
       <div role="status" className="meeting-result">
         {message}
       </div>
-      {c && Object.values(c.accounts).some((a) => a?.error) && (
+      {c?.accounts.some((a) => a.error) && (
         <p role="alert">Sync failed. Check Integrations before logging cached meetings.</p>
       )}
       {current ? (
@@ -408,9 +320,12 @@ export function MeetingReview({ ui }: { ui: UI }) {
 }
 function MeetingForm({ ui, e, done }: { ui: UI; e: Suggestion; done: (message: string) => void }) {
   const projects = ordered(ui.state.projects);
-  const [project, setProject] = useState(
-    projects.find((p) => p.id === e.projectId)?.id ?? (projects.length === 1 ? projects[0].id : 0),
-  );
+  const [chosen, setProject] = useState<number>();
+  // A later sync may discover a second copy with a conflicting default.
+  // Keep explicit edits and only update an untouched suggestion.
+  const project =
+    projects.find((p) => p.id === (chosen ?? e.projectId))?.id ??
+    (!chosen && !e.conflictingDefaults && projects.length === 1 ? projects[0].id : 0);
   const [start, setStart] = useState(local(e.start));
   const [minutes, setMinutes] = useState(String(Math.max(1, Math.round((e.end - e.start) / 60000))));
   const [note, setNote] = useState(e.title);
@@ -486,7 +401,7 @@ function MeetingForm({ ui, e, done }: { ui: UI; e: Suggestion; done: (message: s
   return (
     <section className="meeting-form" aria-label="Meeting details">
       <div className="stack">
-        <small>{sourceNames[e.source]}</small>
+        <small className="meeting-origin">{e.calendars?.join(' • ') || sourceNames[e.source]}</small>
         <h2>{e.title}</h2>
         <p>{when(e)}</p>
       </div>
@@ -511,6 +426,9 @@ function MeetingForm({ ui, e, done }: { ui: UI; e: Suggestion; done: (message: s
               ))}
             </select>
           </label>
+          {e.conflictingDefaults && !project && (
+            <p>These calendars have different defaults. Choose a project for this meeting.</p>
+          )}
           <div className="meeting-duration">
             <label>
               Start

@@ -66,7 +66,7 @@ After deleting a finished entry from an active project, choose **Undo** near the
 
 ### Review meeting time in this development build
 
-Open **Settings → Integrations** to [connect Google Calendar or Outlook, or import an .ics file](docs/guide.md#review-meeting-time). The count beside **Time entries** shows meetings still waiting for review. Choose **Meeting review** to adjust the project, minutes or note, then log billable or non-billable time, defer or skip the meeting. A calendar event alone never adds time.
+Open **Settings → Integrations** to [connect Google Calendar or Outlook, or import an .ics file](docs/guide.md#review-meeting-time). Add multiple accounts, choose calendars for each and optionally set a default project per calendar. The count beside **Time entries** shows meetings still waiting for review. Choose **Meeting review** to adjust the project, minutes or note, then log billable or non-billable time, defer or skip the meeting. A calendar event alone never adds time.
 
 ### 4. Review totals
 
