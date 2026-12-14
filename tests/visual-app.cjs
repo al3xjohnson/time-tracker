@@ -104,6 +104,8 @@ function exampleState(state, now, variant) {
 ipcMain.handle('snapshot', (event) =>
   gallery ? exampleState(state, now, new URL(event.sender.getURL()).searchParams.get('scene')) : state,
 );
+ipcMain.handle('meeting-count', () => 0);
+ipcMain.handle('calendar', () => ({}));
 ipcMain.handle('updates', () => ({ current: require('../package.json').version, stage: 'idle' }));
 // Reproduce the ordering seen on Windows. Hold the first acknowledgement
 // until the renderer sends its next action against the committed revision.

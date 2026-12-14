@@ -1,12 +1,23 @@
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
 import { z } from 'zod';
-import { projectFields, projectKey, type Data, type Project, type Entry } from './model';
+import { billing, projectFields, projectKey, type Data, type Project, type Entry } from './model';
 
 type NewProject = Omit<Project, 'id'>;
-type Session = Pick<Entry, 'start' | 'note'> & { project: string; end: number };
+type Session = Pick<Entry, 'start' | 'note' | 'billing'> & { project: string; end: number };
 export type ImportPlan = { projects: NewProject[]; entries: Session[]; skipped: number };
-const fields = ['Project', 'Start', 'End', 'Note', 'Color', 'Icon', 'Pinned', 'Archived', 'Running'];
+const fields = [
+  'Project',
+  'Start',
+  'End',
+  'Note',
+  'Color',
+  'Icon',
+  'Pinned',
+  'Archived',
+  'Running',
+  'Billing',
+];
 const dangerous = /^(?:['\t\r\n]|\s*[=+@-])/;
 const safeCell = (text: string) => (dangerous.test(text) ? "'" + text : text);
 const readCell = (text: string) =>
@@ -27,6 +38,7 @@ export function exportCSV(data: Data, now: number) {
     +p.pinned,
     +p.archived,
     +(e?.end === null),
+    e?.billing ?? '',
   ];
   const rows = data.entries.map((e) => {
     seen.add(e.projectId);
@@ -57,11 +69,21 @@ export function planImport(text: string, data: Data, now: number): ImportPlan {
   const plan: ImportPlan = { projects: [], entries: [], skipped: 0 };
   const names = new Map(data.projects.map((p) => [key(p.name), p.name]));
   const byId = new Map(data.projects.map((p) => [p.id, key(p.name)]));
-  const intervals = new Map<string, { start: number; end: number; note: string; imported: boolean }[]>();
+  const intervals = new Map<
+    string,
+    { start: number; end: number; note: string; billing?: Entry['billing']; imported: boolean }[]
+  >();
   const active = new Map<string, Entry>();
-  function add(name: string, start: number, end: number, note: string, imported: boolean) {
+  function add(
+    name: string,
+    start: number,
+    end: number,
+    note: string,
+    imported: boolean,
+    status?: Entry['billing'],
+  ) {
     const list = intervals.get(name) ?? [];
-    list.push({ start, end, note, imported });
+    list.push({ start, end, note, imported, billing: status });
     intervals.set(name, list);
   }
   for (const e of data.entries) {
@@ -94,7 +116,9 @@ export function planImport(text: string, data: Data, now: number): ImportPlan {
     const from = cell('start'),
       to = cell('end'),
       note = readCell(cell('note'));
-    if (!from && !to && !note) continue;
+    const status = billing.optional().safeParse(cell('billing') || undefined);
+    if (!status.success) throw bad();
+    if (!from && !to && !note && !status.data) continue;
     if (!timestamp.safeParse(from).success || !timestamp.safeParse(to).success || note.length > 500)
       throw bad();
     const start = Date.parse(from),
@@ -109,7 +133,7 @@ export function planImport(text: string, data: Data, now: number): ImportPlan {
       plan.skipped++;
       continue;
     }
-    add(k, start, end, note, true);
+    add(k, start, end, note, true, status.data);
   }
   for (const [name, list] of intervals) {
     list.sort((a, b) => a.start - b.start || a.end - b.end || Number(a.imported) - Number(b.imported));
@@ -130,7 +154,13 @@ export function planImport(text: string, data: Data, now: number): ImportPlan {
           'Overlapping time entries in ' + names.get(name) + '. Check running timers and CSV dates.',
         );
       if (item.imported)
-        plan.entries.push({ project: names.get(name)!, start: item.start, end: item.end, note: item.note });
+        plan.entries.push({
+          project: names.get(name)!,
+          start: item.start,
+          end: item.end,
+          note: item.note,
+          ...(item.billing && { billing: item.billing }),
+        });
       prev = item;
     }
   }

@@ -64,6 +64,10 @@ After deleting a finished entry from an active project, choose **Undo** near the
 
 ![Timeline with one row per project](screenshots/day.png)
 
+### Review meeting time in this development build
+
+Open **Settings → Integrations** to [connect Google Calendar or Outlook, or import an .ics file](docs/guide.md#review-meeting-time). The count beside **Time entries** shows meetings still waiting for review. Choose **Meeting review** to adjust the project, minutes or note, then log billable or non-billable time, defer or skip the meeting. A calendar event alone never adds time.
+
 ### 4. Review totals
 
 Open **Reports**. Choose **Day** or **Week**. The arrows move one day or one week. Weeks start on Monday by default. Turn on **Start weeks on Sunday** in Settings to change both Reports and the local connector. Click the range to [pick another week](screenshots/week-picker.png).

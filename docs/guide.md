@@ -10,6 +10,29 @@ Clockstitch 0.5.0 is a fresh installation. The earlier updater will not offer it
 2. Install Clockstitch manually, then choose **Settings → Import CSV**. Check your projects and time entries.
 3. Review your preferences, create a new backup and reconnect any clients through **Settings → Integrations**. Earlier backups and connector configurations are incompatible with this release.
 
+## Review meeting time
+
+This feature is in the development build. Open **Settings → Integrations → Calendars**. The local connector can stay off. No calendar access is requested until you choose a source.
+
+- **Google Calendar** reads the primary calendar. Enable the Google Calendar API in your Google Cloud project, configure the consent screen and create a [Desktop app OAuth client](https://developers.google.com/identity/protocols/oauth2/native-app). Add your account as a test user if the consent screen is in testing. Choose **Connect**, enter the client ID and desktop client secret from the registration, then approve read-only event access in your browser.
+- **Outlook** reads the default calendar for a personal or work account. Use a [Microsoft Entra desktop app registration](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration) supporting your account type. Configure the Mobile and desktop applications platform with the redirect URI `http://localhost` and delegated Microsoft Graph `Calendars.ReadBasic` permission. Choose **Connect**, enter the application client ID and approve the request in your browser. The app requests offline access for refresh. Your organization may require administrator consent.
+- **Import .ics** reads a local UTF-8 calendar or invitation up to 8 MB. Enter your attendee email to filter your own declines on multi-person invitations. Recurrences expand from 30 days before import through the next 366 days. Use a smaller date range for very large calendars. Import an updated invitation to refresh it. **Clear imports** removes file-based suggestions and leaves logged time intact.
+
+Use only a desktop registration you trust. Never enter a personal password, a web server secret or a service account key in Clockstitch. This build does not ship with provider registrations.
+
+### Reminders and review
+
+Clockstitch reads connected calendars at launch and every five minutes while running, including in the tray. **Sync now** refreshes one connection. The sync window covers the previous 30 days, today and the next 30 days. Failed requests keep the last successful results. Check the last sync in Integrations before relying on cached times. File imports are local snapshots.
+
+**Reminders** lets you independently enable prompts after meetings and a daily review, initially set to 5 PM local time. The app checks local end times every 15 seconds. A meeting that ended within the last hour can trigger a prompt. Older meetings go straight to the review list. Desktop notification delivery depends on system settings. Select the count beside **Time entries**, the **Review meetings** button or the mini timer shortcut to catch up. Upcoming, canceled, all-day and known declined events stay out of review.
+
+1. In **Time entries → Meeting review**, select a meeting. The list spans dates. For a recurring meeting Clockstitch suggests the project you last used for that series.
+2. Check that you attended, choose the project and correct the start, minutes and note. The meeting title initially fills the note. An existing entry on the same project blocks overlapping time. Another project requires explicit confirmation.
+3. Choose **Bill time** or **Log as non-billable** to create a stopped time entry. Both count toward tracked hours. Billing status is a reporting label. Clockstitch does not issue an invoice or charge anyone. **Remind in 15 min** keeps the meeting pending. **Skip meeting** dismisses that occurrence without adding time.
+4. Use **List** to edit the billing label on a classified entry. Reports split the selected period into billable, non-billable and unclassified time when any entries have a label. Unclassified includes older entries and ordinary timers.
+
+Calendar settings, connections, cached invitations and decisions stay on this device outside tracker backups. Logged time, billing labels, notes and opaque meeting identifiers are in tracker backups. CSV includes the optional `Billing` field (`billable`, `non-billable` or blank) and omits meeting identifiers. The development build upgrades the local tracker database on first open. Back up your data before switching builds because older versions cannot open an upgraded database.
+
 ## Local backups and restore
 
 Open **Settings → Manage backups**. Clockstitch saves your work immediately in SQLite. It checks for changes at launch, every 30 seconds while running and when you quit. While a timer is active, it also makes an hourly backup. Backups require no account, network or background service. Each computer has its own history.

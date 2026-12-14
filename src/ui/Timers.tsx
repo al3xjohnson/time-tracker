@@ -1,4 +1,14 @@
-import { Pencil, ArrowUpRight, Maximize2, ChevronDown, Plus, Timer, PictureInPicture2 } from 'lucide-react';
+import { MeetingLink } from './Meetings';
+import {
+  Bell,
+  Pencil,
+  ArrowUpRight,
+  Maximize2,
+  ChevronDown,
+  Plus,
+  Timer,
+  PictureInPicture2,
+} from 'lucide-react';
 import { dayStart, ordered, summary } from '../model';
 import {
   type UI,
@@ -102,6 +112,13 @@ export function Timers({ ui }: { ui: UI }) {
           <div className="quickrows">
             {rows.length ? rows : <p>Add your first project to start tracking.</p>}
           </div>
+          {ui.waiting > 0 && (
+            <button className="mini-review" onClick={() => api.show('meetings')}>
+              <Bell />
+              Review {ui.waiting} {ui.waiting === 1 ? 'meeting' : 'meetings'}
+              <ArrowUpRight />
+            </button>
+          )}
           <div className="quickbottom">
             <button className="tlink" onClick={() => api.show('new')}>
               <Plus />
@@ -170,6 +187,7 @@ export function Timers({ ui }: { ui: UI }) {
       <Heading title={pages.timers[0]} sub={dateLabel(start)}>
         <NewProject ui={ui} />
       </Heading>
+      <MeetingLink ui={ui} />
       <div className="toc">
         <Running ui={ui} />
         <small className="total-label">Time today</small>

@@ -1,3 +1,4 @@
+import type { CalendarTask, CalendarReply, CalendarStatus } from './meetings';
 import { z } from 'zod';
 
 export type Project = {
@@ -8,7 +9,17 @@ export type Project = {
   pinned: boolean;
   archived: boolean;
 };
-export type Entry = { id: number; projectId: number; start: number; end: number | null; note: string };
+export const billing = z.enum(['billable', 'non-billable']);
+export const meetingKey = z.string().regex(/^[a-f0-9]{64}$/);
+export type Entry = {
+  billing?: z.infer<typeof billing>;
+  meeting?: string;
+  id: number;
+  projectId: number;
+  start: number;
+  end: number | null;
+  note: string;
+};
 export type Settings = {
   seconds: boolean;
   sundayStart: boolean;
@@ -86,6 +97,10 @@ export type UpdateStatus = {
   stage: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'opened' | 'error';
 };
 export type Bridge = {
+  meetingCount: () => Promise<number>;
+  onMeetingCount: (listener: (count: number) => void) => () => void;
+  calendar: (task: CalendarTask) => Promise<CalendarReply>;
+  onCalendar: (listener: (status: CalendarStatus) => void) => () => void;
   updates: (op: 'status' | 'check' | 'install' | 'releases') => Promise<UpdateStatus>;
   onUpdate: (listener: (status: UpdateStatus) => void) => () => void;
   transfer: (op: 'import' | 'export') => Promise<TransferResult>;
@@ -135,6 +150,8 @@ export const schema = z.discriminatedUnion('kind', [
     start: instant,
     end: z.union([instant, z.literal('now')]).nullable(),
     note: z.string().trim().max(500),
+    billing: billing.optional(),
+    meeting: meetingKey.optional(),
   }),
   z.strictObject({ kind: z.literal('delete'), id }),
   z.strictObject({
@@ -189,6 +206,7 @@ export function weekStart(t: number, sundayStart = false) {
 export function summary(entries: Entry[], from: number, to: number, now: number) {
   const totals = new Map<number, number>();
   const counts = new Map<number, number>();
+  const billed = { billable: 0, 'non-billable': 0 };
   let elapsed = 0,
     total = 0,
     edge = from;
@@ -200,12 +218,13 @@ export function summary(entries: Entry[], from: number, to: number, now: number)
     if (right <= left) continue;
     const span = right - left;
     total += span;
+    if (e.billing) billed[e.billing] += span;
     elapsed += Math.max(0, right - Math.max(edge, left));
     edge = Math.max(edge, right);
     totals.set(e.projectId, (totals.get(e.projectId) ?? 0) + span);
     counts.set(e.projectId, (counts.get(e.projectId) ?? 0) + 1);
   }
-  return { total, elapsed, totals, counts };
+  return { total, elapsed, totals, counts, billed };
 }
 
 // Wall time, individual timers and cumulative totals can roll over at different moments.

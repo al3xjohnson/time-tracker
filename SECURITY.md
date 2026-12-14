@@ -10,9 +10,15 @@ Clockstitch stores projects, entries and notes in SQLite under your operating sy
 
 Backups are checked for structure, SQLite integrity, foreign keys, supported versions, logical constraints and a SHA-256 checksum. A checksum detects damage. Someone who can rewrite a file can also recompute it. Only restore files you trust. Restore disables connector permissions.
 
+## Calendar access
+
+Google Calendar and Outlook connections are optional. Sign-in opens the system browser with PKCE and a single-use state value. A temporary HTTP listener bound to IPv4 loopback accepts the redirect during sign-in. The main process sends read-only calendar requests and stores the refresh credentials using Electron safeStorage. The calendar cache in `calendar.sqlite` contains readable meeting titles, times, hashed identifiers, project selections and reminder settings. It stays outside tracker backups. Desktop notifications omit meeting titles. The main window can display meeting details. The mini timer receives a pending count.
+
+**Disconnect** deletes local credentials and the provider’s cached events. To revoke the provider grant, remove the app in your Google or Microsoft account. Calendar decisions and project suggestions use hashed identifiers and stay on this device. Logged time and notes remain in the tracker. Restoring a tracker backup does not change calendar connections.
+
 ## Local access
 
-Local access starts off. While enabled, a random named pipe on Windows or Unix-domain socket on macOS accepts one small request per connection. A per-launch random 32-byte token is stored with the endpoint in the local profile. The helper validates endpoint format. POSIX files use owner-only permissions. There is no listening TCP port.
+Local access starts off. While enabled, a random named pipe on Windows or Unix-domain socket on macOS accepts one small request per connection. A per-launch random 32-byte token is stored with the endpoint in the local profile. The helper validates endpoint format. POSIX files use owner-only permissions. The local connector uses no TCP listener.
 
 Local clients may read project names, running timers and totals. Time entry notes are excluded from tool responses. Change requests need a second setting and a fresh in-app approval within 45 seconds. Disconnects, revocation, expiry or intervening edits invalidate approval. CSV transfers require a local file choice. Exports include notes. Imports and restores use a preview and safety backup. A client cannot choose a file path, edit past entries or restore a backup.
 

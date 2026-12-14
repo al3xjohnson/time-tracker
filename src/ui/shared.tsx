@@ -1,3 +1,4 @@
+import type { CalendarStatus } from '../meetings';
 import { type CSSProperties, type ReactNode, useEffect, useState } from 'react';
 import {
   Layers,
@@ -64,6 +65,7 @@ export const pages = {
   day: ['Timeline', ChartGantt],
   reports: ['Reports', ChartColumn],
   bot: ['Integrations', Plug],
+  meetings: ['Review meetings', CalendarDays],
   settings: ['Settings', Settings],
 } as const;
 export type Page = keyof typeof pages;
@@ -74,6 +76,9 @@ export type Editor =
   | { kind: 'stopAll' }
   | { kind: 'delete'; id: number };
 export type UI = {
+  calendar?: CalendarStatus;
+  waiting: number;
+  prompt?: CalendarStatus['prompt'];
   update?: UpdateStatus;
   weekly: boolean;
   setWeekly: (value: boolean) => void;

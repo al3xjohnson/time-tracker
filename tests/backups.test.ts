@@ -388,7 +388,7 @@ test('Refuse a newer schema without mutating it; recovery rolls back when a WAL 
   const { b, project, dir } = fixture(t);
   const path = join(dir, 'future.sqlite');
   const newer = new DatabaseSync(path);
-  newer.exec('PRAGMA user_version=2');
+  newer.exec('PRAGMA user_version=3');
   newer.close();
   const before = readFileSync(path);
   assert.throws(() => new Tracker(path), /newer version/);

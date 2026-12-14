@@ -19,6 +19,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import {
   projectFields,
+  billing,
+  meetingKey,
   dayStart,
   type BackupItem,
   type BackupKind,
@@ -37,7 +39,15 @@ const instant = z.number().int().nonnegative().max(8640000000000000);
 const content = z.strictObject({
   projects: z.array(z.strictObject({ ...projectFields, id, archived: z.boolean() })),
   entries: z.array(
-    z.strictObject({ id, projectId: id, start: instant, end: instant.nullable(), note: z.string().max(500) }),
+    z.strictObject({
+      id,
+      billing: billing.optional(),
+      meeting: meetingKey.optional(),
+      projectId: id,
+      start: instant,
+      end: instant.nullable(),
+      note: z.string().max(500),
+    }),
   ),
   settings: z.strictObject({
     seconds: z.boolean(),
@@ -85,7 +95,7 @@ function readBackupHeader(file: string) {
     if (!lstatSync(file).isFile()) throw Error(invalid);
     db = new DatabaseSync(file, { readOnly: true, allowExtension: false });
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;');
-    if (Number(db.prepare('PRAGMA user_version').get()?.user_version) > 1) throw Error(invalid);
+    if (Number(db.prepare('PRAGMA user_version').get()?.user_version) > 2) throw Error(invalid);
     const tables = db
       .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
       .all();

@@ -607,6 +607,7 @@ function SessionEditor({
       id: e?.id,
       projectId: project,
       note: String(new FormData(form).get('note')),
+      billing: (new FormData(form).get('billing') || undefined) as Entry['billing'],
       start: times.start,
       end: live ? (stop ? 'now' : null) : times.end,
     });
@@ -727,6 +728,15 @@ function SessionEditor({
           </div>
         )}
 
+        {e?.billing && (
+          <label>
+            Billing
+            <select name="billing" defaultValue={e.billing}>
+              <option value="billable">Billable</option>
+              <option value="non-billable">Non-billable</option>
+            </select>
+          </label>
+        )}
         <label>
           Note (optional)
           <textarea

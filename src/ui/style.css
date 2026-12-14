@@ -2234,3 +2234,240 @@ select {
   min-height: 38px;
   min-width: 0;
 }
+
+#root .td {
+  .calendar-settings {
+    margin: 16px 0 24px;
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+  }
+  .calendar-settings h2 {
+    font-size: 17px;
+  }
+  .calendar-settings .setting {
+    padding-block: 12px;
+  }
+  .calendar-actions,
+  .billing-summary,
+  .meeting-link {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .billing-summary,
+  .meeting-link {
+    background: var(--tint);
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin: 14px 0;
+    gap: 14px;
+  }
+  .billing-summary {
+    justify-content: space-between;
+  }
+  .billing-summary b {
+    font-family: var(--num);
+    margin-inline-start: 4px;
+  }
+  .meeting-link > svg,
+  .meeting-done svg {
+    color: var(--brand);
+  }
+  .meeting-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    align-items: start;
+    gap: 24px;
+  }
+  .meeting-result {
+    min-height: 26px;
+    color: var(--good);
+    font-weight: 700;
+  }
+  .meeting-list {
+    display: grid;
+    gap: 6px;
+    max-height: calc(100vh - 245px);
+    overflow: auto;
+    padding: 4px;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .meeting-list button {
+    display: grid;
+    justify-content: stretch;
+    text-align: left;
+    gap: 6px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    white-space: normal;
+  }
+  .meeting-list button[aria-pressed='true'] {
+    border-color: var(--brand);
+    background: var(--tint);
+  }
+  .meeting-list button[aria-pressed='true'] strong {
+    color: var(--brand);
+  }
+  .meeting-form {
+    display: grid;
+    min-width: 0;
+    gap: 16px;
+    padding: 22px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    border-radius: 14px;
+    overflow-wrap: anywhere;
+  }
+  .meeting-form label {
+    display: grid;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    min-width: 0;
+  }
+  .meeting-form select,
+  .meeting-form input:not([type='checkbox']) {
+    height: 40px;
+    padding: 0 10px;
+    font-size: 14px;
+    background: var(--paper);
+    border: 1px solid var(--edge);
+    border-radius: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+  .meeting-duration {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .meeting-duration label:first-child {
+    flex: 3 1 220px;
+  }
+  .meeting-duration label:last-child {
+    flex: 1 1 76px;
+  }
+  .meeting-form .calendar-actions button {
+    flex: 1;
+  }
+  .meeting-overlap {
+    display: grid;
+    gap: 6px;
+    padding: 12px;
+    background: var(--paper);
+    border-inline-start: 3px solid var(--brand);
+  }
+  .meeting-overlap .accept-overlap {
+    display: flex;
+    align-items: center;
+  }
+  .meeting-done {
+    display: grid;
+    gap: 12px;
+    justify-items: center;
+    margin-top: 64px;
+  }
+  .meeting-done svg {
+    width: 36px;
+    height: 36px;
+  }
+  @container stage (max-width:760px) {
+    .meeting-grid {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 14px;
+    }
+    .meeting-list {
+      max-height: 162px;
+    }
+    .meeting-form {
+      padding: 16px;
+      gap: 12px;
+    }
+    .calendar-settings .setting {
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .meeting-link {
+      padding: 12px;
+      gap: 8px;
+    }
+  }
+}
+#root .td {
+  .mini-review {
+    color: var(--brand);
+    background: var(--tint);
+    padding: 7px 10px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 800;
+    margin-top: 7px;
+    min-height: 34px;
+  }
+  .mini-review:hover {
+    background: var(--brand);
+    color: var(--on-brand);
+  }
+  .mini-review svg:last-child {
+    margin-left: auto;
+  }
+  .meeting-result:empty {
+    display: none;
+  }
+  .meeting-callout {
+    border: 1px solid color-mix(in srgb, var(--brand) 24%, transparent);
+    background: color-mix(in srgb, var(--brand) 6%, var(--paper));
+    border-radius: 12px;
+    padding: 16px 18px;
+    margin: 0 0 22px;
+  }
+  .meeting-icon {
+    border-radius: 10px;
+    background: var(--tint);
+    color: var(--brand);
+    padding: 10px;
+    display: flex;
+  }
+  .meeting-icon svg {
+    width: 22px;
+    height: 22px;
+  }
+  .meeting-callout strong {
+    font-size: 15px;
+  }
+  .meeting-callout .primary {
+    margin-left: auto;
+  }
+  .meeting-tabs {
+    display: flex;
+    gap: 24px;
+    border-bottom: 1px solid var(--line);
+    margin: 0 0 22px;
+    color: var(--dim);
+  }
+  .meeting-tabs button {
+    height: 43px;
+    border-radius: 0;
+  }
+  .meeting-tabs button[aria-current] {
+    color: var(--brand);
+    box-shadow: inset 0 -2px var(--brand);
+  }
+  .meeting-tabs b {
+    display: inline-block;
+    line-height: 20px;
+    min-width: 20px;
+    padding: 0 5px;
+    border-radius: 11px;
+    background: var(--brand);
+    color: var(--on-brand);
+    font-weight: 800;
+    font-size: 12px;
+  }
+  .meeting-list {
+    padding: 0;
+  }
+}

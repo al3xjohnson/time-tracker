@@ -1,3 +1,4 @@
+import { CalendarSettings, MeetingLink, MeetingTabs } from './Meetings';
 import { flushSync } from 'react-dom';
 import {
   Fragment,
@@ -180,6 +181,9 @@ function UndoNotice({ restore, dismiss }: NonNullable<UI['undo']>) {
   );
 }
 function EntriesHeader({ ui }: { ui: UI }) {
+  const calendar = ui.calendar;
+  const connected =
+    calendar && !!(calendar.files || calendar.pending.length || Object.keys(calendar.accounts).length);
   return (
     <>
       <Heading title={pages.history[0]}>
@@ -193,14 +197,22 @@ function EntriesHeader({ ui }: { ui: UI }) {
             : `${ui.undo.count} time entries deleted. Undo restores the last entry.`)}
       </div>
       {ui.undo && <UndoNotice {...ui.undo} />}
+      {connected && (
+        <>
+          <MeetingTabs ui={ui} />
+          <MeetingLink ui={ui} />
+        </>
+      )}
       <div className="spread entry-toolbar">
         <Picker ui={ui} />
-        <Segment
-          first="List"
-          last="Timeline"
-          selected={ui.page === 'day'}
-          set={(timeline) => ui.go(timeline ? 'day' : 'history')}
-        />
+        {!connected && (
+          <Segment
+            first="List"
+            last="Timeline"
+            selected={ui.page === 'day'}
+            set={(timeline) => ui.go(timeline ? 'day' : 'history')}
+          />
+        )}
       </div>
       <HistoryStatus ui={ui} />
     </>
@@ -225,7 +237,15 @@ export function History({ ui }: { ui: UI }) {
         const edit = () => ui.open({ kind: 'session', date, entry: e });
         return (
           <div key={e.id} className="project entry" style={style(p.color)}>
-            <Name p={p} sub={e.note || 'Time entry'} onClick={edit} />
+            <Name
+              p={p}
+              sub={
+                [e.billing === 'billable' ? 'Billable' : e.billing ? 'Non-billable' : '', e.note]
+                  .filter(Boolean)
+                  .join(' · ') || 'Time entry'
+              }
+              onClick={edit}
+            />
             <span className="range">
               {e.start < date ? 'Earlier' : clock(e.start)} –{' '}
               {(e.end ?? now) >= until ? 'Next day' : e.end === null ? 'Now' : clock(e.end)}
@@ -455,6 +475,19 @@ export function Reports({ ui }: { ui: UI }) {
             )}
             Elapsed time counts overlapping time only once.
           </div>
+          {(d.billed.billable > 0 || d.billed['non-billable'] > 0) && (
+            <div className="billing-summary">
+              <span>
+                Billable <b>{span(d.billed.billable)}</b>
+              </span>
+              <span>
+                Non-billable <b>{span(d.billed['non-billable'])}</b>
+              </span>
+              <span>
+                Unclassified <b>{span(d.total - d.billed.billable - d.billed['non-billable'])}</b>
+              </span>
+            </div>
+          )}
           <Strip data={d} ui={ui} />
           <div className="groupname">
             Project<span>Tracked time</span>
@@ -575,8 +608,8 @@ export function Settings({ ui }: { ui: UI }) {
         <Appearance ui={ui} />
       </Setting>
       <Setting
-        label="Grok Bot & MCP"
-        sub="Manage local access and approval for projects, timers and CSV files."
+        label="Calendars, Grok Bot & MCP"
+        sub="Import meetings and manage local access for timer tools."
       >
         <button className="outline" onClick={() => ui.go('bot')}>
           Integrations
@@ -787,7 +820,8 @@ export function Bot({ ui }: { ui: UI }) {
         <ChevronLeft />
         Back to settings
       </button>
-      <Heading title={pages.bot[0]} sub="Connect Grok Bot and MCP clients on this computer" />
+      <Heading title={pages.bot[0]} sub="Connect calendars and local tools on this computer" />
+      <CalendarSettings ui={ui} />
       <div className="connector">
         <span className="tile">
           <PlugZap />

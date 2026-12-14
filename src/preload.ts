@@ -8,6 +8,10 @@ function subscribe<T>(channel: string, cb: (data: T) => void) {
   };
 }
 const api: Bridge = {
+  meetingCount: () => ipcRenderer.invoke('meeting-count'),
+  onMeetingCount: (fn) => subscribe('meeting-count', fn),
+  calendar: (task) => ipcRenderer.invoke('calendar', task),
+  onCalendar: (fn) => subscribe('calendar-status', fn),
   updates: (op) => ipcRenderer.invoke('updates', op),
   onUpdate: (fn) => subscribe<UpdateStatus>('update-status', fn),
   transfer: (op) => ipcRenderer.invoke('transfer', op),

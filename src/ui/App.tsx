@@ -1,3 +1,5 @@
+import type { CalendarStatus } from '../meetings';
+import { MeetingReview, MeetingPrompt } from './Meetings';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { TriangleAlert } from 'lucide-react';
@@ -56,12 +58,22 @@ function Navigation({ ui }: { ui: UI }) {
     };
   }, []);
   const count = running(ui.state).length;
+  const waiting = ui.calendar?.pending.length ?? 0;
+  const reviewLabel = 'Review ' + waiting + (waiting === 1 ? ' meeting' : ' meetings');
   const attention = [backupWarning, ui.update?.latest && 'Update available'].filter(Boolean).join(' · ');
   function link(page: Page) {
     const [label, Icon] = pages[page];
-    const selected = (ui.page === 'day' ? 'history' : ui.page === 'bot' ? 'settings' : ui.page) === page;
+    const selected =
+      (ui.page === 'day' || ui.page === 'meetings' ? 'history' : ui.page === 'bot' ? 'settings' : ui.page) ===
+      page;
     const description =
-      page === 'settings' ? attention : page === 'timers' && count ? count + ' running' : '';
+      page === 'history' && waiting
+        ? reviewLabel
+        : page === 'settings'
+          ? attention
+          : page === 'timers' && count
+            ? count + ' running'
+            : '';
     return (
       <button
         key={page}
@@ -74,6 +86,11 @@ function Navigation({ ui }: { ui: UI }) {
       >
         {page === 'settings' && backupWarning ? <TriangleAlert className="danger" /> : <Icon />}
         <span>{label}</span>
+        {page === 'history' && waiting > 0 && (
+          <b aria-hidden="true" className="badge">
+            {waiting > 99 ? '99+' : waiting}
+          </b>
+        )}
         {page === 'timers' && count > 0 && (
           <b className="badge active-count" aria-hidden="true">
             {count}
@@ -105,9 +122,45 @@ const screens = {
   projects: Projects,
   settings: Settings,
   bot: Bot,
+  meetings: MeetingReview,
 };
 function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [state, setState] = useState(initial);
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => {
+    if (!compact) return;
+    let current = true;
+    const off = api.onMeetingCount((count) => {
+      current = false;
+      setWaiting(count);
+    });
+    void api.meetingCount().then((count) => {
+      if (current) setWaiting(count);
+    });
+    return () => {
+      current = false;
+      off();
+    };
+  }, []);
+  const [calendar, setCalendar] = useState<CalendarStatus>();
+  const [prompt, setPrompt] = useState<CalendarStatus['prompt']>();
+  useEffect(() => {
+    if (compact) return;
+    let current = true;
+    const off = api.onCalendar((status) => {
+      current = false;
+      setCalendar(status);
+      if (status.prompt) setPrompt(status.prompt);
+      if (!status.pending.length) setPrompt(undefined);
+    });
+    void api.calendar({ op: 'status' }).then((r) => {
+      if (current) setCalendar(r.status);
+    });
+    return () => {
+      current = false;
+      off();
+    };
+  }, []);
   const [theme, setTheme] = useState(setup.theme);
   const [update, setUpdate] = useState<UpdateStatus>();
   useEffect(() => {
@@ -264,7 +317,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   }, [page]);
   function go(p: Page) {
     notify('');
-    if (p === 'timers' || !['history', 'reports', 'day'].includes(page)) setPast(null);
+    if (p === 'history' || p === 'day') setPrompt(undefined);
+    if (p === 'timers' || !['history', 'reports', 'day', 'meetings'].includes(page)) setPast(null);
     if (p === 'settings') visitPreferences((n) => n + 1);
     setPage(p);
     document.querySelector('.main')?.scrollTo(0, 0);
@@ -299,7 +353,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       }
       if (a.kind !== 'answer') close();
       if (a.kind === 'create') {
-        go('timers');
+        if (page !== 'meetings') go('timers');
         notify(a.start ? 'Project created and timer started' : 'Project created');
       }
       if (a.kind === 'save') {
@@ -356,6 +410,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     act({ kind: live(state, p) ? 'stop' : 'start', id: p.id });
   }
   const ui: UI = {
+    calendar,
+    waiting,
+    prompt,
     theme,
     setTheme: async (next) => {
       try {
@@ -374,8 +431,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         ? {
             count: undo.count,
             restore: () => {
-              const { projectId, start, end, note } = undo.entry;
-              void send({ kind: 'save', projectId, start, end, note }, undo.revision);
+              const { projectId, start, end, note, billing, meeting } = undo.entry;
+              void send({ kind: 'save', projectId, start, end, note, billing, meeting }, undo.revision);
             },
             dismiss: () => setUndo(undefined),
           }
@@ -437,6 +494,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [state, page, date, today, editor, conflict]);
+  useEffect(() => {
+    if (page === 'meetings' && prompt) setPrompt(undefined);
+  }, [page, prompt]);
   const Screen = screens[page];
   return (
     <div data-revision={state.revision} className={'td ' + (compact ? 'tray' : 'list')}>
@@ -446,6 +506,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         <div className="page">
           <Navigation ui={ui} />
           <main className="main" key={page === 'settings' ? page + preferencesVisit : page}>
+            {prompt && page !== 'meetings' && !!calendar?.pending.length && (
+              <MeetingPrompt ui={ui} prompt={prompt} dismiss={() => setPrompt(undefined)} />
+            )}
             <Screen ui={ui} />
           </main>
         </div>

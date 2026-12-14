@@ -64,6 +64,8 @@ jobs:
       - run: npm run build
       - if: runner.os == 'macOS'
         run: node tests/desktop-audit.mjs
+      - name: Review calendar invitations in a temporary profile
+        run: node tests/desktop-calendar.mjs
       - if: runner.os == 'macOS'
         run: npm run test:visual -- --macos-15-runner
       - if: runner.os == 'Windows'

@@ -12,6 +12,12 @@ import {
   schema,
 } from './model';
 
+// Omit unset fields so existing backups and unclassified entries retain their shape.
+function entryRow(row: Record<string, unknown>): Entry {
+  if (row.billing === null) delete row.billing;
+  if (row.meeting === null) delete row.meeting;
+  return row as Entry;
+}
 const initial: Settings = {
   seconds: true,
   sundayStart: false,
@@ -31,7 +37,7 @@ export class Tracker {
     try {
       this.db.exec('PRAGMA busy_timeout=2000');
       const schemaVersion = Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
-      if (schemaVersion > 1)
+      if (schemaVersion > 2)
         throw Error(
           'This database was created by a newer version of Clockstitch. Update Clockstitch to open it.',
         );
@@ -53,7 +59,15 @@ export class Tracker {
       CREATE INDEX IF NOT EXISTS by_project_end ON sessions(projectId,end);
       CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY,value INTEGER NOT NULL);
       `);
-      if (schemaVersion === 0) this.db.exec('PRAGMA user_version=1');
+      if (schemaVersion < 2)
+        this.db.exec(`
+        BEGIN IMMEDIATE;
+        ALTER TABLE sessions ADD COLUMN billing TEXT CHECK(billing IN ('billable','non-billable'));
+        ALTER TABLE sessions ADD COLUMN meeting TEXT;
+        CREATE UNIQUE INDEX one_meeting ON sessions(meeting) WHERE meeting IS NOT NULL;
+        PRAGMA user_version=2;
+        COMMIT;
+      `);
     } catch (e) {
       this.db.close();
       throw e;
@@ -70,6 +84,16 @@ export class Tracker {
   close() {
     this.statements.clear();
     this.db.close();
+  }
+  recordedMeeting(key: string) {
+    return !!this.stmt('SELECT 1 FROM sessions WHERE meeting=?').get(key);
+  }
+  overlaps(start: number, end: number) {
+    return this.stmt(
+      'SELECT DISTINCT projectId FROM sessions WHERE start<? AND (end IS NULL OR end>?) AND (end IS NULL OR end>start)',
+    )
+      .all(end, start)
+      .map((row) => Number(row.projectId));
   }
   snapshot(): Data {
     return Tracker.readData(this.db);
@@ -103,7 +127,9 @@ export class Tracker {
     return this.stmt(
       `SELECT * FROM sessions WHERE end>=? AND end<? AND start<?
       ORDER BY start DESC,id DESC`,
-    ).all(first, upper, until) as Entry[];
+    )
+      .all(first, upper, until)
+      .map(entryRow);
   }
   static readData(db: DatabaseSync, since?: number): Data {
     const projects = db
@@ -116,7 +142,7 @@ export class Tracker {
         : db
             .prepare('SELECT * FROM sessions WHERE end IS NULL OR end>=? ORDER BY start DESC,id DESC')
             .all(since)
-    ) as Entry[];
+    ).map(entryRow);
     const settings = { ...initial };
     for (const row of db.prepare('SELECT * FROM preferences').all()) {
       if (typeof row.key === 'string' && Object.hasOwn(initial, row.key))
@@ -136,9 +162,9 @@ export class Tracker {
       );
       for (const p of plan.projects) project.run(p.name, p.color, p.icon, +p.pinned, +p.archived);
       const entry = this.db.prepare(
-        'INSERT INTO sessions(projectId,start,end,note) VALUES((SELECT id FROM projects WHERE name=?),?,?,?)',
+        'INSERT INTO sessions(projectId,start,end,note,billing) VALUES((SELECT id FROM projects WHERE name=?),?,?,?,?)',
       );
-      for (const e of plan.entries) entry.run(e.project, e.start, e.end, e.note);
+      for (const e of plan.entries) entry.run(e.project, e.start, e.end, e.note, e.billing ?? null);
       this.db.exec('COMMIT');
       this.maxSpan = undefined;
     } catch (error) {
@@ -155,9 +181,19 @@ export class Tracker {
         'INSERT INTO projects(id,name,color,icon,pinned,archived) VALUES(?,?,?,?,?,?)',
       );
       for (const p of data.projects) project.run(p.id, p.name, p.color, p.icon, +p.pinned, +p.archived);
-      const session = this.db.prepare('INSERT INTO sessions(id,projectId,start,end,note) VALUES(?,?,?,?,?)');
+      const session = this.db.prepare(
+        'INSERT INTO sessions(id,projectId,start,end,note,billing,meeting) VALUES(?,?,?,?,?,?,?)',
+      );
       for (const e of data.entries)
-        session.run(e.id, e.projectId, e.start, e.end ?? (resume ? null : Math.max(at, e.start)), e.note);
+        session.run(
+          e.id,
+          e.projectId,
+          e.start,
+          e.end ?? (resume ? null : Math.max(at, e.start)),
+          e.note,
+          e.billing ?? null,
+          e.meeting ?? null,
+        );
       const pref = this.db.prepare('INSERT INTO preferences(key,value) VALUES(?,?)');
       pref.run('seconds', +data.settings.seconds);
       pref.run('shortcuts', +data.settings.shortcuts);
@@ -197,7 +233,7 @@ export class Tracker {
         ' RETURNING *';
       const rows = this.stmt(sql).all(...(id === undefined ? [t] : [t, id]));
       for (const row of rows) {
-        const item = row as Entry;
+        const item = entryRow(row);
         if (this.maxSpan && item.end !== null)
           this.maxSpan.span = Math.max(this.maxSpan.span, item.end - item.start);
         changed.push(item);
@@ -213,7 +249,7 @@ export class Tracker {
       if (get('SELECT id FROM sessions WHERE projectId=? AND end>?', id, t))
         throw Error('Check the system clock before starting this timer.');
       changed.push(
-        this.stmt('INSERT INTO sessions(projectId,start) VALUES(?,?) RETURNING *').get(id, t) as Entry,
+        entryRow(this.stmt('INSERT INTO sessions(projectId,start) VALUES(?,?) RETURNING *').get(id, t)!),
       );
     };
     this.db.exec('BEGIN IMMEDIATE');
@@ -299,22 +335,27 @@ export class Tracker {
             )
           )
             throw Error('This project already has a time entry during that time.');
+          if (!a.id && a.meeting && this.recordedMeeting(a.meeting))
+            throw Error('This meeting is already logged.');
           if (a.id)
             run(
-              'UPDATE sessions SET projectId=?,start=?,end=?,note=? WHERE id=?',
+              'UPDATE sessions SET projectId=?,start=?,end=?,note=?,billing=? WHERE id=?',
               a.projectId,
               a.start,
               finish,
               a.note,
+              a.billing ?? (old?.billing as string | null) ?? null,
               a.id,
             );
           else
             run(
-              'INSERT INTO sessions(projectId,start,end,note) VALUES(?,?,?,?)',
+              'INSERT INTO sessions(projectId,start,end,note,billing,meeting) VALUES(?,?,?,?,?,?)',
               a.projectId,
               a.start,
               finish,
               a.note,
+              a.billing ?? null,
+              a.meeting ?? null,
             );
           if (this.maxSpan && finish !== null)
             this.maxSpan.span = Math.max(this.maxSpan.span, finish - a.start);
