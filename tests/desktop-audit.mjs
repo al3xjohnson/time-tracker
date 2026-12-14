@@ -281,7 +281,8 @@ try {
   const size = await p.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   await p.setViewportSize({ width: 680, height: 520 });
   await audit('Expired update');
-  const updateRow = p.locator('.setting').filter({ hasText: 'Update information expired' });
+  const offer = p.getByRole('region', { name: 'Clockstitch update' });
+  const updateRow = p.locator('main .setting').first();
   assert.ok(
     await updateRow.evaluate((el) => {
       const text = el.querySelector('.stack').getBoundingClientRect();
@@ -289,6 +290,16 @@ try {
       return text.right <= actions.left && actions.right <= innerWidth && el.scrollWidth <= el.clientWidth;
     }),
   );
+  for (const width of [404, 680, 1056]) {
+    await p.setViewportSize({ width, height: 520 });
+    assert.ok(
+      await offer.evaluate((el) => {
+        const text = el.querySelector('[role=status]').getBoundingClientRect();
+        const actions = el.querySelector('.update-actions').getBoundingClientRect();
+        return text.right <= actions.left && actions.right <= innerWidth && el.scrollWidth <= el.clientWidth;
+      }),
+    );
+  }
   await go('Open releases');
   await p.setViewportSize(size);
   assert.ok((await calls()).includes('release page https://github.com/clockstitch/clockstitch/releases'));
@@ -296,7 +307,6 @@ try {
     globalThis.fetch = globalThis.validFetch;
   });
   await go('Check for updates');
-  const offer = p.getByRole('region', { name: 'Clockstitch update' });
   await offer.getByText('Clockstitch 99.9.9 is ready.').waitFor();
   assert.equal(
     await currentVersion.innerText(),
@@ -357,10 +367,29 @@ try {
     !(await calls()).some((c) => c.startsWith('Install Clockstitch') || /opened Clockstitch/.test(c)),
   );
   await offer.getByRole('button', { name: 'Retry update' }).waitFor();
+  // The signed offer expired while Timers was open. Recovery must stay here
+  // even after the main process clears the now-invalid version.
+  await app.evaluate((_, expires) => {
+    globalThis.realNow = Date.now;
+    Date.now = () => expires;
+  }, expires);
+  await offer.getByRole('button', { name: 'Retry update' }).press('Enter');
+  await offer.getByText(/expired.*GitHub Releases/).waitFor();
+  assert.equal(await offer.getByRole('button', { name: /Install update|Retry update/ }).count(), 0);
+  assert.equal(await p.locator('main').evaluate((el) => el.inert), false);
+  await offer.getByRole('button', { name: 'Open releases' }).press('Enter');
+  assert.equal(
+    (await calls()).filter((c) => c === 'release page https://github.com/clockstitch/clockstitch/releases')
+      .length,
+    2,
+  );
   await app.evaluate(({ dialog }) => {
+    Date.now = globalThis.realNow;
     dialog.showMessageBox = async () => ({ response: 1 });
     globalThis.fetch = globalThis.validFetch;
   });
+  await offer.getByRole('button', { name: 'Check for updates' }).press('Enter');
+  await offer.getByRole('button', { name: 'Install update' }).waitFor();
   await go('Timers');
   await go('Start Studio');
   await go('New project');

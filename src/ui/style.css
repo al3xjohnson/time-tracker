@@ -621,7 +621,7 @@
   .setting .stack {
     max-width: 430px;
   }
-  .setting .update-actions {
+  .update-actions {
     display: grid;
     flex: none;
     gap: 8px;
@@ -897,8 +897,10 @@
     font-size: 13px;
     color: var(--dim);
   }
-  .update-banner button {
+  .update-banner .update-actions {
     margin-left: auto;
+  }
+  .update-banner button {
     font-weight: 770;
     min-width: 138px;
     min-height: 34px;

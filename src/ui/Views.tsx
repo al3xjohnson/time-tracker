@@ -578,7 +578,7 @@ export function Settings({ ui }: { ui: UI }) {
             </>
           }
           sub={
-            update.latest || update.restartFailed
+            update.latest || update.manualDownload
               ? 'Updating keeps your projects, timers and backup settings in place.'
               : (update.error ??
                 (update.stage === 'current'
@@ -587,13 +587,13 @@ export function Settings({ ui }: { ui: UI }) {
           }
         >
           <div className="update-actions">
-            {update.manualDownload && (
+            {update.manualDownload && update.latest && (
               <button className="outline" onClick={() => void api.updates('releases')}>
                 Open releases
                 <ArrowUpRight />
               </button>
             )}
-            {!update.latest && !update.restartFailed && (
+            {!update.latest && !update.manualDownload && (
               <button
                 className="outline"
                 disabled={update.stage === 'checking'}

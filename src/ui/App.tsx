@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CircleArrowUp, Download, TriangleAlert } from 'lucide-react';
+import { ArrowUpRight, CircleArrowUp, Download, TriangleAlert } from 'lucide-react';
 import {
   dayStart,
   weekStart,
@@ -123,14 +123,22 @@ function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean })
         </strong>{' '}
         <span>{error ?? 'Timers keep running while the app restarts.'}</span>
       </div>
-      <button
-        className="primary"
-        disabled={busy || stage === 'checking'}
-        onClick={() => void api.updates(latest ? 'install' : 'check')}
-      >
-        {!busy && <Download />}
-        {label}
-      </button>
+      <div className="update-actions">
+        <button
+          className="primary"
+          disabled={busy || stage === 'checking'}
+          onClick={() => void api.updates(latest ? 'install' : 'check')}
+        >
+          {!busy && latest && <Download />}
+          {label}
+        </button>
+        {!latest && update.manualDownload && (
+          <button className="outline" onClick={() => void api.updates('releases')}>
+            Open releases
+            <ArrowUpRight />
+          </button>
+        )}
+      </div>
       {progress !== undefined && <progress aria-label="Download progress" value={progress} max={100} />}
     </section>
   );
@@ -492,7 +500,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       ) : (
         <div className="page">
           <Navigation ui={ui} />
-          {update && (update.latest || update.restartFailed) && (
+          {update && (update.latest || update.manualDownload) && (
             <UpdateBanner update={update} busy={updating} />
           )}
           <main className="main" inert={updating} key={page === 'settings' ? page + preferencesVisit : page}>
