@@ -2,7 +2,7 @@
 // per-user shortcuts and registry values and the test refuses existing installs.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, readdir, rename } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
@@ -45,8 +45,62 @@ const shortcuts = ['DesktopDirectory', 'Programs'].map((n) =>
 );
 const keyExists = () => shell("Test-Path -LiteralPath '" + registry + "'") === 'True';
 const run = (file, args) => execFileSync(file, args, { timeout: 120000, stdio: 'inherit' });
-async function remove() {
-  run(uninstall, ['/S']);
+// Allow reads and writes, including Setup's closed-app probe, but deny deletion.
+// Use a copy and NSIS's _?= mode to wait for the actual removal code and read
+// its exit status instead of the temporary worker's launcher status.
+async function checkBlockedRemoval() {
+  const dir = await mkdtemp(join(root, 'uninstall-test-'));
+  const worker = join(dir, 'remove.exe');
+  try {
+    await copyFile(uninstall, worker);
+    const code = shell(`
+      $handle = [IO.File]::Open('${exe.replaceAll("'", "''")}', 'Open', 'Read', 'ReadWrite')
+      try {
+        $worker = [Diagnostics.Process]::Start('${worker.replaceAll("'", "''")}', '/S _?=${join(root, 'App').replaceAll("'", "''")}')
+        if (-not $worker.WaitForExit(20000)) { throw 'Blocked uninstall did not finish' }
+        $worker.ExitCode
+      } finally { $handle.Dispose() }
+    `);
+    const required = [
+      exe,
+      uninstall,
+      join(root, 'App', 'clockstitch-install.id'),
+      join(root, 'App', 'resources', 'app.asar'),
+      shortcuts[1],
+    ];
+    const missing = required.filter((path) => !existsSync(path));
+    if (!keyExists()) missing.push(registry);
+    console.log('Delete blocked. Worker exit', code, 'missing files or registration', missing);
+    assert.deepEqual(missing, [], 'A blocked uninstall must leave the app intact');
+    assert.equal(code, '32', 'Expected ERROR_SHARING_VIOLATION');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+// Release the same lock during a normal silent uninstall. Wait for the NSIS
+// worker to start before releasing it, even on a slow runner.
+function removeWithTemporaryLock() {
+  shell(`
+    $handle = [IO.File]::Open('${exe.replaceAll("'", "''")}', 'Open', 'Read', 'ReadWrite')
+    try {
+      $launcher = Start-Process -FilePath '${uninstall.replaceAll("'", "''")}' -ArgumentList '/S' -PassThru
+      $watch = [Diagnostics.Stopwatch]::StartNew()
+      $mutex = $null
+      while (-not [Threading.Mutex]::TryOpenExisting('Local\\ClockstitchTimeTrackerSetup', [ref]$mutex)) {
+        if ($watch.ElapsedMilliseconds -gt 20000) { throw 'Uninstaller did not start' }
+        Start-Sleep -Milliseconds 20
+      }
+      $mutex.Dispose()
+      Start-Sleep -Milliseconds 400
+    } finally { $handle.Dispose() }
+    if (-not $launcher.WaitForExit(5000) -or $launcher.ExitCode -ne 0) { throw 'Uninstaller launch failed' }
+  `);
+}
+
+async function remove(temporaryLock = false) {
+  if (temporaryLock) removeWithTemporaryLock();
+  else run(uninstall, ['/S']);
   // NSIS hands off to its temporary uninstaller, which can still be deleting
   // files for well over ten seconds on a busy Windows ARM runner.
   const left = () => [
@@ -214,8 +268,14 @@ await verify(false);
 await reopen();
 await verifyData(copies);
 console.log('Silent update relaunched Clockstitch and preserved the shortcut preference and data.');
-await remove();
+await checkBlockedRemoval();
+await verify(false);
+await reopen();
 await verifyData(copies);
+console.log('Blocked uninstall preserved the working app, registration, timer and backups.');
+await remove(true);
+await verifyData(copies);
+console.log('Uninstalled after a temporary delete lock and preserved the timer and backups.');
 run(setup, ['/S']);
 await verify();
 await reopen();
