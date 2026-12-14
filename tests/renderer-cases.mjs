@@ -160,13 +160,21 @@ try {
   await see('No backups yet');
   await push('backups', status);
   await gone(page.getByText('No backups yet'));
-  await page.getByText('Restore', { exact: true }).first().click();
-  await reply('backups', {
-    preview: { created: now, revision: 0, projects: 4, sessions: 5, running: [], token: 'selected' },
-  });
-  await see('This replaces all 2 current running timers.');
-  await dialog.getByText(/All assistants will disconnect/).waitFor();
+  const preview = async (token) => {
+    await page.getByText('Restore', { exact: true }).first().click();
+    await reply('backups', {
+      preview: { created: now, revision: state.revision, projects: 4, sessions: 5, running: [], token },
+    });
+    await see('This replaces all 2 current running timers.');
+    await dialog.getByText(/All assistants will disconnect/).waitFor();
+  };
   const restore = dialog.getByRole('button', { name: 'Restore backup' });
+  await preview('stale');
+  await update({ clients: [{ ...initial.clients[0], access: 'read' }] });
+  await see('Data changed. Cancel and preview this backup again.');
+  assert.equal(await restore.isDisabled(), true);
+  await go('Cancel');
+  await preview('selected');
   await restore.evaluate((button) => {
     button.click();
     button.click();

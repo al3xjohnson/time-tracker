@@ -530,6 +530,7 @@ test('Header integrity, schema and row invariants are independently enforced', a
     'PRAGMA user_version=99',
     "INSERT INTO preferences VALUES('connector',1)",
     "INSERT INTO preferences VALUES('control',1)",
+    "UPDATE projects SET name=''",
     'UPDATE projects SET archived=1',
     'UPDATE sessions SET projectId=987',
     'INSERT INTO sessions(projectId,start,end) SELECT projectId,start-60000,start+1 FROM sessions',
