@@ -117,6 +117,24 @@ try {
   await click(page, 'Time entries');
   await click(page, 'Timeline');
   await capture('timeline');
+  // Sample before paint too. Checking only the settled layout can miss a
+  // frame where a narrow timeline still shows all of the wide layout's ticks.
+  await page.evaluate(() => {
+    const axis = document.querySelector('.axis');
+    window.timelineCollisions = [];
+    window.timelineObserver = new ResizeObserver(() => {
+      const labels = [...document.querySelectorAll('.axis span,.needle span')]
+        .map((el) => ({
+          text: el.textContent,
+          left: el.getBoundingClientRect().left,
+          right: el.getBoundingClientRect().right,
+        }))
+        .sort((a, b) => a.left - b.left);
+      if (labels.some((r, i) => i > 0 && labels[i - 1].right > r.left))
+        window.timelineCollisions.push({ width: innerWidth, axis: axis.clientWidth, labels });
+    });
+    window.timelineObserver.observe(axis);
+  });
   for (const width of [404, 680, 900, 1024]) {
     await page.setViewportSize({ width, height: 710 });
     await page.evaluate(async () => {
@@ -126,9 +144,16 @@ try {
         .map((el) => el.getBoundingClientRect())
         .sort((a, b) => a.left - b.left);
       if (!labels.length || labels.some((r, i) => i > 0 && labels[i - 1].right > r.left))
-        throw Error('Overlapping timeline hours');
+        throw Error('Overlapping timeline hours at width ' + innerWidth);
     });
   }
+  assert.deepEqual(
+    await page.evaluate(() => {
+      window.timelineObserver.disconnect();
+      return window.timelineCollisions;
+    }),
+    [],
+  );
   await click(page, 'Reports');
   await capture('reports');
   await click(page, 'Settings');
