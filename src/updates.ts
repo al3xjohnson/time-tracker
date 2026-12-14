@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { UpdateStatus } from './model';
 
-const releases = 'https://github.com/al3xjohnson/time-tracker/releases';
+const releases = 'https://github.com/get-cubed/time-tracker/releases';
 const agent =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const hash = z.string().regex(/^[0-9a-f]{64}$/);

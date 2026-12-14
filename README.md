@@ -6,12 +6,12 @@ Track several projects at once from a desktop window or the system tray. Each pr
 
 SQLite, the runtime, local backups and connector are included. Tracking works offline. You only need one file for your computer.
 
-Get the installer from [GitHub Releases](https://github.com/al3xjohnson/time-tracker/releases/latest). Anyone with the link can download it. The release also includes SHA-256 checksums and a signed update manifest.
+Get the installer from [GitHub Releases](https://github.com/get-cubed/time-tracker/releases/latest). Anyone with the link can download it. The release also includes SHA-256 checksums and a signed update manifest.
 
 | Computer | Installer | Installation |
 | --- | --- | --- |
-| Windows x64 or ARM64 | [Download for Windows](https://github.com/al3xjohnson/time-tracker/releases/latest/download/Tandem-Setup.exe) | Run Setup. It selects the processor architecture, installs for your Windows account and creates Start menu and desktop shortcuts. |
-| Mac with Apple silicon or Intel | [Download for Mac](https://github.com/al3xjohnson/time-tracker/releases/latest/download/Tandem.dmg) | Open the disk image, drag Tandem to Applications, eject the image and launch Tandem from Applications. |
+| Windows x64 or ARM64 | [Download for Windows](https://github.com/get-cubed/time-tracker/releases/latest/download/Tandem-Setup.exe) | Run Setup. It selects the processor architecture, installs for your Windows account and creates Start menu and desktop shortcuts. |
+| Mac with Apple silicon or Intel | [Download for Mac](https://github.com/get-cubed/time-tracker/releases/latest/download/Tandem.dmg) | Open the disk image, drag Tandem to Applications, eject the image and launch Tandem from Applications. |
 
 **These are test builds.** The Windows installer, uninstaller and both installed executables use a self-signed test certificate. The Mac app and disk image are ad hoc signed and have no Apple notarization. Windows or macOS may warn or block launch. No test certificate is added to the computer’s trust settings. For local builds, `release/SHA256SUMS.txt` lists the checksums of the installers and ZIPs.
 
@@ -157,7 +157,7 @@ For local builds, the Windows script creates a one-time test key and discards it
 
 Run `node tests/windows-package.mjs <verification-directory>` with the directory printed after the Windows build. To test a Mac replacement, run `node tests/mac-upgrade.mjs <previous.app> <new.app>` with paths to two app bundles. Both tests use temporary directories.
 
-Check the [workflow runs](https://github.com/al3xjohnson/time-tracker/actions/workflows/desktop.yml) for results on Windows x64 and ARM64, Apple silicon and Intel Macs. CI exercises a local MCP client. Live Grok Bot access needs separate verification. See the [test guide and measurements](TESTING.md).
+Check the [workflow runs](https://github.com/get-cubed/time-tracker/actions/workflows/desktop.yml) for results on Windows x64 and ARM64, Apple silicon and Intel Macs. CI exercises a local MCP client. Live Grok Bot access needs separate verification. See the [test guide and measurements](TESTING.md).
 
 ### Publish a tested update
 

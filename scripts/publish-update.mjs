@@ -4,7 +4,7 @@ import { createHash, sign, verify } from 'node:crypto';
 import { createReadStream, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-const repo = 'al3xjohnson/time-tracker';
+const repo = 'get-cubed/time-tracker';
 const [id, flag, ...other] = process.argv.slice(2);
 if (!/^\d+$/.test(id) || other.length || !['--prepare', '--publish'].includes(flag)) {
   throw Error('Usage: npm run release:publish -- RUN_ID --prepare | --publish');

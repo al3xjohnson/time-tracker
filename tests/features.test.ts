@@ -233,8 +233,9 @@ test('update transport rejects HTTP errors, empty and oversized manifests and st
   assert.equal(opened, false);
   assert.equal((await updates.run('install')).stage, 'opened');
   assert.equal(opened, true);
-  assert.ok(requests[0].endsWith('/time-tracker/releases/latest/download/tandem-update.json'));
-  assert.ok(requests.at(-1)?.endsWith('/time-tracker/releases/download/v1.0.0/Tandem-Setup.exe'));
+  const releases = 'https://github.com/get-cubed/time-tracker/releases';
+  assert.equal(requests[0], releases + '/latest/download/tandem-update.json');
+  assert.equal(requests.at(-1), releases + '/download/v1.0.0/Tandem-Setup.exe');
 });
 
 test('save and stop uses the store clock, rejects stale requests and keeps manual future times invalid', (t) => {
