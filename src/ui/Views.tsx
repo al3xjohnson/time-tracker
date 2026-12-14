@@ -578,7 +578,7 @@ export function Settings({ ui }: { ui: UI }) {
             </>
           }
           sub={
-            update.latest || update.manualDownload
+            ui.updateBannerVisible
               ? 'Updating keeps your projects, timers and backup settings in place.'
               : (update.error ??
                 (update.stage === 'current'
@@ -593,7 +593,7 @@ export function Settings({ ui }: { ui: UI }) {
                 <ArrowUpRight />
               </button>
             )}
-            {!update.latest && !update.manualDownload && (
+            {!ui.updateBannerVisible && (
               <button
                 className="outline"
                 disabled={update.stage === 'checking'}

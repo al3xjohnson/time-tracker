@@ -152,10 +152,10 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [update, setUpdate] = useState<UpdateStatus>();
   // Keep the banner through a re-check after an expired offer or failed restart,
   // so the check's progress and any error stay where the user clicked.
-  const [banner, setBanner] = useState(false);
+  const [updateBannerVisible, setUpdateBannerVisible] = useState(false);
   function receive(value: UpdateStatus) {
     setUpdate(value);
-    setBanner(
+    setUpdateBannerVisible(
       (shown) =>
         !!(value.latest || value.manualDownload) ||
         (shown && (value.stage === 'checking' || value.stage === 'error')),
@@ -427,6 +427,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       }
     },
     update,
+    updateBannerVisible,
     weekly,
     setWeekly,
     state: displayed,
@@ -507,7 +508,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       ) : (
         <div className="page">
           <Navigation ui={ui} />
-          {update && banner && <UpdateBanner update={update} busy={updating} />}
+          {update && updateBannerVisible && <UpdateBanner update={update} busy={updating} />}
           <main className="main" inert={updating} key={page === 'settings' ? page + preferencesVisit : page}>
             <Screen ui={ui} />
           </main>

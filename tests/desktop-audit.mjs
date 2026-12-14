@@ -401,13 +401,25 @@ try {
     globalThis.fetch = globalThis.validFetch;
   });
   await go('Timers');
-  // A failed re-check must report in the banner instead of removing it.
+  // A re-check started on Timers stays in the banner, even in Settings.
   await app.evaluate(() => {
-    globalThis.fetch = async () => {
-      throw Error('offline');
-    };
+    globalThis.fetch = () =>
+      new Promise((_, reject) => {
+        globalThis.failCheck = () => reject(Error('offline'));
+      });
   });
   await offer.getByRole('button', { name: 'Check for updates' }).press('Enter');
+  await offer.getByRole('button', { name: 'Checking…' }).waitFor();
+  await go('Settings');
+  await currentVersion.waitFor();
+  assert.equal(await p.getByRole('button', { name: 'Checking…' }).count(), 1);
+  assert.equal(await updateRow.getByRole('button').count(), 0);
+  await app.evaluate(() => globalThis.failCheck());
+  await offer.getByText(/Could not verify the latest version/).waitFor();
+  assert.equal(await p.getByText(/Could not verify the latest version/).count(), 1);
+  assert.equal(await p.getByRole('button', { name: 'Check for updates' }).count(), 1);
+  assert.equal(await updateRow.getByRole('button').count(), 0);
+  await go('Timers');
   await offer.getByText(/Could not verify the latest version/).waitFor();
   await app.evaluate(() => {
     globalThis.fetch = globalThis.validFetch;
