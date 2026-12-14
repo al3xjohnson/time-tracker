@@ -91,6 +91,18 @@ const make = async (name, start = false) => {
 try {
   await open();
   await snap('welcome');
+  await click('Import CSV or restore a backup');
+  await button('Import CSV').waitFor();
+  await button('Manage backups').waitFor();
+  await click('History');
+  assert.equal(await button('Add time').count(), 0);
+  await click('New project');
+  assert.equal(await page.getByLabel('Project name').evaluate((el) => document.activeElement === el), true);
+  assert.equal(await page.getByLabel('Pin to top').isVisible(), false);
+  await page.getByText('Color, icon and pin').click();
+  await page.getByLabel('Pin to top').check();
+  await page.keyboard.press('Escape');
+  await click('Timers');
   await make('Coverling', true);
   await count(1);
   await make('Mat Draft', true);
@@ -169,6 +181,20 @@ try {
   await click('Reports');
   await click('Week');
   await snap('reports');
+  const weekly = async (expected) => {
+    await page.locator('.reporthead').waitFor();
+    assert.equal(await button('Week').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('input[type=date]').inputValue(), expected);
+  };
+  await page.locator('input[type=date]').fill('2024-12-05');
+  await weekly('2024-12-05');
+  await page.getByTitle('Previous week').click();
+  await weekly('2024-11-28');
+  await page.getByTitle('Next week').click();
+  await weekly('2024-12-05');
+  await click('This week');
+  await page.locator('.reporthead').waitFor();
+  assert.ok(await page.getByTitle('Next week').isDisabled());
   console.log('Main, shortcuts, creation, tray, day view, history and reports OK');
   await click('Grok Bot & MCP');
   const setup = await page.evaluate(() => window.tandem.setup());
@@ -291,6 +317,21 @@ try {
   await click('Delete');
   await click('Delete');
   await wait('No sessions this day');
+  await click('Projects');
+  await click('Start Admin');
+  await count(1);
+  await click('Start Homelab');
+  await wait('Time is still running');
+  await click('Cancel');
+  await button('Stop Admin').waitFor();
+  await click('History');
+  await page.getByTitle('Edit Admin session', { exact: true }).first().click();
+  const note = 'First line\nSecond line';
+  await page.getByLabel('Note (optional)').fill(note);
+  await click('Save & stop');
+  await count(0);
+  assert.ok((await data()).entries.some((e) => e.note === note && e.end !== null));
+  console.log('Onboarding, week navigation, Projects controls and save while stopping OK');
   console.log('Switch, pin, archive, restore, manual entry and delete OK');
   console.log('Restart persistence and stop-all OK');
   await click('Timers');
@@ -366,6 +407,9 @@ try {
   console.log(
     'Automatic and manual backups, cancel, restore, safety undo, access revocation, external file, resume, tray and restart OK',
   );
+  // Let the one-off launch check finish before making a change. The next
+  // backup must come from the periodic check while the window stays open.
+  await page.waitForFunction(() => performance.now() >= 3100, null, { polling: 100 });
   const previous = (await backupItems()).find((item) => item.kind === 'auto').file;
   await click('Stop Coverling');
   await count(0);
@@ -406,6 +450,7 @@ try {
   await wait('Create project?');
   await click('Allow once');
   assert.equal(JSON.parse((await create).content[0].text).created, true);
+  await wait('Project created');
   await button('Start MCP Project').waitFor();
   await button('Start MCP Project', tray).waitFor({ state: 'attached' });
   const localCreate = helper('create', 'Grok Project');
@@ -433,6 +478,7 @@ try {
   await wait('File request');
   await click('Allow once');
   const exported = JSON.parse((await csv).content[0].text);
+  await wait('CSV export approved');
   assert.deepEqual(Object.keys(exported).sort(), ['projects', 'sessions', 'skipped']);
   assert.equal(exported.projects, 7);
   assert.match(await readFile(output, 'utf8'), /Private details/);
@@ -440,10 +486,14 @@ try {
   await wait('File request');
   await click('Allow once');
   assert.deepEqual(await imported, { projects: 1, sessions: 1, skipped: 0 });
+  await wait('CSV import approved');
   await button('Start CSV Project').waitFor();
   await button('Start CSV Project', tray).waitFor({ state: 'attached' });
   await click('Settings');
   await snap('settings');
+  await page.getByText('Which CSV format can I import?').click();
+  await waitForState((s) => s.projects.length, 8);
+  await page.getByText(/Export a CSV to get a template/).waitFor();
   assert.ok((await backupItems()).some((item) => item.kind === 'import'));
   const csvFits = await button('Export CSV').evaluate(
     (el) => el.getBoundingClientRect().right <= el.closest('.setting').getBoundingClientRect().right + 1,

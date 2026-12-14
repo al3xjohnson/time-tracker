@@ -38,6 +38,7 @@
   }
   button,
   input,
+  textarea,
   select {
     font: inherit;
     letter-spacing: inherit;
@@ -523,6 +524,16 @@
     font-size: 13px;
     min-width: 0;
   }
+  /* Keep the time label above the totals, before edit and timer controls. */
+  .project-heading {
+    padding-inline-end: calc(91px + 2 * 32px + 3 * 15px);
+  }
+  .project-heading.archived {
+    padding-inline-end: calc(91px + 32px + 2 * 15px);
+  }
+  .project-restore {
+    width: 91px;
+  }
   .entry .tile {
     width: 34px;
     height: 34px;
@@ -732,6 +743,7 @@
     margin-bottom: 7px;
   }
   .panel input:not([type='radio'], [type='checkbox']),
+  .panel textarea,
   .panel select {
     width: 100%;
     min-width: 0;
@@ -750,6 +762,20 @@
     height: 25px;
     border-radius: 50%;
     background: var(--tone);
+  }
+  .panel textarea {
+    resize: vertical;
+    padding: 8px 11px;
+    min-height: 56px;
+  }
+  .customize summary {
+    cursor: pointer;
+    color: var(--brand);
+    font-weight: 720;
+    font-size: 13px;
+  }
+  .customize > :not(summary) {
+    margin-top: 14px;
   }
   .panel input[type='radio']:checked {
     box-shadow:
@@ -1427,6 +1453,16 @@ select {
     text-align: center;
     padding-bottom: 55px;
   }
+  @media (max-height: 560px) {
+    .welcome {
+      gap: 10px;
+      padding-bottom: 14px;
+    }
+    .welcome .illustration {
+      height: 94px;
+      margin-bottom: 0;
+    }
+  }
   .welcome h2 {
     font-size: 24px;
   }
@@ -1588,6 +1624,28 @@ select {
   .picker .iconbutton {
     width: 30px;
   }
+  .csv-help {
+    padding: 12px 0;
+    color: var(--dim);
+    border-bottom: 1px solid var(--line);
+  }
+  .csv-help summary {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--brand);
+  }
+  .csv-help p {
+    margin: 10px 0;
+  }
+  .csv-help code {
+    display:block;
+    background: var(--panel);
+    padding: 12px;
+    border-radius: 8px;
+    font: 12px/1.65 var(--num);
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
   .try summary {
     color: var(--dim);
     font-size: 12px;
@@ -1659,7 +1717,13 @@ select {
   }
   .warninglist small {
     color: inherit;
-    white-space: nowrap;
+    text-align: right;
+    flex: none;
+    max-width: 46%;
+  }
+  .warninglist b.cut {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .choices {
     display: grid;
@@ -1733,7 +1797,7 @@ select {
     min-height: 34px;
   }
   .panel .warninglist .stack {
-    max-height: 85px;
+    max-height: clamp(85px, 100vh - 284px, 190px);
   }
   .panel .warninglist {
     padding: 10px;
@@ -1758,10 +1822,21 @@ select {
     margin: 6px auto 33px;
   }
   #root .td.list .side .navitem {
+    position: relative;
     justify-content: center;
   }
   #root .td.list .side :is(.brand b, .navitem span, .navitem .badge) {
     display: none;
+  }
+  #root .td.list .side .navitem .badge.update-badge {
+    display: grid;
+    position: absolute;
+    right: 2px;
+    top: 3px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0;
+    place-items: center;
   }
   #root .td .main {
     padding-inline: 24px;

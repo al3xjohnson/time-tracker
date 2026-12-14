@@ -26,7 +26,6 @@ import {
   span,
   duration,
   clock,
-  dateLabel,
   Tile,
   api,
 } from './shared';
@@ -83,8 +82,8 @@ export function Projects({ ui }: { ui: UI }) {
           {projects.length} {projects.length === 1 ? 'project' : 'projects'}
         </small>
       </div>
-      <div className="groupname">
-        Project<span>Today</span>
+      <div className={archived ? 'groupname project-heading archived' : 'groupname project-heading'}>
+        Project<span>Time today</span>
       </div>
       {projects.map((p) => {
         const edit = () => open({ kind: 'project', project: p });
@@ -92,17 +91,7 @@ export function Projects({ ui }: { ui: UI }) {
           <div key={p.id} className="project entry" style={style(p.color)}>
             <Name p={p} sub={archived ? 'Archived' : p.pinned ? 'Pinned' : ''} onClick={edit} />
             <span className="mono">{duration(data.totals.get(p.id) ?? 0, state.settings.seconds)}</span>
-            {archived ? (
-              <button
-                className="outline"
-                onClick={() => {
-                  act({ kind: 'archive', id: p.id, archived: false });
-                  setArchived(false);
-                }}
-              >
-                Restore
-              </button>
-            ) : (
+            {!archived && (
               <button
                 className="iconbutton"
                 title={(p.pinned ? 'Unpin ' : 'Pin ') + p.name}
@@ -123,6 +112,19 @@ export function Projects({ ui }: { ui: UI }) {
             <button className="iconbutton" onClick={edit} title={'Edit ' + p.name}>
               <Pencil />
             </button>
+            {archived ? (
+              <button
+                className="outline project-restore"
+                onClick={() => {
+                  act({ kind: 'archive', id: p.id, archived: false });
+                  setArchived(false);
+                }}
+              >
+                Restore
+              </button>
+            ) : (
+              <TimerButton ui={ui} p={p} />
+            )}
           </div>
         );
       })}
@@ -138,7 +140,7 @@ export function History({ ui }: { ui: UI }) {
   return (
     <>
       <Heading title="History">
-        <AddTime ui={ui} />
+        {state.projects.some((p) => !p.archived) ? <AddTime ui={ui} /> : <NewProject ui={ui} />}
       </Heading>
       <div className="spread">
         <Picker ui={ui} />
@@ -167,7 +169,13 @@ export function History({ ui }: { ui: UI }) {
           </div>
         );
       })}
-      {!es.length && <Empty>No sessions this day</Empty>}
+      {!es.length && (
+        <Empty>
+          {state.projects.length
+            ? 'No sessions this day'
+            : 'Create a project to start tracking or add past time.'}
+        </Empty>
+      )}
     </>
   );
 }
@@ -287,7 +295,7 @@ export function Day({ ui }: { ui: UI }) {
   );
 }
 export function Reports({ ui }: { ui: UI }) {
-  const [week, setWeek] = useState(false);
+  const { weekly: week, setWeekly: setWeek } = ui;
   const { now, state, date } = ui,
     from = week ? weekStart(date) : date,
     until = addDays(from, week ? 7 : 1);
@@ -301,12 +309,7 @@ export function Reports({ ui }: { ui: UI }) {
         <Segment first="Day" last="Week" selected={week} set={setWeek} />
       </Heading>
       <div className="spread">
-        <Picker ui={ui} />
-        {week && (
-          <small>
-            {dateLabel(from, true)} – {dateLabel(until - 1, true)}
-          </small>
-        )}
+        <Picker ui={ui} weekly={week} />
       </div>
       <div className="sumbar reporthead">
         <Stats data={d} exact />
@@ -377,18 +380,39 @@ export function Settings({ ui }: { ui: UI }) {
   const [backups, setBackups] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [failed, setFailed] = useState(false);
   async function transfer(op: 'import' | 'export') {
     setBusy(true);
+    setFailed(false);
     setMessage('');
     try {
       const { counts, error } = await api.transfer(op);
-      if (error) setMessage(error);
-      else if (counts)
+      if (error) {
+        setFailed(true);
+        setMessage(error);
+      } else if (counts) {
+        const { projects, sessions, skipped } = counts;
+        const total =
+          projects +
+          ' ' +
+          (projects === 1 ? 'project' : 'projects') +
+          ' and ' +
+          sessions +
+          ' ' +
+          (sessions === 1 ? 'entry' : 'entries');
+        const summary =
+          op === 'export'
+            ? 'Exported ' + total + '.'
+            : projects || sessions
+              ? 'Imported ' + total + '.'
+              : 'No new projects or entries.';
         setMessage(
-          `${op === 'import' ? 'Imported' : 'Exported'} • ${counts.projects} projects, ${counts.sessions} sessions` +
-            (counts.skipped ? ' • ' + counts.skipped + ' duplicates skipped' : ''),
+          summary +
+            (skipped ? ' ' + skipped + ' ' + (skipped === 1 ? 'duplicate' : 'duplicates') + ' skipped.' : ''),
         );
+      }
     } catch {
+      setFailed(true);
       setMessage('Could not complete CSV transfer.');
     } finally {
       setBusy(false);
@@ -429,6 +453,42 @@ export function Settings({ ui }: { ui: UI }) {
           </button>
         </Setting>
       )}
+      <Setting label="Local backups" sub="Save a copy or restore a backup from this computer or a file.">
+        <button className="outline" onClick={() => setBackups(true)}>
+          Manage backups
+          <ChevronRight />
+        </button>
+      </Setting>
+      <Setting
+        label="Projects and time entries"
+        sub="Export includes notes and time tracked so far. Import adds stopped entries and skips duplicates."
+      >
+        <div className="row">
+          <button className="outline" disabled={busy} onClick={() => transfer('import')}>
+            Import CSV
+          </button>
+          <button className="outline" disabled={busy} onClick={() => transfer('export')}>
+            Export CSV
+          </button>
+        </div>
+      </Setting>
+      {message && (
+        <p className={failed ? 'error' : 'on'} role={failed ? 'alert' : 'status'}>
+          {message}
+        </p>
+      )}
+      <details className="csv-help">
+        <summary>Which CSV format can I import?</summary>
+        <p>
+          Use a Project column for a list of names. To include time, add Start and End with a date, time and
+          time zone. Note is optional. Export a CSV to get a template.
+        </p>
+        <code>
+          Project,Start,End,Note
+          <br />
+          Planning,2026-01-08T15:00:00Z,2026-01-08T15:30:00Z,Review
+        </code>
+      </details>
       <Setting label="Show seconds" sub="Show seconds on project timers and in history.">
         <Switch ui={ui} k="seconds" label="Show seconds" />
       </Setting>
@@ -447,33 +507,7 @@ export function Settings({ ui }: { ui: UI }) {
           <ChevronRight />
         </button>
       </Setting>
-      <Setting
-        label="Local backups"
-        sub="Automatic backups stay on this computer. Save a copy or restore a previous version."
-      >
-        <button className="outline" onClick={() => setBackups(true)}>
-          Manage backups
-          <ChevronRight />
-        </button>
-      </Setting>
-      <Setting
-        label="Projects and time entries"
-        sub="CSV includes notes. Running sessions export up to now. Import adds stopped entries and skips duplicates."
-      >
-        <div className="row">
-          <button className="outline" disabled={busy} onClick={() => transfer('import')}>
-            Import CSV
-          </button>
-          <button className="outline" disabled={busy} onClick={() => transfer('export')}>
-            Export CSV
-          </button>
-        </div>
-      </Setting>
-      {message && <p role="status">{message}</p>}
-      <Setting
-        label="Local data"
-        sub={'Sessions are saved on this computer in ' + ui.setup.path + '. Times follow your local clock.'}
-      >
+      <Setting label="Local data" sub={ui.setup.path}>
         <span className="loc">SQLite</span>
       </Setting>
       <Setting
@@ -544,21 +578,29 @@ export function Bot({ ui }: { ui: UI }) {
       </div>
       <Setting
         label="Read projects and time"
-        sub="Local clients can read names, active timers and totals. Session notes stay private."
+        sub={
+          settings.connector
+            ? 'Local clients can read project names, running timers and totals. Notes stay private.'
+            : 'Local access is off. Clients cannot read your projects or timers.'
+        }
       >
         <small>{settings.connector ? 'Allowed' : 'Off'}</small>
       </Setting>
       <Setting
         label="Allow requests"
-        sub="Approve each project, timer change or CSV transfer in Tandem. Requests expire after 45 seconds."
+        sub={
+          settings.connector
+            ? 'Approve each new project, timer change or CSV transfer here within 45 seconds.'
+            : 'Turn on local access first to let tools request changes.'
+        }
       >
         <Switch ui={ui} k="control" label="Allow requests" disabled={!settings.connector} />
       </Setting>
       <div className="try">
         <h3>Grok Bot</h3>
         <p>
-          Enable local access, then paste the instructions into Grok Bot. Approve the helper on this computer
-          when prompted. Its results will be shared with Grok Bot.
+          {!settings.connector && 'Turn on local access. '}Copy the instructions into Grok Bot and approve the
+          helper on this computer. Grok receives the results of the commands you approve.
         </p>
         <div className="row">
           <CopyButton k="prompt">Copy Grok instructions</CopyButton>

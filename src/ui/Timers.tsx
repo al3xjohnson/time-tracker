@@ -129,14 +129,22 @@ export function Timers({ ui }: { ui: UI }) {
             </span>
           </div>
           <h2>{state.projects.length ? 'All projects archived' : 'What are you working on?'}</h2>
-          <p>Start with a project name. You can run several timers together and see where they overlap.</p>
+          <p>
+            {state.projects.length
+              ? 'Restore a project or create a new one to track time.'
+              : 'Name a project, then click Start. You can run several timers at once.'}
+          </p>
           <button className="primary" onClick={() => open({ kind: 'project' })}>
             <Plus />
             {state.projects.length ? 'New project' : 'Create your first project'}
           </button>
-          {state.projects.length > 0 && (
+          {state.projects.length > 0 ? (
             <button className="tlink" onClick={() => ui.go('projects')}>
               Manage projects
+            </button>
+          ) : (
+            <button className="tlink" onClick={() => ui.go('settings')}>
+              Import CSV or restore a backup
             </button>
           )}
         </div>

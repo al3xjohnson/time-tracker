@@ -29,6 +29,7 @@ import {
   type Action,
   type Setup,
   dayStart,
+  weekStart,
   addDays,
   summary,
 } from '../model';
@@ -56,6 +57,8 @@ export type Editor =
   | { kind: 'delete'; id: number };
 export type UI = {
   update?: UpdateStatus;
+  weekly: boolean;
+  setWeekly: (value: boolean) => void;
   state: State;
   now: number;
   setup: Setup;
@@ -190,6 +193,7 @@ export function NewProject({ ui }: { ui: UI }) {
   );
 }
 export function AddTime({ ui, link = false }: { ui: UI; link?: boolean }) {
+  if (!ui.state.projects.some((p) => !p.archived)) return null;
   return (
     <button
       className={link ? 'loc tlink' : 'primary'}
@@ -200,17 +204,27 @@ export function AddTime({ ui, link = false }: { ui: UI; link?: boolean }) {
     </button>
   );
 }
-export function Picker({ ui }: { ui: UI }) {
+export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
   const today = dayStart(ui.now);
+  const first = weekly ? weekStart(ui.date) : ui.date;
+  const current = first === (weekly ? weekStart(today) : today);
+  const days = weekly ? 7 : 1;
+  const period = weekly ? 'week' : 'day';
   return (
     <div className="row picker">
-      <button className="iconbutton" title="Previous day" onClick={() => ui.setDate(addDays(ui.date, -1))}>
+      <button
+        className="iconbutton"
+        title={'Previous ' + period}
+        onClick={() => ui.setDate(addDays(ui.date, -days))}
+      >
         <ChevronLeft />
       </button>
       <label className="datelabel">
-        {dateLabel(ui.date, true)}
+        {weekly
+          ? dateLabel(first, true) + ' – ' + dateLabel(addDays(first, 6), true)
+          : dateLabel(ui.date, true)}
         <input
-          aria-label="Choose day"
+          aria-label={weekly ? 'Choose a day in the week' : 'Choose day'}
           type="date"
           value={local(ui.date).slice(0, 10)}
           max={local(today).slice(0, 10)}
@@ -222,15 +236,15 @@ export function Picker({ ui }: { ui: UI }) {
       </label>
       <button
         className="iconbutton"
-        disabled={ui.date === today}
-        title="Next day"
-        onClick={() => ui.setDate(addDays(ui.date, 1))}
+        disabled={current}
+        title={'Next ' + period}
+        onClick={() => ui.setDate(Math.min(today, addDays(ui.date, days)))}
       >
         <ChevronRight />
       </button>
-      {ui.date !== today && (
+      {!current && (
         <button className="ghost" onClick={() => ui.setDate(today)}>
-          Today
+          {weekly ? 'This week' : 'Today'}
         </button>
       )}
     </div>

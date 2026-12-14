@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import { X, TriangleAlert, ArrowRightLeft, Play } from 'lucide-react';
 import { type Choice, type Project, type Entry, dayStart, ordered } from '../model';
-import { type UI, type Editor, style, colors, symbols, symbolNames, local, running, clock } from './shared';
+import {
+  type UI,
+  type Editor,
+  style,
+  colors,
+  symbols,
+  symbolNames,
+  local,
+  running,
+  clock,
+  dateLabel,
+} from './shared';
 
 export function Dialog({
   title,
@@ -65,7 +76,10 @@ export function ConfirmStart({
               <b className="cut" title={ui.state.projects.find((p) => p.id === e.projectId)?.name}>
                 {ui.state.projects.find((p) => p.id === e.projectId)?.name}
               </b>
-              <small>Since {clock(e.start)}</small>
+              <small>
+                Since {e.start < dayStart(ui.now) ? dateLabel(e.start, true) + ' · ' : ''}
+                {clock(e.start)}
+              </small>
             </div>
           ))}
         </div>
@@ -171,47 +185,8 @@ function ProjectEditor({ ui, close, error, project: p }: Props & { project?: Pro
             pattern=".*\S.*"
             maxLength={64}
             autoComplete="off"
-            placeholder="Project name"
+            placeholder="e.g. Website redesign"
           />
-        </label>
-        <fieldset>
-          <legend>Color</legend>
-          <div className="row">
-            {colors.map(([label], i) => (
-              <input
-                key={i}
-                title={label}
-                aria-label={label}
-                type="radio"
-                name="color"
-                className="project"
-                style={style(i)}
-                checked={color === i}
-                onChange={() => setColor(i)}
-              />
-            ))}
-          </div>
-        </fieldset>
-        <fieldset>
-          <legend>Icon</legend>
-          <div className="row project iconpicker" style={style(color)}>
-            {symbols.map((I, i) => (
-              <button
-                key={i}
-                type="button"
-                title={symbolNames[i]}
-                className="iconbutton"
-                aria-pressed={icon === i}
-                onClick={() => setIcon(i)}
-              >
-                <I />
-              </button>
-            ))}
-          </div>
-        </fieldset>
-        <label className="check">
-          <input type="checkbox" name="pinned" defaultChecked={p?.pinned} />
-          Pin to top
         </label>
         {!p && (
           <label className="check">
@@ -219,6 +194,48 @@ function ProjectEditor({ ui, close, error, project: p }: Props & { project?: Pro
             Start timer now
           </label>
         )}
+        <details className="customize" open={!!p}>
+          <summary>Color, icon and pin</summary>
+          <fieldset>
+            <legend>Color</legend>
+            <div className="row">
+              {colors.map(([label], i) => (
+                <input
+                  key={i}
+                  title={label}
+                  aria-label={label}
+                  type="radio"
+                  name="color"
+                  className="project"
+                  style={style(i)}
+                  checked={color === i}
+                  onChange={() => setColor(i)}
+                />
+              ))}
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Icon</legend>
+            <div className="row project iconpicker" style={style(color)}>
+              {symbols.map((I, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  title={symbolNames[i]}
+                  className="iconbutton"
+                  aria-pressed={icon === i}
+                  onClick={() => setIcon(i)}
+                >
+                  <I />
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <label className="check">
+            <input type="checkbox" name="pinned" defaultChecked={p?.pinned} />
+            Pin to top
+          </label>
+        </details>
         <ErrorLine error={error} />
         <div className="toolbar">
           {p && (
@@ -254,9 +271,9 @@ function SessionEditor({
   const [end] = useState(e ? e.end : date === dayStart(ui.now) ? ui.now : date + 10 * 3600000);
   const [start] = useState(e?.start ?? Math.max(date, (end ?? ui.now) - 1800000));
   const [localError, setError] = useState('');
-  function save(ev: FormEvent<HTMLFormElement>) {
-    ev.preventDefault();
-    const f = new FormData(ev.currentTarget);
+  function save(form: HTMLFormElement, stop = false) {
+    if (!form.reportValidity()) return;
+    const f = new FormData(form);
     // Retain original subsecond precision and offset for fields the user didn't change.
     function read(key: string, original: number) {
       const raw = String(f.get(key)),
@@ -267,7 +284,7 @@ function SessionEditor({
       return ms;
     }
     const begin = read('start', start),
-      finish = end === null ? null : read('end', end);
+      finish = end === null ? (stop ? Date.now() : null) : read('end', end);
     if (!Number.isFinite(begin) || Number.isNaN(finish)) {
       setError('Choose a valid local time.');
       return;
@@ -284,7 +301,12 @@ function SessionEditor({
   }
   return (
     <Dialog title={e ? 'Edit session' : 'Add time'} close={close}>
-      <form onSubmit={save}>
+      <form
+        onSubmit={(ev) => {
+          ev.preventDefault();
+          save(ev.currentTarget);
+        }}
+      >
         <label>
           Project
           <select
@@ -317,7 +339,7 @@ function SessionEditor({
         )}
         <label>
           Note (optional)
-          <input name="note" maxLength={500} defaultValue={e?.note} />
+          <textarea name="note" rows={2} maxLength={500} defaultValue={e?.note} />
         </label>
         <ErrorLine error={localError || error} />
         <div className="toolbar">
@@ -325,13 +347,11 @@ function SessionEditor({
             <button
               type="button"
               className="ghost danger"
-              onClick={() =>
-                e.end === null
-                  ? ui.act({ kind: 'stop', id: e.projectId })
-                  : ui.open({ kind: 'delete', id: e.id })
+              onClick={(ev) =>
+                e.end === null ? save(ev.currentTarget.form!, true) : ui.open({ kind: 'delete', id: e.id })
               }
             >
-              {e.end === null ? 'Stop timer' : 'Delete'}
+              {e.end === null ? 'Save & stop' : 'Delete'}
             </button>
           )}
           <div className="right">

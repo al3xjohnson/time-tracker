@@ -47,7 +47,13 @@ function Sidebar({ ui }: { ui: UI }) {
           return (
             <button
               key={k}
-              title={k === 'settings' && backupWarning ? backupWarning : label}
+              title={
+                k === 'settings' && backupWarning
+                  ? backupWarning
+                  : k === 'settings' && ui.update?.latest
+                    ? 'Settings · Update available'
+                    : label
+              }
               aria-label={label}
               aria-current={ui.page === k ? 'page' : undefined}
               className={'navitem ' + (ui.page === k ? 'chosen' : '')}
@@ -61,7 +67,7 @@ function Sidebar({ ui }: { ui: UI }) {
               <span>{label}</span>
               {k === 'timers' && n > 0 && <b className="badge">{n}</b>}
               {k === 'settings' && ui.update?.latest && (
-                <b className="badge" title="Update available">
+                <b className="badge update-badge" title="Update available">
                   ↑
                 </b>
               )}
@@ -103,6 +109,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     return off;
   }, []);
   const [page, setPage] = useState<Page>('timers');
+  const [weekly, setWeekly] = useState(false);
   const [past, setPast] = useState<number | null>(null);
   const visibleClock =
     page !== 'settings' && page !== 'bot' && (!past || page === 'reports' || page === 'projects');
@@ -250,12 +257,23 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         notify(a.start ? 'Project created and timer started' : 'Project created');
       }
       if (a.kind === 'save') {
-        setPast(dayStart(a.start) === today ? null : dayStart(a.start));
+        if (page === 'day' || page === 'history')
+          setPast(dayStart(a.start) === today ? null : dayStart(a.start));
         notify('Session saved');
       }
       if (a.kind === 'archive') notify(a.archived ? 'Archived. History kept.' : 'Project restored');
       if (a.kind === 'delete') notify('Session deleted');
-      if (a.kind === 'answer') notify(a.decision === 'deny' ? 'Request denied' : 'Timer updated');
+      if (a.kind === 'answer') {
+        const messages = {
+          start: 'Timer started',
+          stop: 'Timer stopped',
+          create: 'Project created',
+          import: 'CSV import approved',
+          export: 'CSV export approved',
+        };
+        if (a.decision === 'deny') notify('Request denied');
+        else if (state.pending) notify(messages[state.pending.op]);
+      }
     } catch {
       notify('Could not save. Please reopen Tandem.');
     } finally {
@@ -277,6 +295,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   }
   const ui: UI = {
     update,
+    weekly,
+    setWeekly,
     state: displayed,
     now,
     setup,
