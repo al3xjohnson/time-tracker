@@ -29,6 +29,30 @@ export function checkReleaseRun(build, head, runId) {
     throw Error('Expected this active Clockstitch release run on main.');
 }
 
+// The attest job depends on the installer build and both native test matrices.
+export function requireAttestationJob(jobs, hosted = false) {
+  if (
+    !jobs.some(
+      (job) =>
+        (job.name === 'attest' || (hosted && job.name === 'desktop / attest')) &&
+        job.conclusion === 'success',
+    )
+  ) {
+    throw Error('Missing successful installer attestation. Start a new release with full installer tests.');
+  }
+}
+
+// gh api --paginate --slurp returns one array per page, including [[]] for a repo without tags.
+export function releaseTagRefs(pages) {
+  if (!Array.isArray(pages) || !pages.length || !pages.every(Array.isArray)) {
+    throw Error('Expected tag pages from GitHub.');
+  }
+  return pages.flat().map((tag) => {
+    if (typeof tag?.name !== 'string' || !tag.name) throw Error('Invalid tag from GitHub.');
+    return { ref: 'refs/tags/' + tag.name };
+  });
+}
+
 export function latestVersion(tags) {
   const versions = tags
     .filter((tag) => tag.startsWith('v') && numericVersion.test(tag.slice(1)))

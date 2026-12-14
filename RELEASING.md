@@ -40,7 +40,9 @@ Check the [workflow runs](https://github.com/clockstitch/clockstitch/actions/wor
 
 The workflow calculates the next version from the highest stable `vX.Y.Z` tag. For example, from `v0.5.0`, patch gives `0.5.1`, minor gives `0.6.0` and major gives `1.0.0`. Every job checks the same Git tree. After approval the publisher rechecks main, the last tag, installer hashes and attestations. It pushes a new tag pointing to a child of the tested main commit. Only that child carries the new version in both package files and the accumulated changelog. The workflow never pushes to main or opens a version PR.
 
-If main or the previous release changes, start a new run. Installer artifacts are available for seven days. After a publishing failure, inspect tags, drafts and uploads before retrying. If a tag was created, verify its tree and recover the matching draft and assets before starting another release. Never move or reuse a release tag.
+Regular pushes to main with an already tagged or superseded version run only quality and visual checks. A manual **Clockstitch desktop** run exercises both installers without publishing.
+
+If main or the previous release changes, start a new run to publish. Installer artifacts are available for seven days. After a publishing failure, inspect tags, drafts and uploads before retrying. If a tag was created, verify its tree and recover the matching draft and assets before starting another release. Never move or reuse a release tag.
 
 ### Release notes
 

@@ -10,7 +10,14 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { checkBuild, checkReleaseRun, isNewVersion, latestStableTag } from './release-policy.mjs';
+import {
+  checkBuild,
+  checkReleaseRun,
+  isNewVersion,
+  latestStableTag,
+  releaseTagRefs,
+  requireAttestationJob,
+} from './release-policy.mjs';
 import { stageRelease } from './stage-release.mjs';
 import { releaseChanges } from './release-notes.mjs';
 
@@ -51,15 +58,21 @@ const version = candidate?.version ?? fromCommit('package.json').version;
 const changes = candidate?.changes ?? releaseChanges(run('git', 'show', head + ':CHANGELOG.md'), version);
 summary('Checking Clockstitch ' + version + ' against [desktop CI](' + build.html_url + ').');
 function checkTarget() {
-  if (api('commits/main').sha !== head) throw Error('Main has changed. Start a new release from main.');
+  if (api('commits/main').sha !== head) {
+    if (hosted && flag === '--verify' && process.env.RELEASE_OPERATION === 'Verify only') {
+      summary('Main has advanced. This preview covers the selected commit only. Start a new run to publish.');
+    } else throw Error('Main has changed. Start a new release from main.');
+  }
   if (!candidate && flag === '--verify') return;
-  const refs = api('git/matching-refs/tags/v');
+  const pages = JSON.parse(gh('api', '--paginate', '--slurp', 'repos/' + repo + '/tags?per_page=100'));
+  const refs = releaseTagRefs(pages);
   if (candidate && candidate.previous !== latestStableTag(refs))
     throw Error('The latest release changed. Start a new release from main.');
   if (!isNewVersion(version, refs))
     throw Error('Version already tagged or superseded. Start a new release from main.');
 }
 checkTarget();
+requireAttestationJob(api('actions/runs/' + id + '/jobs?per_page=100').jobs, hosted);
 mkdirSync('release', { recursive: true });
 const dir = mkdtempSync(join('release', 'CI-' + head.slice(0, 7) + '-'));
 console.log('Saving verified release files under', dir);

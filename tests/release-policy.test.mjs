@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkBuild, checkReleaseRun, isNewVersion, nextVersion } from '../scripts/release-policy.mjs';
+import {
+  checkBuild,
+  checkReleaseRun,
+  isNewVersion,
+  nextVersion,
+  requireAttestationJob,
+} from '../scripts/release-policy.mjs';
 
 test('only the completed desktop push for the tested main commit can publish', () => {
   const run = {
@@ -72,4 +78,13 @@ test('manual candidates must come from their own active release run on main', ()
     assert.throws(() => checkReleaseRun({ ...current, ...change }, 'tested', '123'));
   }
   assert.throws(() => checkBuild(current, 'tested'));
+});
+
+test('require successful attestation for the reusable desktop workflow', () => {
+  const attestation = { name: 'desktop / attest', conclusion: 'success' };
+  requireAttestationJob([attestation], true);
+  assert.throws(() => requireAttestationJob([attestation]));
+  for (const conclusion of ['skipped', 'failure', 'cancelled', null])
+    assert.throws(() => requireAttestationJob([{ ...attestation, conclusion }], true));
+  assert.throws(() => requireAttestationJob([{ ...attestation, name: 'other / attest' }], true));
 });
