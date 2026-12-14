@@ -29,20 +29,13 @@ export async function finderArtwork(folder) {
   }
 }
 export async function wizardArtwork(folder) {
-  const ticks = Array.from(
-    { length: 60 },
-    (_, i) =>
-      `<path transform="rotate(${6 * i} 82 155)" d="M82 98v${i % 5 === 0 ? 9 : 4}" stroke-width="${i % 5 === 0 ? 2 : 1}" opacity="${i % 5 === 0 ? 0.86 : 0.38}"/>`,
-  ).join('');
   const art = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="164" height="314">
   <defs><linearGradient id="wizard" x1="0" y1="0" x2="0.4" y2="1"><stop stop-color="#686afa"/><stop offset="1" stop-color="#302db5"/></linearGradient></defs>
   <rect width="164" height="314" fill="url(#wizard)"/>
   <g fill="none" stroke="white" stroke-linecap="round">
   <circle opacity=".12" cx="82" cy="155" r="71"/><circle opacity=".11" cx="82" cy="155" r="92"/><circle opacity=".1" cx="82" cy="155" r="116"/>
-  ${ticks}<path d="M82 84a71 71 0 0 1 71 71" stroke-width="2.5"/><circle cx="153" cy="155" r="3.5" fill="white"/>
   </g>
-  <circle cx="82" cy="155" r="49" fill="#f4f5ff"/>
-  <g transform="translate(43 116) scale(.78)">${await logo()}</g>
+  <g transform="translate(17 90) scale(1.3)">${await logo()}</g>
  </svg>`).render();
   const { width, height, pixels } = art;
   // Modern UI uses an uncompressed, bottom-up 24-bit bitmap.
