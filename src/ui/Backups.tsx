@@ -170,7 +170,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
       {loaded && !status.warning && !status.items.length && (
         <div className="blank">
           <HardDrive />
-          <h3>No backups yet</h3>
+          <h2>No backups yet</h2>
           <p>Your first project will be backed up automatically.</p>
         </div>
       )}

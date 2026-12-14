@@ -156,6 +156,28 @@ function HistoryStatus({ ui }: { ui: UI }) {
     </p>
   );
 }
+function UndoNotice({ restore, dismiss }: NonNullable<UI['undo']>) {
+  const notice = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const bar = notice.current!;
+    const main = bar.closest('main')!;
+    main.scrollTo(0, 0);
+    return () => {
+      if (bar.contains(document.activeElement)) main.querySelector('h1')?.focus();
+    };
+  }, []);
+  return (
+    <div className="row undo-notice" ref={notice}>
+      <span>Time entry deleted</span>
+      <button className="tlink" onClick={restore}>
+        Undo
+      </button>
+      <button className="ghost" aria-label="Dismiss undo" onClick={dismiss}>
+        Dismiss
+      </button>
+    </div>
+  );
+}
 function EntriesHeader({ ui }: { ui: UI }) {
   return (
     <>
@@ -163,6 +185,7 @@ function EntriesHeader({ ui }: { ui: UI }) {
         <NewProject ui={ui} />
         <AddTime ui={ui} />
       </Heading>
+      <div role="status">{ui.undo && <UndoNotice {...ui.undo} />}</div>
       <div className="spread entry-toolbar">
         <Picker ui={ui} />
         <Segment
@@ -489,6 +512,17 @@ export function Settings({ ui }: { ui: UI }) {
   const [loginError, setLoginError] = useState('');
   const [folderError, setFolderError] = useState(false);
   const [backups, setBackups] = useState(false);
+  const manageBackups = useRef<HTMLButtonElement>(null);
+  const wasInBackups = useRef(false);
+  useLayoutEffect(() => {
+    if (backups) {
+      document.querySelector('main')?.scrollTo(0, 0);
+      document.querySelector<HTMLElement>('main h1')?.focus();
+    } else if (wasInBackups.current) {
+      manageBackups.current?.focus();
+    }
+    wasInBackups.current = backups;
+  }, [backups]);
   async function transfer(op: 'import' | 'export') {
     setCsv({ busy: true, failed: false, message: '' });
     let result = { busy: false, failed: false, message: '' };
@@ -578,7 +612,7 @@ export function Settings({ ui }: { ui: UI }) {
         </Setting>
       )}
       <Setting label="Local backups" sub="Save a copy or restore a backup from this computer or a file.">
-        <button className="outline" onClick={() => setBackups(true)}>
+        <button ref={manageBackups} className="outline" onClick={() => setBackups(true)}>
           Manage backups
           <ChevronRight />
         </button>
@@ -777,7 +811,7 @@ export function Bot({ ui }: { ui: UI }) {
         <Switch ui={ui} k="control" label="Allow requests" disabled={!settings.connector} />
       </Setting>
       <div className="try">
-        <h3>Grok Bot</h3>
+        <h2>Grok Bot</h2>
         <p>
           {!settings.connector && 'Turn on local access. '}Copy the instructions into Grok Bot and approve the
           helper on this computer. Grok receives the results of the commands you approve.
@@ -794,7 +828,7 @@ export function Bot({ ui }: { ui: UI }) {
           <summary>Preview instructions</summary>
           <pre>{ui.setup.prompt}</pre>
         </details>
-        <h3>Local MCP clients</h3>
+        <h2>Local MCP clients</h2>
         <p>
           Add this server to a desktop client that supports stdio. Restart the client and try{' '}
           <b>running_timers</b>.
