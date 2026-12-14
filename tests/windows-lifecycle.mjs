@@ -127,8 +127,21 @@ async function reopen() {
   }
 }
 await verifyData();
-// A user who removed the desktop shortcut must keep that choice on repair.
-await rename(shortcuts[0], join(root, 'saved-desktop.lnk'));
+// Windows may still hold the newly inspected .lnk open. Only wait for a
+// sharing violation on this fixture move. Never retry Setup or verification.
+const savedLink = join(root, 'saved-desktop.lnk');
+for (let delay = 100; ; delay *= 2) {
+  try {
+    await rename(shortcuts[0], savedLink);
+    break;
+  } catch (error) {
+    if (error.code !== 'EBUSY' || delay > 1600) throw error;
+    console.log('Desktop shortcut still locked. Checking again in', delay, 'ms.');
+    await wait(delay);
+  }
+}
+// Repair must respect a user's choice to remove the desktop shortcut.
+assert.ok(existsSync(savedLink) && !existsSync(shortcuts[0]));
 // Exercise the real replacement/repair path, including replacing a missing resource.
 await rename(join(root, 'App', 'resources', 'NOTICES.txt'), join(root, 'saved-notices.txt'));
 run(setup, ['/S']);
