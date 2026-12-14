@@ -4,6 +4,9 @@ import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 
+// Hosted Intel Mac and Windows ARM runners regularly stall for several seconds.
+// Wait long enough to ride that out. A real hang still fails well inside the step limit.
+export const actionTimeout = 15000;
 export const tempHome = () => mkdtemp(join(tmpdir(), 'clockstitch-test-'));
 export async function captureFailure(name, app, error) {
   try {
@@ -72,4 +75,5 @@ export async function clean(home, app) {
   }
 }
 export const getState = (page) => page.evaluate(() => window.clockstitch.get());
-export const click = (page, name) => page.getByRole('button', { name, exact: true }).click({ timeout: 5000 });
+export const click = (page, name) =>
+  page.getByRole('button', { name, exact: true }).click({ timeout: actionTimeout });
