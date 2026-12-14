@@ -36,7 +36,16 @@ jobs:
           done
 
   visual:
-    runs-on: macos-15
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            check: visual
+          - os: windows-2025
+            check: visual-windows
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -53,12 +62,16 @@ jobs:
           key: clockstitch-electron-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('package-lock.json') }}
       - run: npm run runtime
       - run: npm run build
-      - run: node tests/desktop-audit.mjs
-      - run: npm run test:visual -- --macos-15-runner
+      - if: runner.os == 'macOS'
+        run: node tests/desktop-audit.mjs
+      - if: runner.os == 'macOS'
+        run: npm run test:visual -- --macos-15-runner
+      - if: runner.os == 'Windows'
+        run: npm run test:visual
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
-          name: visual-failures
+          name: ${{ matrix.check }}-failures
           path: .cache/visual/*.png
           include-hidden-files: true
           if-no-files-found: ignore

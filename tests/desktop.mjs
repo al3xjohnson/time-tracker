@@ -161,8 +161,9 @@ try {
   await click('New project');
   assert.equal(await page.getByLabel('Project name').evaluate((el) => document.activeElement === el), true);
   assert.equal(await page.getByLabel('Pin to top').isVisible(), false);
-  await page.getByText('Color, icon and pin').click({ timeout: 12000 });
-  await page.getByLabel('Pin to top').check();
+  const projectDialog = page.getByRole('dialog', { name: 'New project' });
+  await projectDialog.locator('summary').filter({ hasText: 'Color, icon and pin' }).click();
+  await projectDialog.getByLabel('Pin to top').check();
   await snap('new-project');
   await page.keyboard.press('Escape');
   await click('Timers');
@@ -710,9 +711,9 @@ try {
       document.removeEventListener('click', onClick, true);
     };
   });
-  // Keep the real backup screen visible while waiting for the timer. A Windows
-  // test window can receive desktop input during this otherwise idle period.
-  const win = process.platform === 'win32' ? await app.browserWindow(page) : null;
+  // Keep a local user's desktop input out of the idle wait. The timer, renderer
+  // and backup worker stay live. Hosted runners exercise a fully enabled window.
+  const win = process.env.CI ? null : await app.browserWindow(page);
   try {
     await win?.evaluate((w) => w.setEnabled(false));
     await page
