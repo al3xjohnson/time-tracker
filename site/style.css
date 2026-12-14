@@ -365,6 +365,13 @@ details p {
   grid-template-columns: 32% 60%;
   gap: 8%;
 }
+.faq .kicker {
+  margin: 0.4rem 0 0;
+  justify-content: start;
+}
+.faq details + .kicker {
+  margin-top: 2rem;
+}
 details {
   border-bottom: 1px solid var(--rule);
 }
@@ -420,6 +427,8 @@ summary:hover {
 }
 footer {
   min-height: 130px;
+  gap: 1rem clamp(1rem, 2.1vw, 2.25rem);
+  padding-block: 1.5rem;
 }
 @media (prefers-reduced-motion: no-preference) {
   html {
@@ -875,6 +884,11 @@ h1 em {
 .about {
   max-width: 40rem;
   padding-block: clamp(3rem, 8vw, 6rem);
+}
+.about h2 {
+  margin-top: 2rem;
+  font-size: 1.5rem;
+  letter-spacing: -0.03em;
 }
 .about h1 {
   font-size: clamp(2.25rem, 5vw, 3.35rem);

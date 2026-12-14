@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-
-const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
+import axe from 'axe-core';
 
 // Include the opt-in WCAG 2.2 target-size rule alongside axe's default checks.
 export async function scan(page, state) {
-  if (!(await page.evaluate(() => !!window.axe))) await page.addScriptTag({ path: axe });
+  // Load the audit through Playwright so the page can keep blocking inline scripts.
+  if (!(await page.evaluate(() => !!window.axe))) await page.evaluate(axe.source);
   const results = await page.evaluate(async () => {
     const { violations, incomplete } = await window.axe.run({ rules: { 'target-size': { enabled: true } } });
     const summarize = (rules) => rules.map((rule) => [rule.id, rule.nodes.map((node) => node.target)]);
@@ -49,14 +48,18 @@ async function walkPage(page) {
 }
 
 async function checkReflow(page) {
-  const style = await page.addStyleTag({ content: '/* user style */' });
+  const style = await page.evaluateHandle(() => {
+    const sheet = new CSSStyleSheet();
+    document.adoptedStyleSheets.push(sheet);
+    return sheet;
+  });
   const original = await page.locator('h1').evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
   for (const scale of [100, 125, 150, 175, 200, 'spacing']) {
     const css =
       scale === 'spacing'
         ? '*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}p{margin-bottom:2em!important}'
         : 'html{font-size:' + scale + '%}';
-    await style.evaluate((el, css) => (el.textContent = css), css);
+    await style.evaluate((sheet, css) => sheet.replaceSync(css), css);
     const result = await page.evaluate(() => {
       const title = document.querySelector('h1');
       const boxes = [
@@ -82,7 +85,9 @@ async function checkReflow(page) {
     assert.deepEqual(result.clipped, [], 'Clipping at ' + scale);
     if (scale === 200) assert.ok(result.title >= original * 2 - 0.01, 'Heading did not resize');
   }
-  await style.evaluate((el) => el.remove());
+  await style.evaluate((sheet) => {
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((other) => other !== sheet);
+  });
 }
 
 export async function auditLanding(page) {
