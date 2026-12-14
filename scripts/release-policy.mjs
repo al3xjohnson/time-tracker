@@ -1,0 +1,29 @@
+const numericVersion = /^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/;
+
+export function checkBuild(build, head) {
+  if (
+    build.head_sha !== head ||
+    build.event !== 'push' ||
+    build.head_branch !== 'main' ||
+    build.path !== '.github/workflows/desktop.yml' ||
+    build.status !== 'completed' ||
+    build.conclusion !== 'success'
+  ) {
+    throw Error('Expected a passing Clockstitch desktop push run for this commit on main.');
+  }
+}
+
+// Compare components numerically so 0.10.0 follows 0.9.9. Ignore unrelated tags.
+export function isNewVersion(version, refs) {
+  if (!numericVersion.test(version)) throw Error('Use a numeric release version.');
+  const parts = version.split('.').map(Number);
+  for (const { ref } of refs) {
+    if (!ref.startsWith('refs/tags/v')) continue;
+    const tag = ref.slice('refs/tags/v'.length);
+    if (!numericVersion.test(tag)) continue;
+    const previous = tag.split('.').map(Number);
+    const index = parts.findIndex((value, i) => value !== previous[i]);
+    if (index === -1 || parts[index] < previous[index]) return false;
+  }
+  return true;
+}
