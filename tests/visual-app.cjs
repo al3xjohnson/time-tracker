@@ -167,7 +167,7 @@ ipcMain.handle('updates', (event) => {
   const current = require('../package.json').version;
   if (gallery && new URL(event.sender.getURL()).searchParams.get('scene') === 'update') {
     const [major, minor, patch] = current.split('.');
-    return { current, latest: [major, minor, Number(patch) + 1].join('.'), stage: 'available' };
+    return { current, latest: [major, minor, Number(patch) + 1].join('.'), stage: 'ready' };
   }
   return { current, stage: 'idle' };
 });

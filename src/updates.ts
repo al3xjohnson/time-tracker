@@ -1,5 +1,6 @@
 import { createHash, verify } from 'node:crypto';
-import { mkdtemp, open, rm } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { UpdateStatus } from './model';
@@ -18,6 +19,7 @@ type Release = z.infer<typeof manifest> & { expires: number };
 export class InstallError extends Error {}
 export class ManualInstallError extends InstallError {}
 const day = 86400000;
+const installerLimit = 512 * 1024 * 1024;
 function readManifest(bytes: Buffer, keys: string[], now: number): Release {
   const { payload, signature, issued, expires, proof } = JSON.parse(bytes.toString('utf8'));
   if (typeof payload !== 'string' || typeof signature !== 'string') throw Error('Invalid manifest');
@@ -94,7 +96,7 @@ export class Updates {
       publicKeys: string[];
       clock?: () => number;
       windows: boolean;
-      temp: string;
+      cache: string;
       change: (status: UpdateStatus) => void;
       install: (path: string, version: string, expires: number) => Promise<void>;
       download?: typeof download;
@@ -126,95 +128,128 @@ export class Updates {
     this.options.change(this.state);
     return this.state;
   }
-  private expired() {
+  private get file() {
+    return this.options.windows ? 'Clockstitch-Setup.exe' : 'Clockstitch.dmg';
+  }
+  private get path() {
+    return join(this.options.cache, this.file);
+  }
+  private checksum(release: Release) {
+    return this.options.windows ? release.windows : release.mac;
+  }
+  // This directory is private to the single running profile. Never trust the
+  // cache name or a previous process's decision that its contents were valid.
+  private async cacheExists() {
+    return (await lstat(this.options.cache).catch(() => undefined))?.isDirectory();
+  }
+  private async matches(release: Release) {
+    const stat = await lstat(this.path).catch(() => undefined);
+    if (!stat?.isFile() || !stat.size || stat.size > installerLimit) return false;
+    const digest = createHash('sha256');
+    for await (const chunk of createReadStream(this.path)) digest.update(chunk);
+    return digest.digest('hex') === this.checksum(release);
+  }
+  private async clearCache() {
+    if (!(await this.cacheExists())) return;
+    await unlink(this.path + '.partial').catch(() => {});
+    await unlink(this.path).catch(() => {});
+  }
+  private async expired() {
+    await this.clearCache();
     this.release = undefined;
     return this.send('error', { error: expiredMessage, manualDownload: true });
   }
+  private async prepare(release: Release) {
+    await mkdir(this.options.cache, { recursive: true, mode: 0o700 });
+    if (!(await this.cacheExists())) throw Error('Invalid update directory');
+    const partial = this.path + '.partial';
+    await unlink(partial).catch(() => {});
+    if (await this.matches(release)) return;
+    await unlink(this.path).catch(() => {});
+    this.send('downloading');
+    const handle = await open(partial, 'wx', 0o600);
+    const digest = createHash('sha256');
+    let received = 0,
+      lastPercent = 0;
+    try {
+      const get = this.options.download ?? download;
+      await get(
+        releases + '/download/v' + release.version + '/' + this.file,
+        installerLimit,
+        async (bytes, total) => {
+          digest.update(bytes);
+          await handle.writeFile(bytes);
+          received += bytes.byteLength;
+          if (total) {
+            const percent = Math.min(99, Math.floor((received * 100) / total));
+            if (percent > lastPercent) {
+              lastPercent = percent;
+              this.send('downloading', { progress: percent });
+            }
+          }
+        },
+      );
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    if (digest.digest('hex') !== this.checksum(release)) throw Error('Checksum mismatch');
+    await rename(partial, this.path);
+  }
   async run(action: 'check' | 'install') {
     if (['checking', 'downloading', 'installing', 'restarting'].includes(this.state.stage)) return this.state;
-    const {
-      current,
-      windows,
-      publicKeys,
-      temp,
-      install,
-      clock = Date.now,
-      download: get = download,
-    } = this.options;
+    const { current, publicKeys, install, clock = Date.now, download: get = download } = this.options;
+    const ready = this.state.stage === 'ready';
     if (action === 'check') {
-      if (this.release && this.release.expires <= clock()) this.release = undefined;
       this.send('checking');
+      let next: Release;
       try {
         const chunks: Uint8Array[] = [];
         await get(releases + '/latest/download/clockstitch-update.json', 65536, async (bytes) => {
           chunks.push(bytes);
         });
-        const now = clock();
-        const next = readManifest(Buffer.concat(chunks), publicKeys, now);
-        // An authenticated, already installed version cannot trigger a download.
-        if (next.expires <= now && newer(next.version, current)) {
-          // A replayed stale response must not displace a valid cached offer.
-          if (this.release && this.release.expires > now && !newer(next.version, this.release.version))
-            return this.send('available');
-          return this.expired();
-        }
-        if (
-          !this.release ||
-          newer(next.version, this.release.version) ||
-          next.version === this.release.version
-        ) {
-          this.release = newer(next.version, current) ? next : undefined;
-        }
-        return this.send(this.release ? 'available' : 'current');
+        next = readManifest(Buffer.concat(chunks), publicKeys, clock());
       } catch {
+        // A routine offline check must not take away a verified, unexpired restart.
+        if (this.release && this.release.expires <= clock()) return this.expired();
+        if (ready) return this.send('ready');
         return this.send('error', {
           error: 'Could not verify the latest version. Check your connection and try again.',
         });
       }
+      const now = clock();
+      if (this.release && this.release.expires <= now) this.release = undefined;
+      // An older or replayed offer must not displace a valid newer one.
+      if (next.expires <= now && newer(next.version, current)) {
+        if (!this.release || newer(next.version, this.release.version)) return this.expired();
+      } else if (!this.release || !newer(this.release.version, next.version)) {
+        this.release = newer(next.version, current) ? next : undefined;
+      }
+      if (!this.release) {
+        await this.clearCache();
+        return this.send('current');
+      }
+    } else if (!ready || !this.release) {
+      // Neither a manifest nor an unfinished download authorizes a restart.
+      return this.state;
     }
     const release = this.release;
-    if (!release) return this.state;
-    if (release.expires <= clock()) return this.expired();
-    this.send('downloading');
-    let dir: string | undefined;
     try {
-      const file = windows ? 'Clockstitch-Setup.exe' : 'Clockstitch.dmg';
-      dir = await mkdtemp(join(temp, 'clockstitch-update-'));
-      const path = join(dir, file);
-      const handle = await open(path, 'wx', 0o600);
-      const digest = createHash('sha256');
-      let received = 0,
-        lastPercent = 0;
-      try {
-        await get(
-          releases + '/download/v' + release.version + '/' + file,
-          512 * 1024 * 1024,
-          async (bytes, total) => {
-            digest.update(bytes);
-            await handle.writeFile(bytes);
-            received += bytes.byteLength;
-            if (total) {
-              const percent = Math.min(99, Math.floor((received * 100) / total));
-              if (percent > lastPercent) {
-                lastPercent = percent;
-                this.send('downloading', { progress: percent });
-              }
-            }
-          },
-        );
-        await handle.sync();
-      } finally {
-        await handle.close();
+      if (action === 'check') {
+        await this.prepare(release);
+        if (release.expires <= clock()) return this.expired();
+        return this.send('ready');
       }
-      if (digest.digest('hex') !== (windows ? release.windows : release.mac))
-        throw Error('Checksum mismatch');
-      if (release.expires <= clock()) throw Error(expiredMessage);
       this.send('installing');
-      await install(path, release.version, release.expires);
+      if (release.expires <= clock()) return this.expired();
+      // The user may have waited days before clicking Restart to update.
+      if (!(await this.cacheExists()) || !(await this.matches(release))) throw Error('Checksum mismatch');
+      if (release.expires <= clock()) return this.expired();
+      await install(this.path, release.version, release.expires);
       return this.send('restarting');
     } catch (error) {
-      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
       if (release.expires <= clock()) return this.expired();
+      await this.clearCache();
       if (error instanceof ManualInstallError)
         return this.send('error', { error: error.message, manualDownload: true });
       return this.send('error', {
@@ -222,11 +257,13 @@ export class Updates {
           error instanceof InstallError
             ? error.message
             : error instanceof Error &&
-                /^(Download timed out|Download unavailable|Unexpected download size|Checksum mismatch|Empty response|Update information expired)/.test(
+                /^(Download timed out|Download unavailable|Unexpected download size|Checksum mismatch|Empty response)/.test(
                   error.message,
                 )
               ? error.message + ' Your installed version is unchanged.'
-              : 'Could not install the update. Your installed version is unchanged. Try again.',
+              : action === 'check'
+                ? 'Could not download the update. Check your connection and try again.'
+                : 'Could not install the update. Your installed version is unchanged. Try again.',
       });
     }
   }

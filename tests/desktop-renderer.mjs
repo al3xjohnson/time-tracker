@@ -263,8 +263,14 @@ export async function checkUnavailableServices(app, page) {
     await send('update-status', { stage, current: '0.5.0' });
     await text(label);
   }
+  await send('update-status', { stage: 'downloading', current: '0.5.0', latest: '0.6.0' });
+  await text('Downloading…');
+  const progress = page.getByRole('progressbar', { name: 'Download progress' });
+  await progress.waitFor();
+  assert.equal(await progress.getAttribute('value'), null);
+  assert.equal(await page.locator('.update-banner').count(), 0);
+  assert.equal(await page.locator('main').evaluate((el) => el.inert), false);
   for (const [stage, label] of [
-    ['downloading', 'Downloading…'],
     ['installing', 'Installing…'],
     ['restarting', 'Restarting…'],
   ]) {

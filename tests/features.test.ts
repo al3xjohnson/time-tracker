@@ -205,7 +205,7 @@ test('updates require a newer signed manifest, correct installer and explicit in
     const events: UpdateStatus[] = [];
     let installError: Error | undefined;
     const updates: Updates = new Updates({
-      temp,
+      cache: temp,
       current: '0.5.0',
       windows,
       publicKeys: [publicKey.export({ type: 'spki', format: 'pem' }).toString()],
@@ -255,11 +255,13 @@ test('updates require a newer signed manifest, correct installer and explicit in
     broken = true;
     assert.equal((await updates.run('check')).stage, 'error');
     broken = false;
+    tamper = true;
     const check = updates.run('check');
     assert.equal((await updates.run('install')).stage, 'checking');
     assert.equal((await check).latest, version);
+    assert.match(updates.status().error!, /Checksum mismatch/);
+    assert.ok(!events.some((s) => s.stage === 'ready'));
     assert.equal(installed, 0);
-    tamper = true;
     assert.equal((await updates.run('install')).stage, 'error');
     assert.equal(
       updates.status().manualDownload,
@@ -273,12 +275,14 @@ test('updates require a newer signed manifest, correct installer and explicit in
       new Error('Transient failure'),
       new ManualInstallError('Read-only installation'),
     ]) {
+      assert.equal((await updates.run('check')).stage, 'ready');
       const status = await updates.run('install');
       assert.equal(status.stage, 'error');
       assert.equal(!!status.manualDownload, installError instanceof ManualInstallError);
       assert.equal(readdirSync(temp).length, 0);
     }
     installError = undefined;
+    assert.equal((await updates.run('check')).stage, 'ready');
     assert.equal((await updates.run('install')).stage, 'restarting');
     assert.equal(updates.status().manualDownload, undefined);
     assert.equal((await updates.run('install')).stage, 'restarting');
@@ -290,9 +294,91 @@ test('updates require a newer signed manifest, correct installer and explicit in
         .map((e) => e.progress),
       [undefined, Math.floor(300 / file.length), 99],
     );
-    assert.ok(events.some((s) => s.stage === 'available'));
+    assert.ok(events.some((s) => s.stage === 'ready'));
     assert.equal(updates.status().latest, '0.10.0');
   }
+});
+
+test('background updates reuse verified bytes, recover from interruption and recheck the file on restart', async (t) => {
+  const cache = mkdtempSync(join(tmpdir(), 'clockstitch-cache-'));
+  t.after(() => rmSync(cache, { recursive: true, force: true }));
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const file = join(cache, 'Clockstitch.dmg');
+  let version = '1.0.0',
+    downloads = 0,
+    installs = 0,
+    interrupted = true,
+    offline = false;
+  const createUpdater = (current = '0.5.0') =>
+    new Updates({
+      current,
+      cache,
+      windows: false,
+      publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
+      change: () => {},
+      install: async (path) => {
+        assert.equal(readFileSync(path, 'utf8'), version);
+        installs++;
+      },
+      download: async (url, _, consume) => {
+        if (offline) throw Error('offline');
+        if (url.endsWith('.json')) {
+          const hash = createHash('sha256').update(version).digest('hex');
+          const payload = JSON.stringify({ version, mac: hash, windows: hash });
+          return consume(
+            Buffer.from(
+              JSON.stringify({
+                payload,
+                signature: sign(null, Buffer.from(payload), privateKey).toString('base64'),
+                ...validity(payload, privateKey),
+              }),
+            ),
+          );
+        }
+        downloads++;
+        await consume(Buffer.from(version));
+        if (interrupted) throw Error('connection lost');
+      },
+    });
+  const first = createUpdater();
+  assert.equal((await first.run('check')).stage, 'error');
+  assert.equal(downloads, 1);
+  assert.deepEqual(readdirSync(cache), []);
+  assert.equal((await first.run('install')).stage, 'error');
+  interrupted = false;
+  // An interrupted process can leave a partial download or a stale file.
+  writeFileSync(file + '.partial', 'partial');
+  writeFileSync(file, 'stale');
+  assert.equal((await first.run('check')).stage, 'ready');
+  assert.deepEqual(readdirSync(cache), ['Clockstitch.dmg']);
+  assert.equal(readFileSync(file, 'utf8'), version);
+  assert.equal((await first.run('check')).stage, 'ready');
+  const reopened = createUpdater();
+  assert.equal((await reopened.run('install')).stage, 'idle');
+  assert.equal((await reopened.run('check')).stage, 'ready');
+  offline = true;
+  assert.equal((await reopened.run('check')).stage, 'ready');
+  assert.equal(downloads, 2);
+  writeFileSync(file, 'modified');
+  assert.match((await reopened.run('install')).error!, /Checksum mismatch/);
+  assert.deepEqual(readdirSync(cache), []);
+  assert.equal(installs, 0);
+  offline = false;
+  assert.equal((await reopened.run('check')).stage, 'ready');
+  version = '1.1.0';
+  assert.equal((await reopened.run('check')).latest, version);
+  assert.equal(readFileSync(file, 'utf8'), version);
+  assert.equal(downloads, 4);
+  assert.equal(installs, 0);
+  offline = true;
+  assert.equal((await reopened.run('install')).stage, 'restarting');
+  assert.equal(installs, 1);
+  assert.equal(downloads, 4);
+  offline = false;
+  writeFileSync(join(cache, 'unrelated'), 'keep');
+  assert.equal((await createUpdater(version).run('check')).stage, 'current');
+  assert.deepEqual(readdirSync(cache), ['unrelated']);
+  assert.equal(downloads, 4);
 });
 
 test('update transport rejects HTTP errors, empty and oversized manifests and streams verified installers', async (t) => {
@@ -330,7 +416,7 @@ test('update transport rejects HTTP errors, empty and oversized manifests and st
   let opened = false;
   const progress: (number | undefined)[] = [];
   const updates = new Updates({
-    temp,
+    cache: temp,
     current: '0.5.0',
     windows: true,
     publicKeys: [publicKey.export({ type: 'spki', format: 'pem' }).toString()],
@@ -343,35 +429,43 @@ test('update transport rejects HTTP errors, empty and oversized manifests and st
     },
   });
   for (let i = 0; i < invalidCount; i++) assert.equal((await updates.run('check')).stage, 'error');
-  assert.equal((await updates.run('check')).stage, 'available');
+  assert.equal((await updates.run('check')).stage, 'ready');
   assert.equal(opened, false);
+  assert.equal(requests.length, invalidCount + 2);
+  assert.deepEqual(progress, [undefined, 99]);
   assert.equal((await updates.run('install')).stage, 'restarting');
   assert.equal(opened, true);
-  assert.deepEqual(progress, [undefined, 99]);
+  assert.equal(requests.length, invalidCount + 2);
   const releases = 'https://github.com/clockstitch/clockstitch/releases';
   assert.equal(requests[0], releases + '/latest/download/clockstitch-update.json');
   assert.equal(requests.at(-1), releases + '/download/v1.0.0/Clockstitch-Setup.exe');
 });
 
-test('a signed offer can advance, renew or expire without being downgraded by a stale check', async () => {
+test('a signed offer can advance, renew or expire without being downgraded by a stale check', async (t) => {
+  const cache = mkdtempSync(join(tmpdir(), 'clockstitch-renewal-'));
+  t.after(() => rmSync(cache, { recursive: true, force: true }));
+  const bytes = Buffer.from('signed update');
+  const digest = createHash('sha256').update(bytes).digest('hex');
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   let now = Date.parse('2026-12-01T00:00:00Z');
   let manifest = '';
   const updates = new Updates({
     current: '1.0.0',
-    temp: tmpdir(),
+    cache,
     clock: () => now,
     windows: false,
     publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
     change: () => {},
     install: async () => assert.fail('Unexpected installation'),
-    download: async (_url, _limit, consume) => consume(Buffer.from(manifest)),
+    download: async (url, _limit, consume) => consume(url.endsWith('.json') ? Buffer.from(manifest) : bytes),
   });
   const check = async (version: string) => {
-    const payload = JSON.stringify({ version, mac: 'a'.repeat(64), windows: 'b'.repeat(64) });
+    const payload = JSON.stringify({ version, mac: digest, windows: 'b'.repeat(64) });
     const signature = sign(null, Buffer.from(payload), privateKey).toString('base64');
     manifest = JSON.stringify({ payload, signature, ...validity(payload, privateKey, now, now + 1000) });
-    return updates.run('check');
+    const status = await updates.run('check');
+    assert.equal(status.stage, 'ready');
+    return status;
   };
   assert.equal((await check('1.0.1')).latest, '1.0.1');
   assert.equal((await check('1.1.0')).latest, '1.1.0');
@@ -380,6 +474,9 @@ test('a signed offer can advance, renew or expire without being downgraded by a 
   now += 500;
   assert.equal((await check('1.0.1')).latest, '1.1.0');
   now += 500;
+  // The newer offer has expired. A fresh, still newer-than-installed version can replace it.
+  assert.equal((await check('1.0.1')).latest, '1.0.1');
+  now += 1000;
   manifest = 'offline';
   const failed = await updates.run('check');
   assert.equal(failed.stage, 'error');
@@ -420,7 +517,7 @@ test(
     });
     let attempts = 0;
     const updates = new Updates({
-      temp,
+      cache: temp,
       current: '0.5.0',
       windows: false,
       publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
@@ -437,23 +534,26 @@ test(
         throw Error('private operating system error');
       },
     });
-    assert.equal((await updates.run('check')).stage, 'available');
-    const result = await updates.run('install');
+    const result = await updates.run('check');
     assert.equal(aborted, true);
     assert.match(result.error!, /Download timed out.*unchanged/);
     assert.equal(attempts, 0);
     assert.deepEqual(readdirSync(temp), []);
     assert.deepEqual(progressEvents, [undefined, 1]);
     stalled = false;
+    assert.equal((await updates.run('check')).stage, 'ready');
     // A lock on the failed installer must not hide the original error or leak a local path.
-    const locked = t.mock.method(fs, 'rm', async () => {
+    const locked = t.mock.method(fs, 'unlink', async () => {
       throw Error('locked: ' + temp);
     });
     syncBuiltinESMExports();
     try {
       const retry = await updates.run('install');
       assert.equal(attempts, 1);
-      assert.equal(locked.mock.callCount(), 1);
+      assert.deepEqual(
+        locked.mock.calls.map(({ arguments: args }) => args[0]),
+        [join(temp, 'Clockstitch.dmg.partial'), join(temp, 'Clockstitch.dmg')],
+      );
       assert.equal(
         retry.error,
         'Could not install the update. Your installed version is unchanged. Try again.',
@@ -462,6 +562,7 @@ test(
       locked.mock.restore();
       syncBuiltinESMExports();
     }
+    assert.equal((await updates.run('check')).stage, 'ready');
     rmSync(temp, { recursive: true, force: true });
     const unavailable = await updates.run('install');
     assert.match(unavailable.error!, /installed version is unchanged/);
@@ -550,10 +651,17 @@ test('CSV size, encoding, duplicate headers, formula prefixes and failed replace
   }
 });
 
-test('Update proofs bind both dates to the exact payload and a trusted key, including a staged successor', async () => {
+test('Update proofs bind both dates to the exact payload and a trusted key, including a staged successor', async (t) => {
+  const cache = mkdtempSync(join(tmpdir(), 'clockstitch-expiry-'));
+  t.after(() => rmSync(cache, { recursive: true, force: true }));
   const keys = [generateKeyPairSync('ed25519'), generateKeyPairSync('ed25519')];
   const key = keys[1].privateKey;
-  const payload = JSON.stringify({ version: '1.0.0', mac: 'a'.repeat(64), windows: 'b'.repeat(64) });
+  const bytes = Buffer.from('verified disk image');
+  const payload = JSON.stringify({
+    version: '1.0.0',
+    mac: createHash('sha256').update(bytes).digest('hex'),
+    windows: 'b'.repeat(64),
+  });
   const signature = sign(null, Buffer.from(payload), key).toString('base64');
   let now = Date.now();
   const good = validity(payload, key, now);
@@ -562,12 +670,12 @@ test('Update proofs bind both dates to the exact payload and a trusted key, incl
     current: '0.5.0',
     publicKeys: keys.map((k) => String(k.publicKey.export({ type: 'spki', format: 'pem' }))),
     clock: () => now,
-    temp: tmpdir(),
+    cache,
     windows: false,
     change: () => {},
     install: async () => assert.fail('Unexpected installation'),
-    download: async (_url, _limit, consume) =>
-      consume(Buffer.from(JSON.stringify({ payload, signature, ...fields }))),
+    download: async (url, _limit, consume) =>
+      consume(url.endsWith('.json') ? Buffer.from(JSON.stringify({ payload, signature, ...fields })) : bytes),
   });
   for (fields of [
     {},
@@ -580,12 +688,13 @@ test('Update proofs bind both dates to the exact payload and a trusted key, incl
     assert.equal((await updates.run('check')).stage, 'error');
   }
   fields = good;
-  assert.equal((await updates.run('check')).stage, 'available');
+  assert.equal((await updates.run('check')).stage, 'ready');
   fields = validity(payload, key, now - 86400001);
-  assert.equal((await updates.run('check')).stage, 'available');
+  assert.equal((await updates.run('check')).stage, 'ready');
   now = good.expires;
   assert.match((await updates.run('install')).error!, /expired/);
   assert.equal(updates.status().latest, undefined);
+  assert.deepEqual(readdirSync(cache), []);
 });
 
 test('CSV text round-trips without a spreadsheet formula prefix', () => {
@@ -617,43 +726,104 @@ test('CSV text round-trips without a spreadsheet formula prefix', () => {
   }
 });
 
-test('a manifest expiring during download clears the offer and removes the installer', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-expiry-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+test('a linked update cache cannot redirect installer writes or cleanup', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'clockstitch-linked-cache-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const target = join(root, 'other');
+  const cache = join(root, 'Updates');
+  await fs.mkdir(target);
+  await fs.symlink(target, cache, process.platform === 'win32' ? 'junction' : 'dir');
+  const file = join(target, 'Clockstitch.dmg');
+  writeFileSync(file, 'unrelated');
+  writeFileSync(file + '.partial', 'unfinished');
+
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-  let now = Date.now();
-  const bytes = Buffer.from('dummy');
-  const hash = createHash('sha256').update(bytes).digest('hex');
-  const payload = JSON.stringify({ version: '1.0.0', windows: hash, mac: hash });
-  const proof = validity(payload, privateKey, now);
-  const manifest = JSON.stringify({
-    payload,
-    signature: sign(null, Buffer.from(payload), privateKey).toString('base64'),
-    ...proof,
-  });
+  const payload = JSON.stringify({ version: '1.0.0', mac: 'a'.repeat(64), windows: 'b'.repeat(64) });
+  const manifest = Buffer.from(
+    JSON.stringify({
+      payload,
+      signature: sign(null, Buffer.from(payload), privateKey).toString('base64'),
+      ...validity(payload, privateKey),
+    }),
+  );
+  const requests: string[] = [];
   const updates = new Updates({
     current: '0.5.0',
-    windows: true,
+    cache,
+    windows: false,
     publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
-    temp: dir,
-    clock: () => now,
     change: () => {},
-    install: async () => assert.fail('Expired installer opened'),
+    install: async () => assert.fail('Unexpected installation'),
     download: async (url, _, consume) => {
-      if (url.endsWith('.json')) return consume(Buffer.from(manifest));
-      await consume(bytes);
-      now = proof.expires;
+      requests.push(url);
+      await consume(manifest);
     },
   });
-  assert.equal((await updates.run('check')).stage, 'available');
-  const result = await updates.run('install');
-  assert.match(result.error!, /Update information expired.*GitHub Releases/);
-  assert.equal(result.manualDownload, true);
-  assert.equal(result.latest, undefined);
-  assert.deepEqual(readdirSync(dir), []);
+  const result = await updates.run('check');
+  assert.equal(result.stage, 'error');
+  assert.match(result.error!, /Could not download/);
+  assert.deepEqual(await updates.run('install'), result);
+  assert.equal(requests.length, 1);
+  assert.match(requests[0], /clockstitch-update\.json$/);
+  assert.equal(readFileSync(file, 'utf8'), 'unrelated');
+  assert.equal(readFileSync(file + '.partial', 'utf8'), 'unfinished');
 });
 
-test('A quiet release cycle does not invalidate an authenticated current version', async () => {
+for (const phase of ['download', 'failed download', 'restart verification']) {
+  test(`expiry during ${phase} clears the offer without launching the installer`, async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'clockstitch-expiry-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    let now = Date.now();
+    let installs = 0;
+    const bytes = Buffer.from('dummy');
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    const payload = JSON.stringify({ version: '1.0.0', windows: hash, mac: hash });
+    const proof = validity(payload, privateKey, now);
+    const manifest = JSON.stringify({
+      payload,
+      signature: sign(null, Buffer.from(payload), privateKey).toString('base64'),
+      ...proof,
+    });
+    const updates = new Updates({
+      current: '0.5.0',
+      windows: true,
+      publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
+      cache: dir,
+      clock: () => now++,
+      change: ({ stage }) => {
+        // The first install check passes. The signature expires while the file is rehashed.
+        if (stage === 'installing') now = proof.expires - 1;
+      },
+      install: async () => {
+        installs++;
+      },
+      download: async (url, _, consume) => {
+        if (url.endsWith('.json')) return consume(Buffer.from(manifest));
+        await consume(bytes);
+        if (phase !== 'restart verification') now = proof.expires;
+        if (phase === 'failed download') throw Error('Download unavailable.');
+      },
+    });
+    let result = await updates.run('check');
+    if (phase === 'restart verification') {
+      assert.equal(result.stage, 'ready');
+      assert.deepEqual(readdirSync(dir), ['Clockstitch-Setup.exe']);
+      result = await updates.run('install');
+    }
+    assert.equal(result.stage, 'error');
+    assert.equal((await updates.run('install')).stage, 'error');
+    assert.match(result.error!, /Update information expired.*GitHub Releases/);
+    assert.equal(result.manualDownload, true);
+    assert.equal(result.latest, undefined);
+    assert.equal(installs, 0);
+    assert.deepEqual(readdirSync(dir), []);
+  });
+}
+
+test('A quiet release cycle does not invalidate an authenticated current version', async (t) => {
+  const cache = mkdtempSync(join(tmpdir(), 'clockstitch-current-'));
+  t.after(() => rmSync(cache, { recursive: true, force: true }));
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const payload = JSON.stringify({ version: '0.5.0', mac: 'a'.repeat(64), windows: 'b'.repeat(64) });
   const signature = sign(null, Buffer.from(payload), privateKey).toString('base64');
@@ -663,7 +833,7 @@ test('A quiet release cycle does not invalidate an authenticated current version
     const updates = new Updates({
       current,
       publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
-      temp: tmpdir(),
+      cache,
       windows: false,
       change: () => {},
       install: async () => assert.fail('Unexpected installation'),

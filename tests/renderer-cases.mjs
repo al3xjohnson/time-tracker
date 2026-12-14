@@ -124,7 +124,7 @@ try {
   await nextFrame();
 
   // An in-flight status reply cannot erase a newly announced update.
-  await push('update-status', { stage: 'available', current: '0.5.0', latest: '0.6.0' });
+  await push('update-status', { stage: 'ready', current: '0.5.0', latest: '0.6.0' });
   assert.equal(await reply('updates', { stage: 'idle', current: '0.5.0' }), 'status');
   await see('Clockstitch 0.6.0 is ready.');
   await push('update-status', { stage: 'current', current: '0.6.0' });

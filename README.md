@@ -94,7 +94,7 @@ Shortcuts apply while Clockstitch has focus. Number keys work on today’s Timer
 
 **Why is the connector offline?** Open Clockstitch and enable **Settings → Integrations → Local access**. Run **Test local helper**. Copy fresh instructions or MCP configuration if you moved the app. A client needs local execution on this computer.
 
-**How do I check my version and update?** Open **Settings** to see **Current version** or choose **Check for updates**. Installed copies check 30 seconds after launch and every six hours while running. When a new version is available, click **Install update** below the main navigation. Clockstitch verifies the download, installs it and restarts. Timers keep counting.
+**How do I check my version and update?** Open **Settings** to see **Current version** or choose **Check for updates**. Installed copies check 30 seconds after launch and every six hours while running. Clockstitch downloads and verifies newer releases in the background. You can keep working and see download progress in Settings. When the update is ready, choose [**Restart to update**](screenshots/update.png) below the navigation bar. Clockstitch waits for you to restart and keeps your timers running.
 
 If the update expires, choose **Check for updates** in the banner to get a fresh offer. When automatic installation is blocked, such as after an expired offer, a read-only installation or a failed replacement, **Settings → Current version** shows **Open releases** for a manual download from [GitHub Releases](https://github.com/clockstitch/clockstitch/releases). For manual updates, quit the app and close connector clients first.
 
