@@ -1,10 +1,29 @@
 import { _electron as electron } from 'playwright';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 
 export const tempHome = () => mkdtemp(join(tmpdir(), 'clockstitch-test-'));
+export async function captureFailure(name, app, error) {
+  try {
+    const dir = resolve('.cache/test-failures');
+    await mkdir(dir, { recursive: true });
+    const stamp = `${name}-${process.platform}-${process.arch}`;
+    const details = error instanceof Error ? error.stack || error.message : String(error);
+    await writeFile(join(dir, stamp + '.log'), details + '\n');
+    if (app) {
+      const windows = app.windows();
+      for (let i = 0; i < windows.length; i++) {
+        await windows[i]
+          .screenshot({ path: join(dir, `${stamp}-win${i}.png`), timeout: 3000 })
+          .catch(() => {});
+      }
+    }
+  } catch {
+    // Never mask the original test failure.
+  }
+}
 export async function desktopWindows(app) {
   const first = await app.firstWindow({ timeout: 18000 });
   await first.waitForURL(/#main$/);

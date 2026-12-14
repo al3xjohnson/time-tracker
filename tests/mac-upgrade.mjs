@@ -1,6 +1,6 @@
 // Replace an older app in a temporary Applications directory, keeping the
 // database outside the application just as a drag-and-drop install does.
-import { openDesktop, tempHome, clean } from './desktop-fixture.mjs';
+import { openDesktop, tempHome, clean, captureFailure } from './desktop-fixture.mjs';
 import { mkdtemp, mkdir, readFile, readdir, rename, rm } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { homedir } from 'node:os';
@@ -92,6 +92,9 @@ try {
     'and reinstall retained both timers, historical note, settings and all backup bytes.',
     useProfile ? 'Default profile verified.' : 'Temporary profile.',
   );
+} catch (err) {
+  await captureFailure('mac-upgrade', app, err);
+  throw err;
 } finally {
   if (useProfile) await app?.close();
   else await clean(data, app);

@@ -1,8 +1,9 @@
 import { readdir, writeFile, rename } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { digest } from '../runtime.mjs';
 
-export async function updateChecksums(out) {
+export async function updateChecksums(out, known = new Map()) {
   const names = (await readdir(out))
     .filter(
       (n) =>
@@ -12,11 +13,16 @@ export async function updateChecksums(out) {
     .sort();
   let lines = '';
   for (const n of names) {
-    const entry = (await digest(join(out, n))) + '  ' + n + '\n';
+    const hash = known.get(n) || (await digest(join(out, n)));
+    const entry = hash + '  ' + n + '\n';
     await writeFile(join(out, n + '.sha256'), entry);
     lines += entry;
   }
   const manifest = join(out, 'SHA256SUMS.txt');
   await writeFile(manifest + '.' + process.pid, lines);
   await rename(manifest + '.' + process.pid, manifest);
+}
+
+if (fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  await updateChecksums(resolve(process.argv[2] || 'release'));
 }

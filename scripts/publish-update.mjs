@@ -56,6 +56,20 @@ async function artifact(name, file) {
   const digest = hash.digest('hex');
   if (readFileSync(path + '.sha256', 'utf8').trim() !== digest + '  ' + file)
     throw Error('Checksum mismatch for ' + file);
+  gh(
+    'attestation',
+    'verify',
+    path,
+    '--repo',
+    repo,
+    '--signer-workflow',
+    repo + '/.github/workflows/desktop.yml',
+    '--source-digest',
+    head,
+    '--source-ref',
+    'refs/heads/main',
+    '--deny-self-hosted-runners',
+  );
   files.push(path, path + '.sha256');
   return digest;
 }

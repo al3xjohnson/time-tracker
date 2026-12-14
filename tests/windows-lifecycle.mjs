@@ -6,19 +6,28 @@ import { readFile, readdir, rename } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
-import { openDesktop, getState, click } from './desktop-fixture.mjs';
+import { openDesktop, getState, click, captureFailure } from './desktop-fixture.mjs';
+import {
+  requireLifecycleToken,
+  runVerifiedUninstall,
+  writeOwnershipState,
+} from './windows-lifecycle-ownership.mjs';
 import { digest } from '../scripts/runtime.mjs';
+
+const keepInstalled = process.argv.includes('--keep-installed');
+const uninstallOnly = process.argv.includes('--uninstall-only');
+const stateFile = resolve('.cache/windows-lifecycle-state.json');
+const exeMarker = resolve('.cache/installed-windows-exe');
 
 if (
   process.platform !== 'win32' ||
   (process.env.RUNNER_ENVIRONMENT !== 'github-hosted' && !process.argv.includes('--disposable-profile'))
 )
   throw Error('Use a disposable Windows profile with --disposable-profile.');
+// Require a caller-supplied per-run token before installing or removing split lifecycle phases.
+const lifecycleToken = keepInstalled || uninstallOnly ? requireLifecycleToken(process.env) : '';
 const setup = resolve('release/Clockstitch-Setup.exe');
 if (process.env.RUNNER_ARCH) assert.equal(process.arch, process.env.RUNNER_ARCH.toLowerCase());
-const expected = (await readFile(setup + '.sha256', 'utf8')).split(' ')[0];
-assert.equal(await digest(setup), expected);
-const seed = process.env.CLOCKSTITCH_PREVIOUS_SETUP ? resolve(process.env.CLOCKSTITCH_PREVIOUS_SETUP) : setup;
 const name = 'Clockstitch Time Tracker';
 const root = join(process.env.LOCALAPPDATA, 'Programs', name);
 const exe = join(root, 'App', 'Clockstitch.exe'),
@@ -35,10 +44,47 @@ const shortcuts = ['DesktopDirectory', 'Programs'].map((n) =>
   join(shell("[Environment]::GetFolderPath('" + n + "')"), 'Clockstitch.lnk'),
 );
 const keyExists = () => shell("Test-Path -LiteralPath '" + registry + "'") === 'True';
+const run = (file, args) => execFileSync(file, args, { timeout: 120000, stdio: 'inherit' });
+async function remove() {
+  run(uninstall, ['/S']);
+  // NSIS may hand off to its temporary uninstaller.
+  for (
+    let i = 0;
+    i < 100 &&
+    (existsSync(exe) || existsSync(uninstall) || keyExists() || shortcuts.some((p) => existsSync(p)));
+    i++
+  )
+    await wait(100);
+  assert.ok(!existsSync(exe) && !existsSync(uninstall) && !keyExists());
+  for (const path of shortcuts) assert.ok(!existsSync(path));
+}
+async function verifyData(copies) {
+  assert.ok(existsSync(join(home, 'clockstitch.sqlite')));
+  for (const [fileName, hash] of copies) assert.equal(await digest(join(home, 'Backups', fileName)), hash);
+}
+
+if (uninstallOnly) {
+  await runVerifiedUninstall({
+    stateFile,
+    exeMarker,
+    env: process.env,
+    root,
+    exe,
+    uninstall,
+    home,
+    remove,
+    verifyData,
+  });
+  console.log('Windows removal passed and preserved local database and backup hashes.');
+  process.exit(0);
+}
+
+const expected = (await readFile(setup + '.sha256', 'utf8')).split(' ')[0];
+assert.equal(await digest(setup), expected);
+const seed = process.env.CLOCKSTITCH_PREVIOUS_SETUP ? resolve(process.env.CLOCKSTITCH_PREVIOUS_SETUP) : setup;
 assert.equal(keyExists(), false);
 for (const path of [...shortcuts, home, join(process.env.APPDATA, name), root])
   assert.ok(!existsSync(path), 'Refusing to touch existing ' + path);
-const run = (file, args) => execFileSync(file, args, { timeout: 120000, stdio: 'inherit' });
 const version = JSON.parse(await readFile('package.json', 'utf8')).version;
 async function verify(desktopShortcut = true) {
   assert.ok(existsSync(exe) && existsSync(uninstall));
@@ -74,19 +120,6 @@ async function verify(desktopShortcut = true) {
   const bytes = await readFile(exe);
   assert.equal(bytes.readUInt16LE(bytes.readUInt32LE(60) + 4), process.arch === 'arm64' ? 0xaa64 : 0x8664);
 }
-async function remove() {
-  run(uninstall, ['/S']);
-  // NSIS may hand off to its temporary uninstaller.
-  for (
-    let i = 0;
-    i < 100 &&
-    (existsSync(exe) || existsSync(uninstall) || keyExists() || shortcuts.some((p) => existsSync(p)));
-    i++
-  )
-    await wait(100);
-  assert.ok(!existsSync(exe) && !existsSync(uninstall) && !keyExists());
-  for (const path of shortcuts) assert.ok(!existsSync(path));
-}
 run(seed, ['/S']);
 if (seed === setup) await verify();
 console.log('Installed Windows build on', process.arch);
@@ -101,16 +134,15 @@ try {
   expectedState = await getState(main);
   const copy = await main.evaluate(() => window.clockstitch.backup({ kind: 'create' }));
   assert.ok(copy.status.items.some((i) => i.kind === 'manual'));
+} catch (err) {
+  await captureFailure('windows-lifecycle-seed', app, err);
+  throw err;
 } finally {
   await app.close();
 }
 const copies = new Map();
 for (const file of await readdir(join(home, 'Backups')))
   copies.set(file, await digest(join(home, 'Backups', file)));
-async function verifyData() {
-  assert.ok(existsSync(join(home, 'clockstitch.sqlite')));
-  for (const [name, hash] of copies) assert.equal(await digest(join(home, 'Backups', name)), hash);
-}
 async function reopen() {
   const { app, main } = await openDesktop(home, exe, { useProfile: true });
   try {
@@ -122,11 +154,14 @@ async function reopen() {
     const after = await getState(main);
     assert.deepEqual(after.projects, expectedState.projects);
     assert.deepEqual(after.entries, expectedState.entries);
+  } catch (err) {
+    await captureFailure('windows-lifecycle-reopen', app, err);
+    throw err;
   } finally {
     await app.close();
   }
 }
-await verifyData();
+await verifyData(copies);
 // Windows may still hold the newly inspected .lnk open. Only wait for a
 // sharing violation on this fixture move. Never retry Setup or verification.
 const savedLink = join(root, 'saved-desktop.lnk');
@@ -147,7 +182,7 @@ await rename(join(root, 'App', 'resources', 'NOTICES.txt'), join(root, 'saved-no
 run(setup, ['/S']);
 assert.ok(existsSync(join(root, 'App', 'resources', 'NOTICES.txt')));
 await verify(false);
-await verifyData();
+await verifyData(copies);
 await reopen();
 console.log('Repair restored missing resources and preserved the timer and backups.');
 // The new switch must reopen the installed executable, unlike ordinary /S.
@@ -181,12 +216,26 @@ await reopen();
 await verifyData();
 console.log('Silent update relaunched Clockstitch and preserved the shortcut preference and data.');
 await remove();
-await verifyData();
+await verifyData(copies);
 run(setup, ['/S']);
 await verify();
 await reopen();
-await verifyData();
+await verifyData(copies);
 console.log('Reinstalled and verified shortcuts, uninstall registration, timer and backup hashes.');
+if (keepInstalled) {
+  await writeOwnershipState({
+    stateFile,
+    exeMarker,
+    token: lifecycleToken,
+    env: process.env,
+    root,
+    exe,
+    uninstall,
+    home,
+    backups: copies,
+  });
+  process.exit(0);
+}
 for (const [test, args] of [
   ['desktop', []],
   ['desktop-crash', []],
@@ -195,7 +244,7 @@ for (const [test, args] of [
   run(process.execPath, [...args, 'tests/' + test + '.mjs', exe]);
 }
 await remove();
-await verifyData();
+await verifyData(copies);
 console.log(
   'Windows install, shortcuts, architecture, replacement, reinstall, desktop, performance and removal passed.',
 );
