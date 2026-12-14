@@ -7,14 +7,14 @@ import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 
 if (process.platform !== 'darwin' || process.argv.length !== 4)
-  throw Error('Pass the previous and current Tandem.app paths on macOS.');
+  throw Error('Pass the previous and current Clockstitch.app paths on macOS.');
 const oldBundle = resolve(process.argv[2]),
   newBundle = resolve(process.argv[3]);
 // Install under the same workspace as the successful disk image check. Only
 // the user profile belongs in the OS temp directory, outside the app tree.
 await mkdir('.cache', { recursive: true });
 const root = await mkdtemp(resolve('.cache/check-upgrade-'));
-const installed = join(root, 'Applications', 'Tandem.app');
+const installed = join(root, 'Applications', 'Clockstitch.app');
 const data = await tempHome();
 let app, page;
 async function launch(bundle) {
@@ -22,24 +22,37 @@ async function launch(bundle) {
   execFileSync('ditto', [bundle, installed]);
   execFileSync('codesign', ['--verify', '--strict', '--deep', installed]);
   console.log('Launching', installed);
-  ({ app, main: page } = await openDesktop(data, join(installed, 'Contents/MacOS/Tandem')));
-  console.log('Opened Tandem', await app.evaluate(({ app }) => app.getVersion()));
+  ({ app, main: page } = await openDesktop(
+    data,
+    join(
+      installed,
+      'Contents/MacOS',
+      execFileSync(
+        '/usr/libexec/PlistBuddy',
+        ['-c', 'Print :CFBundleExecutable', join(installed, 'Contents/Info.plist')],
+        { encoding: 'utf8' },
+      ).trim(),
+    ),
+  ));
+  console.log('Opened Clockstitch', await app.evaluate(({ app }) => app.getVersion()));
 }
 async function replace(name) {
-  console.log('Closing Tandem before moving it to', name);
+  console.log('Closing Clockstitch before moving it to', name);
   await app.close();
   app = null;
   await rename(installed, join(root, name));
   await launch(newBundle);
 }
 async function state() {
-  const { projects, entries, settings } = await page.evaluate(() => window.tandem.get());
+  const { projects, entries, settings } = await page.evaluate(() =>
+    (window.clockstitch ?? window.tandem).get(),
+  );
   return { projects, entries, settings };
 }
 async function act(action) {
   const response = await page.evaluate(async (action) => {
-    const s = await window.tandem.get();
-    return window.tandem.dispatch(s.revision, action);
+    const s = await (window.clockstitch ?? window.tandem).get();
+    return (window.clockstitch ?? window.tandem).dispatch(s.revision, action);
   }, action);
   assert.equal(response.error, undefined);
 }
@@ -64,7 +77,7 @@ try {
   assert.equal(prior.entries.length, 3);
   await replace('original.app');
   assert.deepEqual(await state(), prior);
-  const manual = await page.evaluate(() => window.tandem.backup({ kind: 'create' }));
+  const manual = await page.evaluate(() => (window.clockstitch ?? window.tandem).backup({ kind: 'create' }));
   assert.ok(manual.status.items.some((i) => i.kind === 'manual'));
   const folder = join(data, 'Backups');
   const saved = new Map();

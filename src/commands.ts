@@ -2,7 +2,7 @@ import { projectFields, type Tool } from './model';
 export function validAddress(address: unknown): address is string {
   return (
     typeof address === 'string' &&
-    /^(\/tmp\/tandem-[a-f0-9]{36}\.sock|\\\\\.\\pipe\\Tandem-[a-f0-9]{36})$/.test(address)
+    /^(\/tmp\/clockstitch-[a-f0-9]{36}\.sock|\\\\\.\\pipe\\Clockstitch-[a-f0-9]{36})$/.test(address)
   );
 }
 export function parseCommand(args: string[]): Tool | 'mcp' {
@@ -18,7 +18,7 @@ export function parseCommand(args: string[]): Tool | 'mcp' {
     input = { op, id: Number(arg) };
   else
     throw Error(
-      'Usage: tandem projects | status | report today | report week | create "Name" | start ID | stop ID | import | export | mcp',
+      'Usage: clockstitch projects | status | report today | report week | create "Name" | start ID | stop ID | import | export | mcp',
     );
   if (extra.length) throw Error('Unexpected arguments.');
   return input;

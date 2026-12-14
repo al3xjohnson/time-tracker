@@ -1,4 +1,5 @@
-import { readFileSync, existsSync } from 'node:fs';
+import { profileDir } from './profile';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createConnection } from 'node:net';
@@ -9,20 +10,15 @@ import { projectFields, type Tool } from './model';
 import { validAddress, parseCommand } from './commands';
 import { version } from '../package.json';
 
-const dataDir =
-  process.env.TANDEM_DATA_DIR ||
-  (process.platform === 'win32' &&
-  process.env.LOCALAPPDATA &&
-  existsSync(join(process.env.LOCALAPPDATA, 'Tandem Time Tracker', 'tandem.sqlite'))
-    ? join(process.env.LOCALAPPDATA, 'Tandem Time Tracker')
-    : join(
-        process.platform === 'win32'
-          ? process.env.APPDATA || join(homedir(), 'AppData', 'Roaming')
-          : join(homedir(), 'Library', 'Application Support'),
-        'Tandem Time Tracker',
-      ));
+const dataDir = profileDir(
+  process.platform === 'win32'
+    ? process.env.APPDATA || join(homedir(), 'AppData', 'Roaming')
+    : join(homedir(), 'Library', 'Application Support'),
+  process.platform === 'win32' ? process.env.LOCALAPPDATA || undefined : undefined,
+  process.env.CLOCKSTITCH_DATA_DIR || process.env.TANDEM_DATA_DIR,
+);
 function request(input: Tool, signal?: AbortSignal): Promise<unknown> {
-  const unavailable = 'Open Tandem and turn on local access in Settings → Integrations.';
+  const unavailable = 'Open Clockstitch and turn on local access in Settings → Integrations.';
   return new Promise((resolve, reject) => {
     let descriptor;
     try {
@@ -37,7 +33,7 @@ function request(input: Tool, signal?: AbortSignal): Promise<unknown> {
     socket.on('error', () => reject(Error(unavailable)));
     socket.once('close', () => {
       signal?.removeEventListener('abort', abort);
-      reject(Error('Tandem closed the connection.'));
+      reject(Error('Clockstitch closed the connection.'));
     });
     socket.setTimeout(input.op === 'import' || input.op === 'export' ? 180000 : 49000, abort);
     if (signal?.aborted) {
@@ -59,7 +55,7 @@ function request(input: Tool, signal?: AbortSignal): Promise<unknown> {
         if (reply.error) reject(Error(reply.error));
         else resolve(reply.result);
       } catch {
-        reject(Error('Invalid response from Tandem.'));
+        reject(Error('Invalid response from Clockstitch.'));
       }
       socket.destroy();
     });
@@ -74,7 +70,7 @@ async function invoke(input: Tool, signal: AbortSignal) {
   }
 }
 async function mcp() {
-  const server = new McpServer({ name: 'tandem', version });
+  const server = new McpServer({ name: 'clockstitch', version });
   const read = { readOnlyHint: true, openWorldHint: false };
   server.registerTool(
     'list_projects',
@@ -90,7 +86,7 @@ async function mcp() {
     'time_report',
     {
       description:
-        'Local day or week so far, using the week start set in Tandem. Returns elapsed and summed project milliseconds.',
+        'Local day or week so far, using the week start set in Clockstitch. Returns elapsed and summed project milliseconds.',
       inputSchema: { period: z.enum(['today', 'week']) },
       annotations: read,
     },
@@ -120,7 +116,7 @@ async function mcp() {
     server.registerTool(
       op + '_timer',
       {
-        description: `Request user approval in Tandem to ${op} one project timer. The user decides how to handle concurrent timers.`,
+        description: `Request user approval in Clockstitch to ${op} one project timer. The user decides how to handle concurrent timers.`,
         inputSchema: { projectId: z.number().int().positive() },
         annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: false },
       },

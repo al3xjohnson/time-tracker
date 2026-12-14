@@ -77,7 +77,7 @@ export class Service {
     current.reject(Error(message));
   }
   close() {
-    this.cancel('Tandem closed. No change made.');
+    this.cancel('Clockstitch closed. No change made.');
     this.store.close();
   }
   dispatch(revision: number, input: Action) {
@@ -126,14 +126,14 @@ export class Service {
       p.resolve(result);
     } else {
       changed = this.apply(a);
-      this.cancel('Tandem changed while approval was pending. Request again.');
+      this.cancel('Clockstitch changed while approval was pending. Request again.');
     }
     this.publish(changed);
   }
   async tool(source: Proposal['source'], input: Tool, signal: AbortSignal) {
     if (this.restoring) throw Error('Restore in progress. Try again shortly.');
     const { settings, entries, projects } = this.data;
-    if (!settings.connector) throw Error('Enable local access in Tandem first.');
+    if (!settings.connector) throw Error('Enable local access in Clockstitch first.');
     const a = toolSchema.parse(input);
     const active = entries.filter((e) => e.end === null);
     const projectList = ordered(projects).map(({ id, name }) => ({
@@ -164,7 +164,7 @@ export class Service {
           .map((p) => ({ id: p.id, name: p.name, ms: s.totals.get(p.id) })),
       };
     }
-    if (!settings.control) throw Error('Change requests are disabled in Tandem.');
+    if (!settings.control) throw Error('Change requests are disabled in Clockstitch.');
     if (a.op === 'start' || a.op === 'stop') {
       const project = projectList.find((p) => p.id === a.id);
       if (!project) throw Error('Unknown or archived project.');

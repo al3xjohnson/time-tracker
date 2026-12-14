@@ -4,7 +4,7 @@ import { Backups } from '../src/backups.ts';
 import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
 const [dir, phase] = process.argv.slice(2);
-const db = new Tracker(join(dir, 'tandem.sqlite'));
+const db = new Tracker(join(dir, 'clockstitch.sqlite'));
 const copies = new Backups(dir, db);
 function interrupt() {
   writeFileSync(join(dir, 'boundary'), phase);

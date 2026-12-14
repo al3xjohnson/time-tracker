@@ -1,4 +1,4 @@
-name: Tandem desktop
+name: Clockstitch desktop
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tandem-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: clockstitch-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -50,7 +50,7 @@ jobs:
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: .cache/electron
-          key: tandem-electron-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('package-lock.json') }}
+          key: clockstitch-electron-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('package-lock.json') }}
       - run: npm run runtime
       - run: npm run build
       - run: node tests/desktop-audit.mjs
@@ -80,7 +80,7 @@ jobs:
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: .cache/electron
-          key: tandem-electron-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('package-lock.json') }}
+          key: clockstitch-electron-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('package-lock.json') }}
       - name: Prepare packaging tools
         run: |
           node scripts/installers/ci-tools.mjs
@@ -101,8 +101,8 @@ jobs:
         with:
           name: setup
           path: |
-            release/Tandem-Setup.exe
-            release/Tandem-Setup.exe.sha256
+            release/Clockstitch-Setup.exe
+            release/Clockstitch-Setup.exe.sha256
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -110,8 +110,8 @@ jobs:
         with:
           name: disk-image
           path: |
-            release/Tandem.dmg
-            release/Tandem.dmg.sha256
+            release/Clockstitch.dmg
+            release/Clockstitch.dmg.sha256
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -163,13 +163,13 @@ jobs:
           path: release
       - run: npm ci --ignore-scripts
       - run: npm run check
-      - name: Verify the disk image and install Tandem
+      - name: Verify the disk image and install Clockstitch
         id: install
         run: |
           bash tests/mount-dmg.sh
           app="$(cat .cache/installed-mac-path)"
           echo "APP_BUNDLE=$app" >> "$GITHUB_ENV"
-          echo "APP_EXE=$app/Contents/MacOS/Tandem" >> "$GITHUB_ENV"
+          echo "APP_EXE=$app/Contents/MacOS/Clockstitch" >> "$GITHUB_ENV"
       - name: Exercise timers, backups, restore and MCP
         run: node tests/desktop.mjs "$APP_EXE"
       # Each suite uses a fresh profile. Keep diagnostic results from the other

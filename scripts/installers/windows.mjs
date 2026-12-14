@@ -11,23 +11,24 @@ await mkdir(cache, { recursive: true });
 const stage = await mkdtemp(join(cache, 'windows-'));
 const local = (name) =>
   existsSync(resolve('.cache/tools/bin', name)) ? resolve('.cache/tools/bin', name) : name;
-const src = resolve('scripts/installers/tandem.nsi'),
+const src = resolve('scripts/installers/clockstitch.nsi'),
   signer = resolve('scripts/installers/windows-sign.mjs');
 const { version } = JSON.parse(await readFile('build/package.json', 'utf8'));
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('Expected a numeric app version.');
 const credentials = await mkdtemp(join(cache, 'session-'));
 const cert = join(credentials, 'test.pem'),
   key = join(credentials, 'temporary.key');
-const custom = process.env.TANDEM_WINDOWS_SIGNER;
+const custom = process.env.CLOCKSTITCH_WINDOWS_SIGNER ?? process.env.TANDEM_WINDOWS_SIGNER;
 if (custom && !custom.startsWith('/'))
-  throw Error('Set TANDEM_WINDOWS_SIGNER to the absolute path of your signing helper.');
+  throw Error('Set CLOCKSTITCH_WINDOWS_SIGNER to the absolute path of your signing helper.');
 const nsis = resolve('.cache/tools/makensis/3.13/share/nsis');
 const env = {
   ...process.env,
+  ...(custom ? { CLOCKSTITCH_WINDOWS_SIGNER: custom } : {}),
   ...(existsSync(nsis) && !process.env.MAKENSIS ? { NSISDIR: nsis } : {}),
-  TANDEM_SIGNTOOL: process.env.TANDEM_SIGNTOOL || local('osslsigncode'),
-  TANDEM_TEST_CERT: cert,
-  TANDEM_TEST_KEY: key,
+  CLOCKSTITCH_SIGNTOOL: process.env.CLOCKSTITCH_SIGNTOOL || local('osslsigncode'),
+  CLOCKSTITCH_TEST_CERT: cert,
+  CLOCKSTITCH_TEST_KEY: key,
 };
 const run = (cmd, args, extra = {}) =>
   execFileSync(cmd, args, { stdio: 'inherit', env: { ...env, ...extra }, cwd: stage });
@@ -65,7 +66,7 @@ try {
       '-out',
       cert,
       '-subj',
-      '/CN=Tandem Local Test Build',
+      '/CN=Clockstitch Local Test Build',
       '-addext',
       'basicConstraints=critical,CA:FALSE',
       '-addext',
@@ -80,17 +81,30 @@ try {
   const paths = new Set();
   for (const arch of ['x64', 'arm64']) {
     const app = join(stage, arch);
-    await cp(join(out, 'Tandem-win32-' + arch), app, { recursive: true });
+    await cp(join(out, 'Clockstitch-win32-' + arch), app, { recursive: true });
     const entries = await enumerate(app);
     for (const p of entries) paths.add(p);
-    for (const p of ['Tandem.exe', 'resources/app.asar', 'resources/connector.cjs', 'resources/tandem.cmd'])
+    for (const p of [
+      'Clockstitch.exe',
+      'resources/app.asar',
+      'resources/connector.cjs',
+      'resources/clockstitch.cmd',
+    ])
       if (!entries.includes(p)) throw Error('Missing ' + arch + ' file ' + p);
-    run(process.execPath, [signer, join(app, 'Tandem.exe')]);
+    run(process.execPath, [signer, join(app, 'Clockstitch.exe')]);
   }
   // Generate exact deletions for our payload. No recursive wildcard removals.
   const lines = ['!macro RemovePayload folder'],
     dirs = new Set();
-  for (const path of [...paths, 'Uninstall Tandem.exe', 'tandem-install.id']) {
+  for (const path of [
+    ...paths,
+    'Uninstall Clockstitch.exe',
+    'tandem-install.id',
+    // These are the three renamed v0.4.0 payload files.
+    'Tandem.exe',
+    'Uninstall Tandem.exe',
+    'resources/tandem.cmd',
+  ]) {
     const parts = path.split('/');
     lines.push('  Delete "${folder}\\' + parts.join('\\') + '"');
     while (parts.length > 1) {
@@ -103,20 +117,20 @@ try {
   lines.push('  RMDir "${folder}"', '!macroend', '');
   await writeFile(join(stage, 'payload.nsh'), lines.join('\n'));
   await writeFile(join(stage, 'tandem-install.id'), 'app.tandem.timetracker ' + version + '\n');
-  await copyFile(src, join(stage, 'tandem.nsi'));
+  await copyFile(src, join(stage, 'clockstitch.nsi'));
   run(
     process.env.MAKENSIS || local('makensis'),
-    ['-WX', '-V3', '-DVERSION=' + version, '-DSIGNER=' + signer, 'tandem.nsi'],
-    { TANDEM_UNINSTALL_COPY: join(stage, 'uninstaller-check.exe') },
+    ['-WX', '-V3', '-DVERSION=' + version, '-DSIGNER=' + signer, 'clockstitch.nsi'],
+    { CLOCKSTITCH_UNINSTALL_COPY: join(stage, 'uninstaller-check.exe') },
   );
   if (!existsSync(join(stage, 'uninstaller-check.exe'))) throw Error('Missing signed uninstaller.');
   const setup = join(stage, 'unsigned-setup.exe');
   run(process.execPath, [signer, setup]);
   if (!custom) await copyFile(cert, join(stage, 'test-public.pem'));
-  await rename(setup, join(out, 'Tandem-Setup.exe'));
+  await rename(setup, join(out, 'Clockstitch-Setup.exe'));
   await updateChecksums(out);
   console.log(
-    'Created release/Tandem-Setup.exe',
+    'Created release/Clockstitch-Setup.exe',
     custom ? 'with the configured signer.' : 'with a local test signature.',
   );
   console.log('Verification files:', stage);

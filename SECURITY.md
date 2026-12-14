@@ -1,12 +1,12 @@
-# Tandem security
+# Clockstitch security
 
 ## Report a vulnerability
 
-Use [GitHub private vulnerability reporting](https://github.com/trytandem/tandem/security/advisories/new). Include your version, platform, expected behavior, steps using sample data and the impact. Never attach a real database, export, connector descriptor, token or signing key. Report ordinary bugs through [Issues](https://github.com/trytandem/tandem/issues). Security fixes target the current release line.
+Use [GitHub private vulnerability reporting](https://github.com/clockstitch/clockstitch/security/advisories/new). Include your version, platform, expected behavior, steps using sample data and the impact. Never attach a real database, export, connector descriptor, token or signing key. Report ordinary bugs through [Issues](https://github.com/clockstitch/clockstitch/issues). Security fixes target the current release line.
 
 ## Local data
 
-Tandem stores projects, entries and notes in SQLite under your operating system account. See **Settings → Local data**. SQLite files, backups and CSV files contain readable data. Use account permissions and disk encryption where appropriate. Keep live databases out of shared and synchronized folders. Backups share the local drive unless you copy them elsewhere.
+Clockstitch stores projects, entries and notes in SQLite under your operating system account. See **Settings → Local data**. SQLite files, backups and CSV files contain readable data. Use account permissions and disk encryption where appropriate. Keep live databases out of shared and synchronized folders. Backups share the local drive unless you copy them elsewhere.
 
 Backups are checked for structure, SQLite integrity, foreign keys, supported versions, logical constraints and a SHA-256 checksum. A checksum detects damage. Someone who can rewrite a file can also recompute it. Only restore files you trust. Restore disables connector permissions.
 

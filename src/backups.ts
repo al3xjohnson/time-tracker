@@ -24,7 +24,7 @@ import {
 } from './model';
 import { Tracker } from './store';
 
-const filePattern = /^Tandem-(\d{13})-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite$/;
+const filePattern = /^(?:Clockstitch|Tandem)-(\d{13})-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite$/;
 const version = 1;
 const hour = 3600000;
 const id = z.number().int().positive();
@@ -42,7 +42,7 @@ const content = z.strictObject({
     control: z.literal(false),
   }),
 });
-const invalid = 'Choose an intact Tandem backup. This file is damaged or has an unsupported format.';
+const invalid = 'Choose an intact Clockstitch backup. This file is damaged or has an unsupported format.';
 function fingerprint(data: Data, created: number, kind: BackupKind) {
   return createHash('sha256')
     .update(
@@ -164,7 +164,7 @@ export class Backups {
     for (const file of readdirSync(this.folder)) {
       // Only a newly started single-instance backup worker calls this.
       if (
-        /^\.Tandem-\d{13}-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite\.partial(?:-journal|-wal|-shm)?$/.test(
+        /^\.(?:Clockstitch|Tandem)-\d{13}-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite\.partial(?:-journal|-wal|-shm)?$/.test(
           file,
         )
       ) {
@@ -230,7 +230,7 @@ export class Backups {
     this.ensure();
     const created = this.clock(),
       suffix = randomUUID().slice(0, 8);
-    const file = `Tandem-${created}-${kind}-${suffix}.sqlite`;
+    const file = `Clockstitch-${created}-${kind}-${suffix}.sqlite`;
     const temporary = join(this.folder, '.' + file + '.partial');
     let checksum: string;
     try {
@@ -324,7 +324,8 @@ export class Backups {
       };
       return true;
     } catch {
-      this.warning = 'Automatic backup failed. Check disk space and folder permissions. Tandem will retry.';
+      this.warning =
+        'Automatic backup failed. Check disk space and folder permissions. Clockstitch will retry.';
       return true;
     }
   }
@@ -357,7 +358,7 @@ export class Backups {
       selected.preview.revision !== state.revision ||
       state.pending
     )
-      throw Error('Tandem changed. Review the backup again before restoring.');
+      throw Error('Clockstitch changed. Review the backup again before restoring.');
     const source = readBackup(selected.file);
     if (source.checksum !== selected.checksum) throw Error('The file changed. Choose the backup again.');
     try {

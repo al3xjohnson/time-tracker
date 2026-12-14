@@ -286,7 +286,7 @@ function AddEntry({ ui, projectId, date, close, error }: Props & { projectId?: n
   useEffect(() => {
     if (!past) return;
     let current = true;
-    void window.tandem.history(week, revision).then(
+    void window.clockstitch.history(week, revision).then(
       (entries) => {
         if (current) setOlder({ week, revision, entries });
       },

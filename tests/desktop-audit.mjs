@@ -33,14 +33,18 @@ try {
     expires,
     proof: signed(JSON.stringify([payload, issued, expires])),
   });
-  const env = { ...process.env, TANDEM_DATA_DIR: join(home, 'profile'), TANDEM_NO_UPDATE_CHECK: '1' };
+  const env = {
+    ...process.env,
+    CLOCKSTITCH_DATA_DIR: join(home, 'profile'),
+    CLOCKSTITCH_NO_UPDATE_CHECK: '1',
+  };
   delete env.ELECTRON_RUN_AS_NODE;
   app = await electron.launch({ env, args: [dir] });
   const p = await app.firstWindow();
   p.setDefaultTimeout(5500);
   await p.locator('.td').waitFor();
   assert.equal(app.windows().length, 1);
-  assert.equal(p.url(), 'app://tandem/index.html#main');
+  assert.equal(p.url(), 'app://clockstitch/index.html#main');
   await app.evaluate(
     ({ Notification, dialog, shell, clipboard, app }, { manifest, bytes }) => {
       globalThis.calls = [];
@@ -93,11 +97,11 @@ try {
   await p.getByTitle('Edit Studio time entry').click();
   await p.getByLabel('Note (optional)').fill('Keep this draft');
   await p.keyboard.press('1');
-  await p.evaluate(() => window.tandem.show('settings'));
+  await p.evaluate(() => window.clockstitch.show('settings'));
   assert.equal(await p.getByLabel('Note (optional)').inputValue(), 'Keep this draft1');
   assert.equal((await getState(p)).entries[0].end, null);
   await p.evaluate(async () =>
-    window.tandem.dispatch((await window.tandem.get()).revision, { kind: 'stop', id: 1 }),
+    window.clockstitch.dispatch((await window.clockstitch.get()).revision, { kind: 'stop', id: 1 }),
   );
   await go('Save note');
   await p.getByRole('dialog').waitFor({ state: 'detached' });
@@ -111,7 +115,7 @@ try {
   await audit('Add time');
   await go('Close');
   const showMini = async () => {
-    await p.evaluate(() => window.tandem.show('tray'));
+    await p.evaluate(() => window.clockstitch.show('tray'));
     if (app.windows().length < 2) await app.waitForEvent('window', { timeout: 5000 });
     const mini = app.windows().find((w) => w !== p);
     await mini.waitForFunction(() => !document.hidden && document.querySelector('.quickrows'), undefined, {
@@ -128,7 +132,7 @@ try {
   await go('Cancel');
   await click(await showMini(), 'Stop Studio');
   await mini.getByRole('button', { name: 'Start Studio' }).waitFor();
-  await click(mini, 'Open Tandem');
+  await click(mini, 'Open Clockstitch');
   await go('View report');
   await audit('Reports');
   await go('Week');
@@ -190,7 +194,7 @@ try {
   await go('Check for updates');
   await p.locator('.update-badge').waitFor();
   await go('Install update');
-  assert.ok((await calls()).includes('Install Tandem 99.9.9?'));
+  assert.ok((await calls()).includes('Install Clockstitch 99.9.9?'));
   assert.equal((await calls()).filter((c) => c.startsWith('https')).length, 1);
   await app.evaluate(({ dialog }) => {
     dialog.showMessageBox = async () => ({ response: 1 });
@@ -198,12 +202,14 @@ try {
   await go('Install update');
   await p.getByText(/could not be verified or opened/).waitFor();
   assert.ok(
-    (await calls()).includes(process.platform === 'win32' ? 'opened Tandem-Setup.exe' : 'opened Tandem.dmg'),
+    (await calls()).includes(
+      process.platform === 'win32' ? 'opened Clockstitch-Setup.exe' : 'opened Clockstitch.dmg',
+    ),
   );
   const win = await app.browserWindow(p);
   await win.evaluate((w) => w.loadURL('about:blank'));
   await assert.rejects(
-    p.evaluate(() => window.tandem.get()),
+    p.evaluate(() => window.clockstitch.get()),
     /Invalid sender/,
   );
   await win.dispose();

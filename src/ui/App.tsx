@@ -73,7 +73,7 @@ function Navigation({ ui }: { ui: UI }) {
   return (
     <header className="navigation">
       <Brand />
-      <nav className="appnav" aria-label="Tandem">
+      <nav className="appnav" aria-label="Clockstitch">
         {link('timers')}
         {destinations.map(link)}
       </nav>
@@ -311,7 +311,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       }
       return true;
     } catch {
-      notify('Could not save. Please reopen Tandem.');
+      notify('Could not save. Please reopen Clockstitch.');
       return false;
     } finally {
       if (submitting.current === revision) submitting.current = null;
@@ -450,4 +450,4 @@ Promise.all([
   compact ? { theme: 'system' as const, path: '', mcp: '', helper: '', prompt: '' } : api.setup(),
 ])
   .then(([initial, setup]) => root.render(<App initial={initial} setup={setup} />))
-  .catch((e) => root.render(<p role="alert">Tandem could not open your timers. {e.message}</p>));
+  .catch((e) => root.render(<p role="alert">Clockstitch could not open your timers. {e.message}</p>));

@@ -51,7 +51,9 @@ export function planImport(text: string, data: Data, now: number): ImportPlan {
     headers.some((h) => !fields.some((f) => f.toLowerCase() === h)) ||
     headers.includes('start') !== headers.includes('end')
   )
-    throw Error('Use a Project column and, for time entries, both Start and End. See the Tandem CSV format.');
+    throw Error(
+      'Use a Project column and, for time entries, both Start and End. See the Clockstitch CSV format.',
+    );
   const plan: ImportPlan = { projects: [], entries: [], skipped: 0 };
   const names = new Map(data.projects.map((p) => [key(p.name), p.name]));
   const byId = new Map(data.projects.map((p) => [p.id, key(p.name)]));

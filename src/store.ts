@@ -31,7 +31,9 @@ export class Tracker {
     try {
       const schemaVersion = Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
       if (schemaVersion > 1)
-        throw Error('This database was created by a newer version of Tandem. Update Tandem to open it.');
+        throw Error(
+          'This database was created by a newer version of Clockstitch. Update Clockstitch to open it.',
+        );
       this.db.exec(`
       PRAGMA foreign_keys=ON;
       PRAGMA busy_timeout=2000;

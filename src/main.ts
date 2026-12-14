@@ -1,3 +1,4 @@
+import { profileDir, databasePath } from './profile';
 import {
   app,
   BrowserWindow,
@@ -43,26 +44,19 @@ import { isDamagedDatabase, recoverDatabase } from './recovery';
 import type { Entry, State, StateUpdate, Setup, BackupTask, BackupReply, TransferResult } from './model';
 
 const mac = process.platform === 'darwin';
-const profileName = 'Tandem Time Tracker';
-const previous = join(app.getPath('appData'), profileName);
-const local =
-  process.platform === 'win32' && process.env.LOCALAPPDATA
-    ? join(process.env.LOCALAPPDATA, profileName)
-    : previous;
-// Keep an existing profile in place, including older MCP paths. Never move
-// live WAL files or silently merge two databases.
-const dir = resolve(
-  process.env.TANDEM_DATA_DIR ||
-    (existsSync(previous) && !existsSync(join(local, 'tandem.sqlite')) ? previous : local),
-);
+const override = process.env.CLOCKSTITCH_DATA_DIR || process.env.TANDEM_DATA_DIR;
+const roaming = app.getPath('appData');
+const root = process.platform === 'win32' ? process.env.LOCALAPPDATA || roaming : roaming;
+const local = join(root, 'Clockstitch Time Tracker');
+const dir = resolve(profileDir(roaming, root, override));
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
-app.setName('Tandem');
+app.setName('Clockstitch');
 if (process.platform !== 'win32') process.umask(0o077);
 mkdirSync(dir, { recursive: true, mode: 0o700 });
 app.setPath('userData', dir);
-if (process.platform === 'win32' && !process.env.TANDEM_DATA_DIR) {
+if (process.platform === 'win32' && !override) {
   const cache = join(local, 'Browser');
   mkdirSync(cache, { recursive: true });
   app.setPath('sessionData', cache);
@@ -75,7 +69,7 @@ if (!app.requestSingleInstanceLock()) {
     .whenReady()
     .then(boot)
     .catch((e) => {
-      dialog.showErrorBox('Unable to open Tandem', e.message);
+      dialog.showErrorBox('Unable to open Clockstitch', e.message);
       app.quit();
     });
 }
@@ -121,13 +115,13 @@ function pruneStaleUpdates() {
     const temp = app.getPath('temp');
     const cutoff = Date.now() - 24 * 3600000;
     for (const name of readdirSync(temp)) {
-      if (!/^tandem-update-[a-zA-Z0-9]{6}$/.test(name)) continue;
+      if (!/^clockstitch-update-[a-zA-Z0-9]{6}$/.test(name)) continue;
       const path = join(temp, name);
       try {
         const stat = lstatSync(path);
         if (!stat.isDirectory() || stat.mtimeMs >= cutoff) continue;
         const files = readdirSync(path);
-        if (files.length === 1 && ['Tandem-Setup.exe', 'Tandem.dmg'].includes(files[0])) {
+        if (files.length === 1 && ['Clockstitch-Setup.exe', 'Clockstitch.dmg'].includes(files[0])) {
           const installer = join(path, files[0]);
           if (lstatSync(installer).isFile()) unlinkSync(installer);
         }
@@ -145,7 +139,7 @@ const themePath = join(dir, 'appearance.txt');
 function isTheme(value: unknown): value is Electron.NativeTheme['themeSource'] {
   return value === 'system' || value === 'dark' || value === 'light';
 }
-const documentUrl = 'app://tandem/index.html';
+const documentUrl = 'app://clockstitch/index.html';
 function registerAssets() {
   const files = new Map(
     [
@@ -156,7 +150,7 @@ function registerAssets() {
       'sora.woff2',
       'mulish.woff2',
       'jetbrains-mono.woff2',
-    ].map((name) => ['app://tandem/' + name, pathToFileURL(join(__dirname, name)).href]),
+    ].map((name) => ['app://clockstitch/' + name, pathToFileURL(join(__dirname, name)).href]),
   );
   protocol.handle('app', (request) => {
     const file = files.get(request.url.split('#')[0]);
@@ -180,24 +174,24 @@ function loginEnabled() {
 
 function setup(): Setup {
   const base = app.isPackaged ? process.resourcesPath : __dirname;
-  const path = join(base, mac ? 'tandem' : 'tandem.cmd');
+  const path = join(base, mac ? 'clockstitch' : 'clockstitch.cmd');
   const helper = mac ? "'" + path.replaceAll("'", "'\\''") + "'" : "& '" + path.replaceAll("'", "''") + "'";
   const mcp = JSON.stringify(
     {
       mcpServers: {
-        tandem: {
+        clockstitch: {
           command: process.execPath,
           args: [join(base, 'connector.cjs'), 'mcp'],
-          env: { ELECTRON_RUN_AS_NODE: '1', TANDEM_DATA_DIR: dir },
+          env: { ELECTRON_RUN_AS_NODE: '1', CLOCKSTITCH_DATA_DIR: dir },
         },
       },
     },
     null,
     2,
   );
-  const prompt = `Use Tandem on my local ${mac ? 'Mac (shell)' : 'Windows PC (PowerShell)'} with my approval. Run the following command on my computer to see running timers.
+  const prompt = `Use Clockstitch on my local ${mac ? 'Mac (shell)' : 'Windows PC (PowerShell)'} with my approval. Run the following command on my computer to see running timers.
 ${helper} status
-Replace status with projects, report today, or report week to read data. For explicit requests, use create "Project name" for one stopped project. Pass its name as one literal argument, never as code. Look up the project ID with projects, then use start ID or stop ID. If I ask to import or export CSV use import or export with no arguments. I will choose the file on this computer and approve each change in Tandem. Do not access files or the database yourself. If local execution is unavailable, tell me.`;
+Replace status with projects, report today, or report week to read data. For explicit requests, use create "Project name" for one stopped project. Pass its name as one literal argument, never as code. Look up the project ID with projects, then use start ID or stop ID. If I ask to import or export CSV use import or export with no arguments. I will choose the file on this computer and approve each change in Clockstitch. Do not access files or the database yourself. If local execution is unavailable, tell me.`;
   return {
     login: loginEnabled(),
     installed: app.isPackaged,
@@ -213,7 +207,7 @@ async function checkHelper() {
   if (!service.snapshot().settings.connector) throw Error('Local access is disabled.');
   const script = join(app.isPackaged ? process.resourcesPath : __dirname, 'connector.cjs');
   const { stdout } = await promisify(execFile)(process.execPath, [script, 'status'], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', TANDEM_DATA_DIR: dir },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CLOCKSTITCH_DATA_DIR: dir },
     timeout: 8000,
     windowsHide: true,
   });
@@ -270,7 +264,7 @@ function showMini(fromTray = false) {
 function windowFor(compact: boolean) {
   const bounds = compact ? undefined : loadMainBounds();
   const w = new BrowserWindow({
-    title: 'Tandem',
+    title: 'Clockstitch',
     show: false,
     backgroundColor: themeColor(),
     ...(!mac && { icon: join(__dirname, 'mark.ico') }),
@@ -304,8 +298,8 @@ function windowFor(compact: boolean) {
     recordFailure('renderer ' + details.reason);
     if (Date.now() - recoveredAt < 60000) {
       dialog.showErrorBox(
-        'Tandem needs to restart',
-        'The window stopped responding again. Quit Tandem and reopen it. Saved time is on this computer.',
+        'Clockstitch needs to restart',
+        'The window stopped responding again. Quit Clockstitch and reopen it. Saved time is on this computer.',
       );
       return;
     }
@@ -395,7 +389,7 @@ function updateTray(count: number) {
     const n = count;
     if (quitting || tray.isDestroyed()) return;
     if (!mac) tray.setImage(trayImage(n));
-    tray.setToolTip(`Tandem · ${n} running`);
+    tray.setToolTip(`Clockstitch · ${n} running`);
     if (mac) tray.setTitle(n ? ' ' + n : '');
     previousCount = n;
   }, 100);
@@ -432,10 +426,10 @@ async function handleBackup(task: BackupTask): Promise<BackupReply> {
         return await backups.run({ kind: 'preview', file: task.file, revision: service.snapshot().revision });
       case 'browse': {
         const result = await dialog.showOpenDialog(main, {
-          title: 'Choose a Tandem backup',
+          title: 'Choose a Clockstitch backup',
           defaultPath: backups.folder,
           properties: ['openFile'],
-          filters: [{ name: 'Tandem backups', extensions: ['sqlite'] }],
+          filters: [{ name: 'Clockstitch backups', extensions: ['sqlite'] }],
         });
         if (result.canceled || !result.filePaths.length) return {};
         return await backups.run({
@@ -473,7 +467,7 @@ async function transfer(op: 'import' | 'export', remote?: AbortSignal): Promise<
     if (op === 'export') {
       const result = await dialog.showSaveDialog(main, {
         title: 'Export projects and time entries including notes',
-        defaultPath: 'Tandem.csv',
+        defaultPath: 'Clockstitch.csv',
         filters,
       });
       if (result.canceled || !result.filePath) return { canceled: true };
@@ -496,14 +490,14 @@ async function transfer(op: 'import' | 'export', remote?: AbortSignal): Promise<
     const confirm = await dialog.showMessageBox(main, {
       type: 'question',
       message: 'Import this CSV?',
-      detail: `New projects: ${counts.projects}\nNew time entries: ${counts.sessions}\nDuplicates skipped: ${counts.skipped}\n\nTandem will save a “Before import” backup first. Imported timers will be stopped. Existing data stays in place.`,
+      detail: `New projects: ${counts.projects}\nNew time entries: ${counts.sessions}\nDuplicates skipped: ${counts.skipped}\n\nClockstitch will save a “Before import” backup first. Imported timers will be stopped. Existing data stays in place.`,
       buttons: ['Cancel', 'Import'],
       defaultId: 0,
       cancelId: 0,
     });
     if (confirm.response !== 1 || revoked()) return { canceled: true };
     await service.restoreWith(async (current) => {
-      if (current !== revision) throw Error('Tandem changed. Review the CSV again.');
+      if (current !== revision) throw Error('Clockstitch changed. Review the CSV again.');
       const result = await backups.run({ kind: 'csv-commit' });
       if (!result.transfer) throw Error(result.error || 'Import failed.');
     });
@@ -519,12 +513,12 @@ async function requestedTransfer(op: 'import' | 'export', signal: AbortSignal) {
   const result = await transfer(op, signal);
   if (result.error) {
     void dialog.showMessageBox(main, { type: 'error', message: 'CSV transfer failed', detail: result.error });
-    throw Error('CSV transfer failed. Check Tandem for details.');
+    throw Error('CSV transfer failed. Check Clockstitch for details.');
   }
   return result.counts ?? { canceled: true };
 }
 function openTracker() {
-  const store = new Tracker(join(dir, 'tandem.sqlite'));
+  const store = new Tracker(databasePath(dir));
   try {
     service = new Service(store, broadcast, 45000, requestedTransfer);
   } catch (e) {
@@ -535,19 +529,19 @@ function openTracker() {
 function recoverOnLaunch() {
   const choice = dialog.showMessageBoxSync({
     type: 'error',
-    message: 'Tandem can’t read the local database.',
+    message: 'Clockstitch can’t read the local database.',
     detail:
-      'You can choose a local backup and review it before restoring. Tandem will keep the damaged files in a separate Recovery folder.',
+      'You can choose a local backup and review it before restoring. Clockstitch will keep the damaged files in a separate Recovery folder.',
     buttons: ['Quit', 'Choose a backup…'],
     defaultId: 0,
     cancelId: 0,
   });
   if (choice !== 1) return false;
   const files = dialog.showOpenDialogSync({
-    title: 'Choose a Tandem backup',
+    title: 'Choose a Clockstitch backup',
     defaultPath: join(dir, 'Backups'),
     properties: ['openFile'],
-    filters: [{ name: 'Tandem backups', extensions: ['sqlite'] }],
+    filters: [{ name: 'Clockstitch backups', extensions: ['sqlite'] }],
   });
   if (!files?.length) return false;
   return recoverDatabase(dir, files[0], (source) => {
@@ -558,7 +552,7 @@ function recoverOnLaunch() {
       message: 'Restore the backup from ' + new Date(source.created).toLocaleString() + '?',
       detail: [
         projects.length + ' projects · ' + entries.length + ' time entries',
-        'Tandem will keep the damaged database files in a new Recovery folder inside ' +
+        'Clockstitch will keep the damaged database files in a new Recovery folder inside ' +
           dir +
           ' and restore your data with local connector access off.',
         running
@@ -594,7 +588,7 @@ function enableUpdates() {
       ) {
         notified = status.latest;
         const notification = new Notification({
-          title: 'Tandem ' + status.latest + ' is ready',
+          title: 'Clockstitch ' + status.latest + ' is ready',
           body: 'Open Settings to install the update.',
         });
         notification.on('click', () => showMain('settings'));
@@ -617,11 +611,11 @@ function enableUpdates() {
       if (!updates.status().latest) return updates.status();
       const result = await dialog.showMessageBox(main, {
         type: 'question',
-        message: 'Install Tandem ' + updates.status().latest + '?',
+        message: 'Install Clockstitch ' + updates.status().latest + '?',
         detail:
-          'After download and verification, Tandem will quit. Running timers keep counting. ' +
+          'After download and verification, Clockstitch will quit. Running timers keep counting. ' +
           (mac
-            ? 'Drag Tandem to Applications and choose Replace.'
+            ? 'Drag Clockstitch to Applications. Choose Replace if prompted.'
             : 'Follow the steps in Setup to finish the update.'),
         buttons: ['Cancel', 'Download and install'],
         cancelId: 0,
@@ -631,7 +625,10 @@ function enableUpdates() {
     }
     return updates.run(op);
   });
-  if (app.isPackaged && process.env.TANDEM_NO_UPDATE_CHECK !== '1') {
+  if (
+    app.isPackaged &&
+    (process.env.CLOCKSTITCH_NO_UPDATE_CHECK ?? process.env.TANDEM_NO_UPDATE_CHECK) !== '1'
+  ) {
     const check = () => {
       if (!quitting) void updates.run('check');
     };
@@ -644,7 +641,14 @@ function boot() {
   app.on('child-process-gone', (_, details) => recordFailure(details.type + ' ' + details.reason));
   app.setAppUserModelId('app.tandem.timetracker');
   if (process.platform === 'win32' && app.isPackaged) {
-    const link = join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Tandem.lnk');
+    const link = join(
+      app.getPath('appData'),
+      'Microsoft',
+      'Windows',
+      'Start Menu',
+      'Programs',
+      'Clockstitch.lnk',
+    );
     try {
       const info = shell.readShortcutLink(link);
       if (
@@ -662,7 +666,7 @@ function boot() {
   ipcMain.handle('login', (e, enabled: unknown) => {
     trusted(e);
     if (e.sender !== main.webContents || typeof enabled !== 'boolean' || !app.isPackaged)
-      throw Error('Install Tandem first.');
+      throw Error('Install Clockstitch first.');
     app.setLoginItemSettings({ ...loginOptions, openAtLogin: enabled });
     return loginEnabled();
   });
@@ -712,7 +716,7 @@ function boot() {
   ipcMain.handle('backup', (e, task: BackupTask) => {
     trusted(e);
     if (e.sender !== main.webContents) throw Error('Use the main window to manage backups.');
-    if (quitting) return { error: 'Tandem is closing.' };
+    if (quitting) return { error: 'Clockstitch is closing.' };
     return handleBackup(task);
   });
   bridge = new LocalBridge(dir, service, (error) => {
@@ -748,7 +752,7 @@ function boot() {
   });
   ipcMain.handle('act', (e, rev, action) => {
     trusted(e);
-    if (quitting) return { error: 'Tandem is closing.' };
+    if (quitting) return { error: 'Clockstitch is closing.' };
     try {
       service.dispatch(rev, action);
       return {};
@@ -780,11 +784,11 @@ function boot() {
   tray.on('right-click', () =>
     tray.popUpContextMenu(
       Menu.buildFromTemplate([
-        { label: 'Open Tandem', click: () => showMain('timers') },
+        { label: 'Open Clockstitch', click: () => showMain('timers') },
         { label: 'Time entries', click: () => showMain('history') },
         { label: 'Settings', click: () => showMain('settings') },
         { type: 'separator' },
-        { label: 'Quit Tandem', click: () => app.quit() },
+        { label: 'Quit Clockstitch', click: () => app.quit() },
       ]),
     ),
   );
@@ -826,7 +830,7 @@ function boot() {
           ]
         : [
             {
-              label: 'Tandem',
+              label: 'Clockstitch',
               submenu: [
                 { label: 'Open timers', accelerator: 'CmdOrCtrl+1', click: () => showMain('timers') },
                 { label: 'Mini timer', accelerator: 'CmdOrCtrl+Shift+T', click: () => showMini() },

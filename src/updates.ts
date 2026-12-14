@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { UpdateStatus } from './model';
 
-const releases = 'https://github.com/trytandem/tandem/releases';
+const releases = 'https://github.com/clockstitch/clockstitch/releases';
 const agent =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
@@ -130,7 +130,7 @@ export class Updates {
       this.send('checking');
       try {
         const chunks: Uint8Array[] = [];
-        await get(releases + '/latest/download/tandem-update.json', 65536, async (bytes) => {
+        await get(releases + '/latest/download/clockstitch-update.json', 65536, async (bytes) => {
           chunks.push(bytes);
         });
         const next = readManifest(Buffer.concat(chunks), publicKeys, clock());
@@ -158,8 +158,8 @@ export class Updates {
     this.send('downloading', undefined, 0);
     let dir: string | undefined;
     try {
-      const file = windows ? 'Tandem-Setup.exe' : 'Tandem.dmg';
-      dir = await mkdtemp(join(temp, 'tandem-update-'));
+      const file = windows ? 'Clockstitch-Setup.exe' : 'Clockstitch.dmg';
+      dir = await mkdtemp(join(temp, 'clockstitch-update-'));
       const path = join(dir, file);
       const handle = await open(path, 'wx', 0o600);
       const digest = createHash('sha256');

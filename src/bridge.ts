@@ -31,7 +31,9 @@ export class LocalBridge {
     const token = randomBytes(32).toString('hex');
     const suffix = randomBytes(18).toString('hex');
     const address =
-      process.platform === 'win32' ? '\\\\.\\pipe\\Tandem-' + suffix : '/tmp/tandem-' + suffix + '.sock';
+      process.platform === 'win32'
+        ? '\\\\.\\pipe\\Clockstitch-' + suffix
+        : '/tmp/clockstitch-' + suffix + '.sock';
     const server = createServer((socket) => this.accept(socket, token));
     this.server = server;
     const fail = (error: Error) => {

@@ -544,7 +544,7 @@ export function Settings({ ui }: { ui: UI }) {
       </Setting>
       {update && (
         <Setting
-          label={'Tandem ' + update.current}
+          label={'Clockstitch ' + update.current}
           sub={
             update.error ??
             (update.stage === 'downloading'
@@ -610,7 +610,7 @@ export function Settings({ ui }: { ui: UI }) {
       </details>
       {ui.setup.moveToApplications && (
         <Setting
-          label="Install Tandem"
+          label="Install Clockstitch"
           sub="Move the app to Applications before copying your connector settings."
         >
           <button
@@ -621,7 +621,7 @@ export function Settings({ ui }: { ui: UI }) {
               } catch {
                 /* Show manual fallback below. */
               }
-              setLoginError('Quit Tandem and drag the app to Applications.');
+              setLoginError('Quit Clockstitch and drag the app to Applications.');
             }}
           >
             Move to Applications
@@ -672,10 +672,10 @@ export function Settings({ ui }: { ui: UI }) {
       </Setting>
       <Setting
         label="Close or quit"
-        sub="Closing the window keeps Tandem in the tray or menu bar. Timers include sleep and time while the app is closed. Stop them to finish tracking."
+        sub="Closing the window keeps Clockstitch in the tray or menu bar. Timers include sleep and time while the app is closed. Stop them to finish tracking."
       >
         <button onClick={() => api.quit()} className="outline">
-          Quit Tandem
+          Quit Clockstitch
         </button>
       </Setting>
     </>
@@ -719,7 +719,7 @@ export function Bot({ ui }: { ui: UI }) {
       const n = await api.checkHelper();
       setResult('Local helper responded with ' + n + ' running ' + (n === 1 ? 'timer.' : 'timers.'));
     } catch {
-      setResult('Could not reach the helper. Check local access and reopen Tandem.');
+      setResult('Could not reach the helper. Check local access and reopen Clockstitch.');
     }
   }
   return (
@@ -736,7 +736,7 @@ export function Bot({ ui }: { ui: UI }) {
         <div className="stack expand">
           <strong>Local access</strong>
           <small className={settings.connector ? 'on' : ''}>
-            {settings.connector ? 'Enabled while Tandem is open' : 'Off'}
+            {settings.connector ? 'Enabled while Clockstitch is open' : 'Off'}
           </small>
         </div>
         <Switch ui={ui} k="connector" label="Local access" />

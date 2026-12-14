@@ -14,13 +14,13 @@ export async function finderArtwork(folder) {
    ${await logo()}
   </g>
   <g font-family="Helvetica Neue, Arial, sans-serif">
-  <text x="92" y="63" fill="#171f35" font-weight="bold" font-size="26">Install Tandem</text>
-  <text x="40" y="103" font-size="16" fill="#52617f">Drag Tandem into Applications to install it on this Mac.</text>
+  <text x="92" y="63" fill="#171f35" font-weight="bold" font-size="26">Install Clockstitch</text>
+  <text x="40" y="103" font-size="16" fill="#52617f">Drag Clockstitch into Applications to install it on this Mac.</text>
   <g stroke="#504ae3" stroke-width="4" stroke-linecap="round" fill="none" stroke-linejoin="round">
     <path d="M278 194 H360 L345 179 M360 194 L345 209"/>
   </g>
   <path d="M40 301H600" stroke="#dfe3f5"/>
-  <text x="40" y="335" fill="#596781" font-size="14"><tspan font-weight="bold">Upgrading?</tspan> Quit Tandem first, then choose Replace when prompted.</text>
+  <text x="40" y="335" fill="#596781" font-size="14"><tspan font-weight="bold">Upgrading?</tspan> Quit the previous app first. Replace it if prompted.</text>
   </g>
  </svg>`;
   for (const scale of [1, 2]) {

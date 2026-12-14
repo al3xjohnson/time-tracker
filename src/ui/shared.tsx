@@ -41,10 +41,10 @@ import {
 } from '../model';
 declare global {
   interface Window {
-    tandem: Bridge;
+    clockstitch: Bridge;
   }
 }
-export const api = window.tandem;
+export const api = window.clockstitch;
 export const compact = location.hash === '#tray';
 export const pages = {
   timers: ['Timers', Timer],
@@ -154,7 +154,7 @@ export function Brand() {
   return (
     <div className="brand">
       <img className="mark" src="./mark.svg" alt="" draggable={false} />
-      <b>Tandem</b>
+      <b>Clockstitch</b>
     </div>
   );
 }

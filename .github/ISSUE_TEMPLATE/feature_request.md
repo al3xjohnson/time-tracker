@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Suggest a change to Tandem
+about: Suggest a change to Clockstitch
 ---
 
 ## What are you trying to do?

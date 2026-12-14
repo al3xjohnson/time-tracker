@@ -4,10 +4,10 @@ import { renameSync, copyFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 const source = resolve(process.argv[2]);
 const {
-  TANDEM_WINDOWS_SIGNER: custom,
-  TANDEM_TEST_CERT: cert,
-  TANDEM_TEST_KEY: key,
-  TANDEM_SIGNTOOL: tool,
+  CLOCKSTITCH_WINDOWS_SIGNER: custom,
+  CLOCKSTITCH_TEST_CERT: cert,
+  CLOCKSTITCH_TEST_KEY: key,
+  CLOCKSTITCH_SIGNTOOL: tool,
 } = process.env;
 if (custom) execFileSync(custom, [source], { stdio: 'inherit' });
 else {
@@ -23,7 +23,7 @@ else {
       '-key',
       key,
       '-n',
-      'Tandem',
+      'Clockstitch',
       '-h',
       'sha256',
       '-in',
@@ -38,5 +38,5 @@ else {
 execFileSync(tool, ['verify', ...(custom ? [] : ['-ignore-crl', '-CAfile', cert]), '-in', source], {
   stdio: ['ignore', 'pipe', 'inherit'],
 });
-if (process.env.TANDEM_UNINSTALL_COPY) copyFileSync(source, process.env.TANDEM_UNINSTALL_COPY);
+if (process.env.CLOCKSTITCH_UNINSTALL_COPY) copyFileSync(source, process.env.CLOCKSTITCH_UNINSTALL_COPY);
 console.log('Verified Authenticode signature for', source);

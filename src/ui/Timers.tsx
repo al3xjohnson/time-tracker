@@ -85,7 +85,7 @@ export function Timers({ ui }: { ui: UI }) {
         <div className="pophead">
           <Brand />
           <div className="right">
-            <button className="iconbutton" title="Open Tandem" onClick={() => api.show('timers')}>
+            <button className="iconbutton" title="Open Clockstitch" onClick={() => api.show('timers')}>
               <Maximize2 />
             </button>
             <button className="iconbutton" title="Hide mini timer" onClick={() => api.hide()}>
@@ -111,7 +111,7 @@ export function Timers({ ui }: { ui: UI }) {
             </div>
           </div>
         </div>
-        <nav className="appnav" aria-label="Open in Tandem">
+        <nav className="appnav" aria-label="Open in Clockstitch">
           {destinations.map((k) => {
             const [label, I] = pages[k];
             return (
@@ -159,8 +159,8 @@ export function Timers({ ui }: { ui: UI }) {
         </div>
         <div className="welcomefoot">
           <PictureInPicture2 />
-          Tandem stays in your {navigator.platform.startsWith('Mac') ? 'menu bar' : 'system tray'} when you
-          close this window.
+          Clockstitch stays in your {navigator.platform.startsWith('Mac') ? 'menu bar' : 'system tray'} when
+          you close this window.
         </div>
       </>
     );

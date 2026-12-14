@@ -66,7 +66,7 @@ test('Grok and MCP need one approval for each project or transfer and cannot sel
 });
 
 test('CSV round trips projects, Unicode, multiline notes, quoting and active snapshots safely', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'tandem-csv-'));
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-csv-'));
   const src = new Tracker(':memory:', () => 5000),
     db = new Tracker(join(dir, 'data.sqlite'));
   t.after(() => {
@@ -83,7 +83,7 @@ test('CSV round trips projects, Unicode, multiline notes, quoting and active sna
   src.apply({ ...create, name: "'Other", start: true });
   src.apply({ ...create, name: 'Empty' });
   src.apply({ kind: 'archive', id: 3, archived: true });
-  assert.throws(() => output.write(join(dir, 'tandem.sqlite')), /csv file/);
+  assert.throws(() => output.write(join(dir, 'clockstitch.sqlite')), /csv file/);
   assert.deepEqual(output.write(file), { projects: 3, sessions: 2, skipped: 0 });
   const text = readFileSync(file, 'utf8');
   assert.ok(text.includes("'=A1"));
@@ -167,9 +167,9 @@ function validity(
 test('updates require a newer signed manifest, correct installer and explicit install', async (t) => {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   for (const windows of [true, false]) {
-    const temp = mkdtempSync(join(tmpdir(), 'tandem-updater-'));
+    const temp = mkdtempSync(join(tmpdir(), 'clockstitch-updater-'));
     t.after(() => rmSync(temp, { recursive: true, force: true }));
-    const file = windows ? 'Tandem-Setup.exe' : 'Tandem.dmg';
+    const file = windows ? 'Clockstitch-Setup.exe' : 'Clockstitch.dmg';
     const hash = (name: string) => createHash('sha256').update(name).digest('hex');
     let version = '0.3.9',
       broken = false,
@@ -191,8 +191,8 @@ test('updates require a newer signed manifest, correct installer and explicit in
         if (url.endsWith('.json')) {
           const payload = JSON.stringify({
             version,
-            windows: hash('Tandem-Setup.exe'),
-            mac: hash('Tandem.dmg'),
+            windows: hash('Clockstitch-Setup.exe'),
+            mac: hash('Clockstitch.dmg'),
           });
           const signature = sign(null, Buffer.from(payload), privateKey).toString('base64');
           await consume(
@@ -206,7 +206,7 @@ test('updates require a newer signed manifest, correct installer and explicit in
           );
         } else {
           assert.ok(url.endsWith('/v0.10.0/' + file));
-          const content = tamper ? (windows ? 'Tandem.dmg' : 'Tandem-Setup.exe') : file;
+          const content = tamper ? (windows ? 'Clockstitch.dmg' : 'Clockstitch-Setup.exe') : file;
           await consume(Buffer.from(content.slice(0, 3)), content.length);
           await consume(Buffer.from(content.slice(3)), content.length);
         }
@@ -243,7 +243,7 @@ test('updates require a newer signed manifest, correct installer and explicit in
 });
 
 test('update transport rejects HTTP errors, empty and oversized manifests and streams verified installers', async (t) => {
-  const temp = mkdtempSync(join(tmpdir(), 'tandem-stream-'));
+  const temp = mkdtempSync(join(tmpdir(), 'clockstitch-stream-'));
   const original = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = original;
@@ -287,9 +287,9 @@ test('update transport rejects HTTP errors, empty and oversized manifests and st
   assert.equal(opened, false);
   assert.equal((await updates.run('install')).stage, 'opened');
   assert.equal(opened, true);
-  const releases = 'https://github.com/trytandem/tandem/releases';
-  assert.equal(requests[0], releases + '/latest/download/tandem-update.json');
-  assert.equal(requests.at(-1), releases + '/download/v1.0.0/Tandem-Setup.exe');
+  const releases = 'https://github.com/clockstitch/clockstitch/releases';
+  assert.equal(requests[0], releases + '/latest/download/clockstitch-update.json');
+  assert.equal(requests.at(-1), releases + '/download/v1.0.0/Clockstitch-Setup.exe');
 });
 
 test('save and stop uses the store clock, rejects stale requests and keeps manual future times invalid', (t) => {
@@ -318,7 +318,7 @@ test('save and stop uses the store clock, rejects stale requests and keeps manua
 });
 
 test('CSV size, encoding, duplicate headers, formula prefixes and failed replacements', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'tandem-csv-'));
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-csv-'));
   const store = new Tracker(':memory:');
   t.after(() => {
     store.close();

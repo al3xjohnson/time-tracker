@@ -99,7 +99,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
     } catch {
       setPreview(null);
       setRemove(null);
-      setError('Could not reach Tandem. Reopen the app and check your backups.');
+      setError('Could not reach Clockstitch. Reopen the app and check your backups.');
     } finally {
       setBusy(false);
     }
@@ -125,8 +125,8 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
             <strong>{status.warning ? 'Check automatic backups' : 'Automatic backups are on'}</strong>
           </div>
           <p>
-            {latest ? 'Last automatic backup on ' + when(latest.created) + '. ' : ''}Tandem checks for changes
-            every 30 seconds and backs up running timers every hour.
+            {latest ? 'Last automatic backup on ' + when(latest.created) + '. ' : ''}Clockstitch checks for
+            changes every 30 seconds and backs up running timers every hour.
           </p>
           {status.warning && (
             <p className="danger" role="alert">
@@ -134,7 +134,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
             </p>
           )}
           <small>
-            Tandem keeps the latest 10 automatic backups plus one per day for 30 active days. Manual and
+            Clockstitch keeps the latest 10 automatic backups plus one per day for 30 active days. Manual and
             pre-restore copies stay until you remove them.
           </small>
         </div>
@@ -249,8 +249,8 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
             </span>
           </div>
           <p className="dialogcopy">
-            Tandem will save a safety copy, then replace your projects, time entries and preferences. Grok Bot
-            and MCP access will turn off.
+            Clockstitch will save a safety copy, then replace your projects, time entries and preferences.
+            Grok Bot and MCP access will turn off.
           </p>
           {active > 0 && (
             <p className="danger">

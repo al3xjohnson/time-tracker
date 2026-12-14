@@ -1,7 +1,7 @@
 // Renderer fixtures only. Production Electron IPC is exercised by desktop.mjs.
 const { app, BrowserWindow, ipcMain } = require('electron');
 const { resolve } = require('node:path');
-app.setPath('userData', process.env.TANDEM_DATA_DIR);
+app.setPath('userData', process.env.CLOCKSTITCH_DATA_DIR);
 app.commandLine.appendSwitch('lang', 'en-US');
 app.commandLine.appendSwitch('force-device-scale-factor', '1');
 const now = Number(process.env.FIXTURE_TIME);
@@ -43,7 +43,7 @@ const status = {
   warning: '',
 };
 ipcMain.handle('snapshot', () => state);
-ipcMain.handle('updates', () => ({ current: '0.4.0', stage: 'idle' }));
+ipcMain.handle('updates', () => ({ current: require('../package.json').version, stage: 'idle' }));
 // Reproduce the ordering seen on Windows. Hold the first acknowledgement
 // until the renderer sends its next action against the committed revision.
 let acknowledge;

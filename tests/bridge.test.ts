@@ -13,14 +13,14 @@ import { parseCommand, validAddress } from '../src/commands';
 
 test('CLI validates addresses and exact arguments before connecting', () => {
   const suffix = 'a'.repeat(36);
-  assert.ok(validAddress('/tmp/tandem-' + suffix + '.sock'));
-  assert.ok(validAddress('\\\\.\\pipe\\Tandem-' + suffix));
+  assert.ok(validAddress('/tmp/clockstitch-' + suffix + '.sock'));
+  assert.ok(validAddress('\\\\.\\pipe\\Clockstitch-' + suffix));
   for (const addr of [
     true,
     'a.sock',
     '/tmp/foo',
-    '/tmp/tandem-' + suffix + '.sock.extra',
-    '/tmp/tandem-' + suffix.slice(2) + '.sock',
+    '/tmp/clockstitch-' + suffix + '.sock.extra',
+    '/tmp/clockstitch-' + suffix.slice(2) + '.sock',
   ])
     assert.equal(validAddress(addr), false);
   assert.deepEqual(parseCommand(['create', 'Project A']), { op: 'create', name: 'Project A' });
@@ -45,7 +45,7 @@ test(
   'Local bridge rejects unauthorized, malformed, oversized and idle messages and aborts disconnected approval',
   { timeout: 16000 },
   async (t) => {
-    const dir = mkdtempSync(join(tmpdir(), 'tandem-socket-'));
+    const dir = mkdtempSync(join(tmpdir(), 'clockstitch-socket-'));
     const db = new Tracker(':memory:');
     db.apply({ kind: 'settings', key: 'connector', value: true });
     db.apply({ kind: 'settings', key: 'control', value: true });
@@ -102,7 +102,7 @@ test(
   },
 );
 test('Bridge reports an unavailable descriptor directory and cleans up', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'tandem-descriptor-'));
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-descriptor-'));
   const service = new Service(new Tracker(':memory:'), () => {});
   let report!: (e: Error) => void;
   const result = {

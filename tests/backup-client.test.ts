@@ -9,7 +9,7 @@ test(
   'Worker exit resolves every pending job and respawns on the next request',
   { timeout: 10000 },
   async (t) => {
-    const dir = mkdtempSync(join(tmpdir(), 'tandem-worker-'));
+    const dir = mkdtempSync(join(tmpdir(), 'clockstitch-worker-'));
     const file = join(dir, 'fixture.cjs');
     const client = new BackupClient(dir, file);
     t.after(async () => {

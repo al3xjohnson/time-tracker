@@ -1,4 +1,4 @@
-# Building and releasing Tandem
+# Building and releasing Clockstitch
 
 Node 24 and npm are used for development. From this directory run the following commands.
 
@@ -22,15 +22,15 @@ npm run installers
 
 This creates the ZIPs and both installers under `release/`. To reuse an existing build, run `npm run installers:windows` with the two Windows packages present or `npm run installers:mac` with the built app assets. The latter assembles a universal binary before signing.
 
-For local builds, the Windows script creates a one-time test key and discards it when the build finishes. The public certificate stays in the build verification directory. For a publisher build, set `TANDEM_WINDOWS_SIGNER` to an absolute path to a trusted signing program that signs its single file argument in place. Set `TANDEM_MAC_IDENTITY` to the appropriate Developer ID Application identity in the Mac keychain. These scripts do not submit any files to Apple. Distribution signing and notarization are separate from local verification. See [Electron's signing guide](https://www.electronjs.org/docs/latest/tutorial/code-signing).
+For local builds, the Windows script creates a one-time test key and discards it when the build finishes. The public certificate stays in the build verification directory. For a publisher build, set `CLOCKSTITCH_WINDOWS_SIGNER` to an absolute path to a trusted signing program that signs its single file argument in place. Set `CLOCKSTITCH_MAC_IDENTITY` to the appropriate Developer ID Application identity in the Mac keychain. These scripts do not submit any files to Apple. Distribution signing and notarization are separate from local verification. See [Electron's signing guide](https://www.electronjs.org/docs/latest/tutorial/code-signing).
 
 Run `node tests/windows-package.mjs <verification-directory>` with the directory printed after the Windows build. To test a Mac replacement, run `node tests/mac-upgrade.mjs <previous.app> <new.app>` with paths to two app bundles. Both tests use temporary directories.
 
-Check the [workflow runs](https://github.com/trytandem/tandem/actions/workflows/desktop.yml) for results on Windows x64 and ARM64, Apple silicon and Intel Macs. CI exercises a local MCP client. Live Grok Bot access needs separate verification. See the [test guide and measurements](TESTING.md).
+Check the [workflow runs](https://github.com/clockstitch/clockstitch/actions/workflows/desktop.yml) for results on Windows x64 and ARM64, Apple silicon and Intel Macs. CI exercises a local MCP client. Live Grok Bot access needs separate verification. See the [test guide and measurements](TESTING.md).
 
 ## Publish a tested update
 
-Increment the numeric app version and commit the package files. A push runs CI. To make that version available to users, run the following from the trusted publishing checkout at the successful main commit, using GitHub CLI with release access. Replace `RUN_ID` with the Actions run number from the end of its URL. Use the run within one day while the installer artifacts are available.
+Use a new numeric version greater than 0.4.0 and commit the package files. The withdrawn Tandem tag must never be reused. A push runs CI. To make that version available to users, run the following from the trusted publishing checkout at the successful main commit, using GitHub CLI with release access. Replace `RUN_ID` with the Actions run number from the end of its URL. Use the run within one day while the installer artifacts are available.
 
 ```sh
 npm run release:publish -- RUN_ID --publish
@@ -41,11 +41,13 @@ The publisher checks the run and commit, downloads the two CI artifacts into a n
 Keep the publisher's Ed25519 key at `.publisher/updates-private.pem` outside version control and save a secure offline copy. Only the public keys from `src/update-key.json` ship with the app. Losing the private key prevents existing installations from verifying new updates. The update signature is independent of Windows publisher trust and Apple notarization.
 
 
+The release includes Clockstitch installers and manifests plus byte-identical aliases under the original Tandem filenames. Version 0.4.0 uses those exact paths. Clockstitch uses its own feed. Keep the stable `tandem-update.json` discovery URL and both sets of checksums. Use the Clockstitch asset names for new download links when the first release is public.
+
 ## Signing and key rotation
 
 The macOS 15 ARM build verifies the tool bottles listed in [ci-tools.mjs](scripts/installers/ci-tools.mjs) before extraction. Update those hashes after reviewing upstream changes. Installer jobs are independent of the update signing key.
 
-An encrypted PKCS#8 Ed25519 PEM is supported. Supply its passphrase only to the publishing process using `TANDEM_PUBLISH_PASSPHRASE` from your local secret manager. Keep both outside the repository. Never include a passphrase in the shell command or logs. Preserve a verified recovery copy before changing keys.
+An encrypted PKCS#8 Ed25519 PEM is supported. Supply its passphrase only to the publishing process using `CLOCKSTITCH_PUBLISH_PASSPHRASE` from your local secret manager. Keep both outside the repository. Never include a passphrase in the shell command or logs. Preserve a verified recovery copy before changing keys.
 
 1. Add the successor public key to `publicKeys`. Ship that version using the old signer.
 2. Allow existing installations to receive the new key. Check that the successor verifies in a rehearsal with `--prepare`.

@@ -1,13 +1,14 @@
 // Invoke from the trusted publisher's checkout after a successful push build.
 import { execFileSync } from 'node:child_process';
 import { createHash, createPrivateKey, sign, verify } from 'node:crypto';
-import { createReadStream, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 // Keep the optional signing passphrase out of git and gh subprocesses.
-const passphrase = process.env.TANDEM_PUBLISH_PASSPHRASE;
+const passphrase = process.env.CLOCKSTITCH_PUBLISH_PASSPHRASE ?? process.env.TANDEM_PUBLISH_PASSPHRASE;
 delete process.env.TANDEM_PUBLISH_PASSPHRASE;
-const repo = 'trytandem/tandem';
+delete process.env.CLOCKSTITCH_PUBLISH_PASSPHRASE;
+const repo = 'clockstitch/clockstitch';
 const [id, flag, ...other] = process.argv.slice(2);
 if (!/^\d+$/.test(id) || other.length || !['--prepare', '--publish'].includes(flag)) {
   throw Error('Usage: npm run release:publish -- RUN_ID --prepare | --publish');
@@ -31,7 +32,7 @@ if (
   build.status !== 'completed' ||
   build.conclusion !== 'success'
 ) {
-  throw Error('Expected a passing Tandem desktop push run for this commit on main.');
+  throw Error('Expected a passing Clockstitch desktop push run for this commit on main.');
 }
 function checkTarget() {
   if (api('commits/main').sha !== head) throw Error('The checkout is no longer the head of main.');
@@ -58,8 +59,8 @@ async function artifact(name, file) {
   files.push(path, path + '.sha256');
   return digest;
 }
-const windows = await artifact('setup', 'Tandem-Setup.exe');
-const mac = await artifact('disk-image', 'Tandem.dmg');
+const windows = await artifact('setup', 'Clockstitch-Setup.exe');
+const mac = await artifact('disk-image', 'Clockstitch.dmg');
 const payload = JSON.stringify({ version, windows, mac });
 const signature = sign(null, Buffer.from(payload), key).toString('base64');
 if (!publicKeys.some((pub) => verify(null, Buffer.from(payload), pub, Buffer.from(signature, 'base64'))))
@@ -69,16 +70,31 @@ if (!publicKeys.some((pub) => verify(null, Buffer.from(payload), pub, Buffer.fro
 const issued = Date.now();
 const expires = issued + 90 * 86400000;
 const proof = sign(null, Buffer.from(JSON.stringify([payload, issued, expires])), key).toString('base64');
-const manifest = join(dir, 'tandem-update.json');
+const manifest = join(dir, 'clockstitch-update.json');
 writeFileSync(manifest, JSON.stringify({ payload, signature, issued, expires, proof }) + '\n', {
   flag: 'wx',
 });
+// v0.4.0 requests these names directly. Publish the exact same signed bytes.
+for (const [source, alias] of [
+  [manifest, 'tandem-update.json'],
+  [join(dir, 'Clockstitch-Setup.exe'), 'Tandem-Setup.exe'],
+  [join(dir, 'Clockstitch.dmg'), 'Tandem.dmg'],
+]) {
+  const target = join(dir, alias);
+  copyFileSync(source, target);
+  files.push(target);
+  if (source !== manifest) {
+    const hash = alias.endsWith('.exe') ? windows : mac;
+    writeFileSync(target + '.sha256', hash + '  ' + alias + '\n', { flag: 'wx' });
+    files.push(target + '.sha256');
+  }
+}
 console.log(payload);
 if (flag === '--publish') {
   checkTarget();
   const notes = [
-    'Download **Tandem-Setup.exe** for Windows x64 or ARM64. On Intel and Apple silicon Macs, open **Tandem.dmg** and drag Tandem into Applications.',
-    'SQLite, local backups and the local connector are included. Quit Tandem before replacing an older version. Your profile stays on this computer.',
+    'Download **Clockstitch-Setup.exe** for Windows x64 or ARM64. On Intel and Apple silicon Macs, open **Clockstitch.dmg** and drag Clockstitch into Applications.',
+    'SQLite, local backups and the local connector are included. Quit Clockstitch or Tandem before upgrading. The Tandem filenames are identical downloads for older clients. Your profile stays on this computer.',
     '**Test release.** Windows uses a self-signed test certificate. The Mac build is ad hoc signed and has no Apple notarization. Your operating system may warn or block installation.',
     '[Instructions](https://github.com/' +
       repo +
@@ -100,7 +116,7 @@ if (flag === '--publish') {
       '--target',
       head,
       '--title',
-      'Tandem ' + version,
+      'Clockstitch ' + version,
       '--notes',
       notes,
     ),

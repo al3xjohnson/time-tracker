@@ -12,12 +12,12 @@ const tool = (name) =>
   existsSync(resolve('.cache/tools/bin', name)) ? resolve('.cache/tools/bin', name) : name;
 if (!process.argv[2]) throw Error('Pass the verification directory printed by the Windows installer build.');
 const stage = resolve(process.argv[2]),
-  installer = resolve('release/Tandem-Setup.exe');
-const check = await mkdtemp(join(tmpdir(), 'tandem-setup-'));
+  installer = resolve('release/Clockstitch-Setup.exe');
+const check = await mkdtemp(join(tmpdir(), 'clockstitch-setup-'));
 const cert = join(stage, 'test-public.pem');
 const verify = (file) => {
   const output = execFileSync(
-    process.env.TANDEM_SIGNTOOL || tool('osslsigncode'),
+    process.env.CLOCKSTITCH_SIGNTOOL || tool('osslsigncode'),
     ['verify', '-ignore-crl', ...(existsSync(cert) ? ['-CAfile', cert] : []), '-in', file],
     { encoding: 'utf8' },
   );
@@ -32,7 +32,7 @@ try {
   verify(installer);
   execFileSync(process.env.SEVENZIP || tool('7zz'), ['x', '-y', '-o' + check, installer]);
   const staging = join(check, 'Staging');
-  const uninstaller = (await entries(staging)).filter((p) => p.endsWith('Uninstall Tandem.exe'));
+  const uninstaller = (await entries(staging)).filter((p) => p.endsWith('Uninstall Clockstitch.exe'));
   assert.equal(uninstaller.length, 1);
   const un = join(staging, uninstaller[0]);
   verify(un);
@@ -49,7 +49,7 @@ try {
       assert.doesNotMatch(f, /\.sqlite|\.pfx|\.pem|\.key/i);
       assert.equal(await digest(join(extracted, f)), await digest(join(reference, f)), f);
     }
-    const exe = join(extracted, 'Tandem.exe');
+    const exe = join(extracted, 'Clockstitch.exe');
     const fuses = await getCurrentFuseWire(exe);
     for (const key of [
       F.RunAsNode,

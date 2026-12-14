@@ -150,7 +150,7 @@ test('local day boundaries stay at midnight across both DST changes and weeks st
   }
 });
 test('restart preserves running timestamps, notes and opt-in preferences', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'tandem-store-'));
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-store-'));
   try {
     const path = join(dir, 'db.sqlite');
     const db = new Tracker(path, () => 10000);

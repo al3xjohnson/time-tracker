@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  mkdirSync,
   copyFileSync,
   mkdtempSync,
   readdirSync,
@@ -14,6 +15,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { recoverDatabase, isDamagedDatabase } from '../src/recovery';
 import { planImport } from '../src/transfers';
+import { profileDir, databasePath } from '../src/profile';
 import { Tracker } from '../src/store';
 import { Backups, expiredAutos, readBackup } from '../src/backups';
 import { Service } from '../src/service';
@@ -26,8 +28,8 @@ const restore = (svc: Service, b: Backups, token: string, resume: boolean) =>
 const startTime = Date.parse('2026-12-13T13:00:00Z');
 const hour = 3600000;
 function fixture(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'tandem-backup-'));
-  const file = join(dir, 'tandem.sqlite');
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-backup-'));
+  const file = join(dir, 'clockstitch.sqlite');
   let now = startTime;
   const clock = () => now;
   const store = new Tracker(file, clock);
@@ -272,7 +274,7 @@ test('startup recovery preserves damaged SQLite files and ignores other startup 
   const saved = b.create('auto');
   const backup = join(b.folder, saved.file);
   const destination = mkdtempSync(join(dir, 'fresh-'));
-  const live = join(destination, 'tandem.sqlite');
+  const live = join(destination, 'clockstitch.sqlite');
   writeFileSync(live, 'damaged data');
   assert.throws(() => new Tracker(live), isDamagedDatabase);
   assert.equal(isDamagedDatabase(Object.assign(Error('busy'), { errcode: 5 })), false);
@@ -295,7 +297,7 @@ test('startup recovery preserves damaged SQLite files and ignores other startup 
   const original = join(
     destination,
     readdirSync(destination).find((f) => f.startsWith('Recovery-'))!,
-    'tandem.sqlite',
+    'clockstitch.sqlite',
   );
   assert.equal(readFileSync(original, 'utf8'), 'damaged data');
   assert.equal(readFileSync(original + '-wal', 'utf8'), 'preserve wal');
@@ -318,7 +320,7 @@ test('a new installation can restore a copied backup, including its notes and ar
   act({ kind: 'archive', id: 1, archived: true });
   advance(5000);
   const destination = mkdtempSync(join(dir, 'second-computer-'));
-  const live = join(destination, 'tandem.sqlite');
+  const live = join(destination, 'clockstitch.sqlite');
   const file = join(destination, 'my backup.sqlite');
   copyFileSync(join(b.folder, b.create('manual').file), file);
   const store = new Tracker(live);
@@ -372,7 +374,7 @@ test('Refuse a newer schema without mutating it; recovery rolls back when a WAL 
   project('source');
   const backup = b.create('manual');
   const target = mkdtempSync(join(dir, 'target-'));
-  const file = join(target, 'tandem.sqlite');
+  const file = join(target, 'clockstitch.sqlite');
   writeFileSync(file, 'original');
   writeFileSync(file + '-wal', 'sidecar');
   assert.throws(
@@ -501,4 +503,49 @@ test('Deterministic action sequences always yield a restorable manual snapshot',
     }
     assert.deepEqual(readBackup(join(b.folder, b.create('manual').file)).data, store.snapshot());
   }
+});
+
+test('Clockstitch keeps Tandem profiles in place and new profiles independent', (t) => {
+  const { dir } = fixture(t);
+  const roaming = join(dir, 'Roaming'),
+    local = join(dir, 'Local');
+  const old = join(roaming, 'Tandem Time Tracker'),
+    legacyLocal = join(local, 'Tandem Time Tracker');
+  const fresh = join(local, 'Clockstitch Time Tracker');
+  assert.equal(profileDir(roaming, local), fresh);
+  assert.equal(databasePath(fresh), join(fresh, 'clockstitch.sqlite'));
+  assert.equal(profileDir(roaming, local, dir), dir);
+  mkdirSync(join(old, 'Backups'), { recursive: true });
+  assert.equal(profileDir(roaming, local), old);
+  writeFileSync(join(old, 'tandem.sqlite'), 'original');
+  assert.equal(profileDir(roaming), old);
+  assert.equal(databasePath(profileDir(roaming, local)), join(old, 'tandem.sqlite'));
+  mkdirSync(legacyLocal, { recursive: true });
+  writeFileSync(join(legacyLocal, 'tandem.sqlite'), 'local');
+  assert.equal(profileDir(roaming, local), legacyLocal);
+  mkdirSync(fresh, { recursive: true });
+  writeFileSync(join(fresh, 'clockstitch.sqlite'), 'new');
+  assert.equal(profileDir(roaming, local), fresh);
+  assert.equal(readFileSync(join(old, 'tandem.sqlite'), 'utf8'), 'original');
+});
+
+test('backup discovery accepts both brands without changing saved data', (t) => {
+  const { b, auto, project, advance, state } = fixture(t);
+  project('Existing timer', true);
+  assert.ok(auto());
+  const current = b.status().items[0].file;
+  assert.match(current, /^Clockstitch-/);
+  const legacy = current.replace(/^Clockstitch-/, 'Tandem-');
+  renameSync(join(b.folder, current), join(b.folder, legacy));
+  assert.deepEqual(
+    b.status().items.map((i) => i.file),
+    [legacy],
+  );
+  assert.equal(b.preview(join(b.folder, legacy), state()).projects, 1);
+  advance(hour + 1);
+  assert.ok(auto());
+  assert.deepEqual(
+    b.status().items.map((i) => i.file.split('-')[0]),
+    ['Clockstitch', 'Tandem'],
+  );
 });

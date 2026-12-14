@@ -46,13 +46,13 @@ test('committed timer updates match SQLite on parallel starts, switches and week
 
 for (const phase of ['timer', 'backup', 'restore']) {
   test('forced shutdown during ' + phase + ' preserves the last commit and usable backups', (t) => {
-    const dir = mkdtempSync(join(tmpdir(), 'tandem-crash-'));
+    const dir = mkdtempSync(join(tmpdir(), 'clockstitch-crash-'));
     const connections: Tracker[] = [];
     t.after(() => {
       for (const db of connections) db.close();
       rmSync(dir, { recursive: true, force: true, maxRetries: 4 });
     });
-    const file = join(dir, 'tandem.sqlite');
+    const file = join(dir, 'clockstitch.sqlite');
     const store = new Tracker(file);
     const b = new Backups(dir, store);
     store.apply(project);

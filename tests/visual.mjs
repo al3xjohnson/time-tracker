@@ -15,7 +15,7 @@ await mkdir(actual, { recursive: true });
 if (update) await mkdir(baselines, { recursive: true });
 const now = new Date(2026, 6, 15, 14, 32, 15).getTime();
 const home = await tempHome();
-const env = { ...process.env, TANDEM_DATA_DIR: home, FIXTURE_TIME: String(now) };
+const env = { ...process.env, CLOCKSTITCH_DATA_DIR: home, FIXTURE_TIME: String(now) };
 delete env.ELECTRON_RUN_AS_NODE;
 const failures = [];
 let app;

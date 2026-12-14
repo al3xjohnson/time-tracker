@@ -11,9 +11,9 @@ import { version } from '../runtime.mjs';
 if (process.platform !== 'darwin') throw Error('Build the disk image on macOS.');
 const root = resolve('.cache/installers/mac'),
   release = resolve('release');
-const app = join(root, 'Tandem-darwin-universal/Tandem.app'),
-  image = join(root, 'Tandem.dmg');
-const identity = process.env.TANDEM_MAC_IDENTITY;
+const app = join(root, 'Clockstitch-darwin-universal/Clockstitch.app'),
+  image = join(root, 'Clockstitch.dmg');
+const identity = process.env.CLOCKSTITCH_MAC_IDENTITY ?? process.env.TANDEM_MAC_IDENTITY;
 const run = (bin, ...args) => execFileSync(bin, args, { stdio: 'inherit' });
 const verify = (path) => run('codesign', '--verify', '--verbose=1', '--strict', '--deep', path);
 await mkdir(root, { recursive: true });
@@ -36,7 +36,7 @@ if (identity)
     preAutoEntitlements: false,
   });
 verify(app);
-run('lipo', join(app, 'Contents/MacOS/Tandem'), '-verify_arch', 'arm64', 'x86_64');
+run('lipo', join(app, 'Contents/MacOS/Clockstitch'), '-verify_arch', 'arm64', 'x86_64');
 if (process.argv.includes('--stage-only')) process.exit(0);
 const local = resolve('.cache/tools/pylib');
 execFileSync(process.env.PYTHON || 'python3', ['scripts/installers/disk-image.py', root], {
@@ -46,10 +46,10 @@ execFileSync(process.env.PYTHON || 'python3', ['scripts/installers/disk-image.py
 run('hdiutil', 'verify', '-quiet', image);
 run('codesign', '--force', '--sign', identity || '-', ...(identity ? ['--timestamp'] : []), image);
 run('codesign', '--verify', '--strict', image);
-await rename(image, join(release, 'Tandem.dmg'));
+await rename(image, join(release, 'Clockstitch.dmg'));
 await updateChecksums(release);
 console.log(
-  'Created release/Tandem.dmg',
+  'Created release/Clockstitch.dmg',
   identity ? 'with Developer ID' : 'with an ad hoc signature',
   '(no notarization submission).',
 );

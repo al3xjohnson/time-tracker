@@ -13,19 +13,19 @@ for (const target of targets.length ? targets : [process.platform + '-' + proces
   if (!['win32', 'darwin'].includes(platform) || !['arm64', 'x64'].includes(arch))
     throw Error('Unknown target ' + target);
   const dir = await bundleApp(platform, arch, out);
-  const name = `Tandem-${mac ? 'macOS' : 'Windows'}-${arch}`;
+  const name = `Clockstitch-${mac ? 'macOS' : 'Windows'}-${arch}`;
   const path = join(out, name + '.zip'),
     tmp = join(out, name + '.tmp.zip');
   await rm(tmp, { force: true });
   if (mac) {
-    const bundle = join(dir, 'Tandem.app');
+    const bundle = join(dir, 'Clockstitch.app');
     execFileSync('codesign', ['--force', '--deep', '--sign', '-', bundle]);
     execFileSync('codesign', ['--verify', '--deep', '--strict', bundle]);
     execFileSync('ditto', ['-c', '-k', '--keepParent', bundle, tmp]);
   } else if (process.platform === 'win32') {
     execFileSync('tar.exe', ['-a', '-c', '-f', tmp, '-C', dir, '.']);
   } else {
-    execFileSync('zip', ['-q', '-r', '-1', tmp, 'Tandem-' + target], { cwd: out });
+    execFileSync('zip', ['-q', '-r', '-1', tmp, 'Clockstitch-' + target], { cwd: out });
   }
   await rename(tmp, path);
   const hash = await digest(path);

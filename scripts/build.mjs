@@ -55,28 +55,33 @@ for (const folder of packages) {
 await writeFile('build/NOTICES.txt', notices);
 await writeFile(
   'build/package.json',
-  JSON.stringify({ name: 'tandem', productName: 'Tandem', version: release.version, main: 'main.cjs' }),
+  JSON.stringify({
+    name: 'clockstitch',
+    productName: 'Clockstitch',
+    version: release.version,
+    main: 'main.cjs',
+  }),
 );
 await copyFile('assets/mark.svg', 'build/mark.svg');
 await icons();
 await writeFile(
-  'build/tandem',
+  'build/clockstitch',
   `#!/bin/sh
 set -eu
 here=$(CDPATH= cd -P "$(dirname "$0")" && pwd)
-binary="$here/../MacOS/Tandem"
+binary="$here/../MacOS/Clockstitch"
 if [ ! -x "$binary" ]; then binary="$here/../node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"; fi
 ELECTRON_RUN_AS_NODE=1 exec "$binary" "$here/connector.cjs" "$@"
 `,
   { mode: 0o755 },
 );
 await writeFile(
-  'build/tandem.cmd',
+  'build/clockstitch.cmd',
   [
     '@echo off',
     'setlocal',
     'set "ELECTRON_RUN_AS_NODE=1"',
-    'set "binary=%~dp0..\\Tandem.exe"',
+    'set "binary=%~dp0..\\Clockstitch.exe"',
     'if not exist "%binary%" set "binary=%~dp0..\\node_modules\\electron\\dist\\electron.exe"',
     '"%binary%" "%~dp0connector.cjs" %*',
     'exit /b %errorlevel%',

@@ -1,8 +1,8 @@
-# Tandem · Desktop time tracker
+# Clockstitch · Desktop time tracker
 
 **Use the project list as home, the tray for quick changes, and the timeline to review a day.** Each solves a different part of the same job. If only one view ships first, choose the list. A project stays in the same spot after you start it, and starting another project always asks whether to switch or keep both running.
 
-[Archived design export](docs/design/Tandem.html) shows earlier concepts and can load external scripts. The installed app runs bundled assets. Its top tabs lead to Timers, Time entries, Projects, Reports and Settings. The three concepts share one sample week. The arrows below the window switch designs. Changes to projects and time entries last until reload.
+[Archived design export](docs/design/Clockstitch.html) shows earlier concepts and can load external scripts. The installed app runs bundled assets. Its top tabs lead to Timers, Time entries, Projects, Reports and Settings. The three concepts share one sample week. The arrows below the window switch designs. Changes to projects and time entries last until reload.
 
 ## Project list
 
@@ -16,7 +16,7 @@ Keep the main window predictable. Pin the three projects you use most. Leave not
 
 ![Compact Windows tray panel with an active timer count](previews/quick-tray.png)
 
-The Windows tray icon carries the active count. One click opens the short list and another starts or stops a project. Use the chevron to put it away and the Tandem icon to reopen it. The tradeoff is space for long names, notes and edits.
+The Windows tray icon carries the active count. One click opens the short list and another starts or stops a project. Use the chevron to put it away and the Clockstitch icon to reopen it. The tradeoff is space for long names, notes and edits.
 
 Switch **Settings → Desktop preview → macOS**, then open **Timers** in Quick tray or **Mini timer** in Project list. The panel moves under the menu bar. Keep names, order and controls identical on both platforms.
 

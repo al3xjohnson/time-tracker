@@ -15,7 +15,7 @@ try {
   await click(first.main, 'Create project');
   await first.main.getByRole('button', { name: 'Stop Recovery' }).waitFor();
   const initial = await getState(first.main);
-  const saved = await first.main.evaluate(() => window.tandem.backup({ kind: 'create' }));
+  const saved = await first.main.evaluate(() => window.clockstitch.backup({ kind: 'create' }));
   const file = saved.status.items.find((i) => i.kind === 'manual').file;
   const path = join(home, 'Backups', file);
   const bytes = await readFile(path);

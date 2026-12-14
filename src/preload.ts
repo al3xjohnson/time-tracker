@@ -28,4 +28,4 @@ const api: Bridge = {
   quit: () => ipcRenderer.send('quit'),
   copy: (key) => ipcRenderer.invoke('copy', key),
 };
-contextBridge.exposeInMainWorld('tandem', api);
+contextBridge.exposeInMainWorld('clockstitch', api);

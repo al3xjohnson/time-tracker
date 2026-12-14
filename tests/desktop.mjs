@@ -9,8 +9,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import assert from 'node:assert/strict';
 
-const home = await mkdtemp(join(tmpdir(), 'tandem-desktop-'));
-const env = { ...process.env, TANDEM_DATA_DIR: home, TANDEM_NO_UPDATE_CHECK: '1' };
+const home = await mkdtemp(join(tmpdir(), 'clockstitch-desktop-'));
+const env = { ...process.env, CLOCKSTITCH_DATA_DIR: home, CLOCKSTITCH_NO_UPDATE_CHECK: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
 const executablePath = process.argv[2] ? resolve(process.argv[2]) : undefined;
 const launch = () =>
@@ -68,7 +68,7 @@ const snap = async (name, w = page) => {
 const button = (name, w = page) => w.getByRole('button', { name, exact: true });
 const click = (name, w = page) => button(name, w).click();
 const wait = (name, w = page) => w.getByText(name, { exact: true }).first().waitFor();
-const data = () => page.evaluate(() => window.tandem.get());
+const data = () => page.evaluate(() => window.clockstitch.get());
 async function checkTimerLayout(view) {
   const buttons = await view.locator('button.action').evaluateAll((nodes) =>
     nodes.map((node) => {
@@ -187,7 +187,7 @@ try {
   await wait('Admin');
   // Seed elapsed sessions through the same store API as the entry editor.
   await page.evaluate(async () => {
-    const state = await window.tandem.get();
+    const state = await window.clockstitch.get();
     const base = Math.min(...state.entries.map((e) => e.start));
     const unit = Math.max(1, Math.min(60000, Math.floor((base - new Date(base).setHours(0, 0, 0, 0)) / 248)));
     for (const [projectId, offset, minutes] of [
@@ -198,8 +198,8 @@ try {
       [1, 68, 43],
     ]) {
       const start = base - offset * unit;
-      const before = await window.tandem.get();
-      const result = await window.tandem.dispatch(before.revision, {
+      const before = await window.clockstitch.get();
+      const result = await window.clockstitch.dispatch(before.revision, {
         kind: 'save',
         projectId,
         start,
@@ -328,8 +328,8 @@ try {
   console.log('Main, shortcuts, creation, tray, timeline, time entries and reports OK');
   await click('Settings');
   await click('Integrations');
-  const setup = await page.evaluate(() => window.tandem.setup());
-  const config = JSON.parse(setup.mcp).mcpServers.tandem;
+  const setup = await page.evaluate(() => window.clockstitch.setup());
+  const config = JSON.parse(setup.mcp).mcpServers.clockstitch;
   const helper = async (...args) => {
     const result = await promisify(execFile)(config.command, [config.args[0], ...args], {
       env: { ...env, ...config.env },
@@ -346,13 +346,13 @@ try {
   const status = await helper('status');
   assert.equal(status.running.length, 2);
   if (process.platform === 'darwin') {
-    const cli = join(config.args[0], '..', 'tandem');
+    const cli = join(config.args[0], '..', 'clockstitch');
     assert.equal(
       JSON.parse((await promisify(execFile)(cli, ['projects'], { env })).stdout).projects.length,
       5,
     );
   }
-  client = new Client({ name: 'tandem-desktop-test', version: '1.0.0' });
+  client = new Client({ name: 'clockstitch-desktop-test', version: '1.0.0' });
   const transport = new StdioClientTransport({ ...config, env: { ...env, ...config.env }, stderr: 'pipe' });
   await client.connect(transport);
   assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), [
@@ -378,7 +378,7 @@ try {
   await click('New project');
   await page.getByLabel('Project name').fill('Unsaved project');
   if (process.platform === 'win32') {
-    const cli = join(config.args[0], '..', 'tandem.cmd');
+    const cli = join(config.args[0], '..', 'clockstitch.cmd');
     const invoke = (args) =>
       promisify(execFile)(
         process.env.ComSpec || 'cmd.exe',
@@ -429,7 +429,7 @@ try {
   await app.close();
   app = null;
   await open();
-  assert.equal((await page.evaluate(() => window.tandem.setup())).theme, 'dark');
+  assert.equal((await page.evaluate(() => window.clockstitch.setup())).theme, 'dark');
   await click('Settings');
   await page.getByRole('button', { name: 'Dark', pressed: true }).waitFor();
   await click('Timers');
@@ -566,7 +566,7 @@ try {
   await click('Manage backups');
   await wait('Automatic backups are on');
   const backupItems = async () =>
-    page.evaluate(async () => (await window.tandem.backup({ kind: 'list' })).status.items);
+    page.evaluate(async () => (await window.clockstitch.backup({ kind: 'list' })).status.items);
   assert.ok((await backupItems()).some((item) => item.kind === 'auto'));
   await click('Back up now');
   await wait('Backup saved on this computer.');
@@ -691,7 +691,7 @@ try {
   await page.getByRole('switch', { name: 'Local access' }).click();
   await page.getByRole('switch', { name: 'Allow requests' }).click();
   await waitForState((s) => s.settings.control, true);
-  client = new Client({ name: 'tandem-transfer-test', version: '1.0.0' });
+  client = new Client({ name: 'clockstitch-transfer-test', version: '1.0.0' });
   await client.connect(
     new StdioClientTransport({ ...config, env: { ...env, ...config.env }, stderr: 'pipe' }),
   );
@@ -767,7 +767,7 @@ try {
   await page.getByText(/Could not verify the latest version/).waitFor();
   console.log('MCP and desktop project creation, live UI, CSV merge, export and invalid update rejection OK');
   const exited = app.waitForEvent('close', { timeout: 10000 });
-  await click('Quit Tandem');
+  await click('Quit Clockstitch');
   await exited;
   app = undefined;
   assert.deepEqual(errors, []);

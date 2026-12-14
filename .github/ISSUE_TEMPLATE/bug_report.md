@@ -1,13 +1,13 @@
 ---
 name: Bug report
-about: Report a problem with Tandem
+about: Report a problem with Clockstitch
 ---
 
 For security issues, use private reporting under Security.
 
 ## Environment
 
-Include Tandem version, OS, processor, time zone and appearance setting.
+Include Clockstitch version, OS, processor, time zone and appearance setting.
 
 ## Steps with sample data
 
