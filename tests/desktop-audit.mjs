@@ -194,7 +194,10 @@ try {
   await p.keyboard.press('Escape');
   await click(await showMini(), 'Projects');
   await p.getByTitle('Pin Studio').click();
-  await p.getByTitle('Unpin Studio').click();
+  const unpin = p.getByTitle('Unpin Studio');
+  await unpin.waitFor();
+  assert.equal(await p.locator('.project .name').filter({ hasText: 'Studio' }).innerText(), 'Studio');
+  await unpin.click();
   await p.getByTitle('Edit Studio', { exact: true }).last().click();
   await go('Cancel');
   await go('Archived');
