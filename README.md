@@ -60,6 +60,8 @@ Choose **Add time**, select a project and type hours, for example `1.5`. Review 
 
 **Time entries → List** contains your history. Click an entry to edit hours and minutes, or select **Adjust times** for exact timestamps. **Timeline** shows overlaps by project. Select a block to edit it. A numbered block lets you pick between closely spaced entries.
 
+After deleting a finished entry from an active project, choose **Undo** near the top of **Time entries** to restore it. Undo stays available until you dismiss it, the data changes, or you quit Clockstitch.
+
 ![Timeline with one row per project](screenshots/day.png)
 
 ### 4. Review totals

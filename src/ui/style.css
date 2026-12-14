@@ -97,7 +97,6 @@
   }
   h1,
   h2,
-  h3,
   p,
   b,
   strong {
@@ -106,8 +105,7 @@
     margin: 0;
   }
   h1,
-  h2,
-  h3 {
+  h2 {
     font-family: var(--display);
     font-weight: 620;
     line-height: 1.24;
@@ -119,7 +117,8 @@
   h2 {
     font-size: 19px;
   }
-  h3 {
+  .blank h2,
+  .try h2 {
     font-size: 15px;
     letter-spacing: -0.025em;
   }
@@ -570,7 +569,7 @@
     width: 28px;
     height: 28px;
   }
-  .blank h3 {
+  .blank h2 {
     color: var(--ink);
   }
   .reporthead {
@@ -752,6 +751,9 @@
     padding: 0 11px;
     font-size: 14px;
     font-weight: 580;
+  }
+  .swatch span {
+    display: none;
   }
   .panel input[type='radio'] {
     appearance: none;
@@ -1564,6 +1566,11 @@ select {
   }
   .datelabel:focus-within {
     outline: 2px solid var(--brand);
+    padding: 0;
+    flex: none;
+  }
+  .datelabel:focus-within span {
+    display: none;
   }
   .datelabel input {
     position: absolute;
@@ -1662,7 +1669,7 @@ select {
     background: var(--panel);
     user-select: text;
   }
-  .try h3:not(:first-child) {
+  .try h2:not(:first-child) {
     margin-top: 8px;
   }
   .panel:not([open]) {
@@ -1775,6 +1782,14 @@ select {
   }
   .reporthead strong {
     font-size: 29px;
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 #root .tray {
@@ -1951,15 +1966,50 @@ select {
 }
 @media (forced-colors: active) {
   #root .td {
-    :is([aria-pressed='true'], [aria-current='page'], .toggle:checked, input:checked + span, .block, .slice) {
+    .panel .swatch {
+      display: flex;
+      align-items: center;
+    }
+    .swatch span {
+      display: inline;
+    }
+    .panel input[type='radio'] {
+      appearance: auto;
+      box-shadow: none;
+      width: 16px;
+      height: 16px;
+    }
+    .toggle {
+      border: 2px solid CanvasText;
+    }
+    /* Keep the selected state visible underneath the keyboard focus outline. */
+    :is(button[aria-pressed='true'], button[aria-current='page']) {
+      border: 2px solid Highlight;
+    }
+    .toggle:checked {
+      border-color: Highlight;
+    }
+    :is(.block, .slice) {
       outline: 2px solid Highlight;
       outline-offset: -2px;
     }
+    :is(button, .toggle, .runinfo):focus-visible {
+      outline: 2px dashed CanvasText;
+      outline-offset: 2px;
+    }
+    .navitem:focus-visible {
+      outline-offset: -4px;
+    }
     .toggle::before {
+      top: 1px;
+      left: 1px;
       background: CanvasText;
     }
     .toggle:checked::before {
       background: Highlight;
+    }
+    .undo-notice {
+      border: 1px solid CanvasText;
     }
     .slice,
     .block {
@@ -2013,6 +2063,8 @@ select {
     outline: none;
   }
   .datelabel:focus-within input {
+    position: static;
+    width: max-content;
     opacity: 1;
     background: var(--paper);
     color: var(--ink);
@@ -2028,11 +2080,15 @@ select {
   }
 }
 
-#root .td .toast button {
-  pointer-events: auto;
-  color: inherit;
-  text-decoration: underline;
-  padding: 5px;
+#root .td .undo-notice {
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 6px 12px;
+  background: var(--panel);
+  border-radius: var(--curve);
+  span {
+    margin-right: auto;
+  }
 }
 @container stage (max-width: 590px) {
   #root .td.list {

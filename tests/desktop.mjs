@@ -132,7 +132,12 @@ try {
     'Reports',
     'Settings',
   ]);
-  assert.equal(await sidebar.locator('[aria-current="page"]').getAttribute('aria-label'), 'Timers');
+  const currentPage = async (name) => {
+    const button = sidebar.getByRole('button', { name, exact: true });
+    assert.equal(await sidebar.locator('[aria-current="page"]').count(), 1);
+    assert.equal(await button.getAttribute('aria-current'), 'page');
+  };
+  await currentPage('Timers');
   assert.equal(await sidebar.getByRole('group', { name: 'Appearance' }).count(), 0);
   await click('Settings');
   const appearance = page.getByRole('group', { name: 'Appearance' });
@@ -261,7 +266,7 @@ try {
   await click('Run both');
   await count(2);
   await snap('day');
-  assert.equal(await sidebar.locator('[aria-current="page"]').getAttribute('aria-label'), 'Time entries');
+  await currentPage('Time entries');
   await click('List');
   await page.getByTitle('Edit Admin time entry').first().click();
   await page.getByLabel('Note (optional)').fill('Private details');
@@ -702,7 +707,8 @@ try {
     window.backupNavigation = [];
     const onClick = (event) => {
       const target = event.target.closest('.navitem');
-      if (target) window.backupNavigation.push('navigation click ' + target.getAttribute('aria-label'));
+      if (target)
+        window.backupNavigation.push('navigation click ' + target.querySelector('span')?.textContent);
     };
     document.addEventListener('click', onClick, true);
     const off = window.clockstitch.onShow((page) => window.backupNavigation.push('show ' + page));

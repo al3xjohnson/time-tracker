@@ -65,7 +65,7 @@ function Navigation({ ui }: { ui: UI }) {
       <button
         key={page}
         title={description ? label + ' · ' + description : label}
-        aria-label={label}
+        aria-label={page === 'settings' ? label : undefined}
         aria-description={description || undefined}
         aria-current={selected ? 'page' : undefined}
         className={'navitem' + (selected ? ' chosen' : '')}
@@ -73,9 +73,13 @@ function Navigation({ ui }: { ui: UI }) {
       >
         {page === 'settings' && backupWarning ? <TriangleAlert className="danger" /> : <Icon />}
         <span>{label}</span>
-        {page === 'timers' && count > 0 && <b className="badge active-count">{count}</b>}
+        {page === 'timers' && count > 0 && (
+          <b className="badge active-count" aria-hidden="true">
+            {count}
+          </b>
+        )}
         {page === 'settings' && ui.update?.latest && (
-          <b className="badge update-badge" title="Update available">
+          <b className="badge update-badge" aria-hidden="true" title="Update available">
             ↑
           </b>
         )}
@@ -174,7 +178,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   );
   const [error, setError] = useState('');
   const [message, notify] = useState('');
-  const [undo, setUndo] = useState<{ entry: Entry; revision: number }>();
+  const [undo, setUndo] = useState<{ entry: Entry; revision: number; count: number }>();
   const stopping = useRef<number | null>(null);
   const submitting = useRef<number | null>(null);
   useEffect(() => {
@@ -213,13 +217,14 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     setError('');
   }, [state.revision, selected]);
   useEffect(() => {
-    if (!message) {
-      setUndo(undefined);
-      return;
-    }
-    const t = setTimeout(() => notify(''), undo ? 10000 : 3600);
+    // The delete acknowledgement and its committed revision can arrive in either order.
+    if (undo && revision > undo.revision) setUndo(undefined);
+  }, [revision, undo]);
+  useEffect(() => {
+    if (!message) return;
+    const t = setTimeout(() => notify(''), 3600);
     return () => clearTimeout(t);
-  }, [message, undo]);
+  }, [message]);
   useEffect(() => {
     const off = api.onShow((view) => {
       if (document.querySelector('dialog[open]')) return;
@@ -310,9 +315,10 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           entry.end !== null &&
           entry.end > entry.start &&
           !displayed.projects.find((p) => p.id === entry.projectId)?.archived
-        )
-          setUndo({ entry, revision: revision + 1 });
-        notify('Time entry deleted');
+        ) {
+          const count = undo?.revision === revision ? undo.count + 1 : 1;
+          setUndo({ entry, revision: revision + 1, count });
+        } else notify('Time entry deleted');
       }
       if (a.kind === 'answer') {
         const messages = {
@@ -362,6 +368,17 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     weekly,
     setWeekly,
     state: displayed,
+    undo:
+      undo?.revision === revision
+        ? {
+            count: undo.count,
+            restore: () => {
+              const { projectId, start, end, note } = undo.entry;
+              void send({ kind: 'save', projectId, start, end, note }, undo.revision);
+            },
+            dismiss: () => setUndo(undefined),
+          }
+        : undefined,
     historyStatus:
       !needsHistory || (currentHistory && !selected?.failed)
         ? undefined
@@ -449,17 +466,6 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         {message && (
           <div className="toast">
             <span>{message}</span>
-            {message === 'Time entry deleted' && undo?.revision === revision && (
-              <button
-                onClick={() => {
-                  const { projectId, start, end, note } = undo.entry;
-                  void send({ kind: 'save', projectId, start, end, note }, undo.revision);
-                  setUndo(undefined);
-                }}
-              >
-                Undo
-              </button>
-            )}
           </div>
         )}
       </div>
