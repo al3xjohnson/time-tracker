@@ -51,6 +51,8 @@ Run `npm run build` followed by `npm run test:performance` to measure a local bu
 | Slowest timer update | Under 250 ms |
 | Load a day from older history | Under 500 ms |
 
+The older-day measurement starts at the date input event and ends when the requested entry is visible in the renderer. It includes the history request, SQLite read and React update. The log also reports the elapsed time including Playwright, whose visibility checks can be spaced 500 ms apart. The older day is measured once.
+
 Both timer limits apply with and without a backup. If a series exceeds either limit, the test logs the result and repeats the series up to twice. It reports startup time separately. Compare runs on the same hardware under similar load.
 
 ## Release test results

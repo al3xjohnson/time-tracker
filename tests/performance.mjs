@@ -106,11 +106,41 @@ try {
     String(t.getMonth() + 1).padStart(2, '0'),
     String(t.getDate()).padStart(2, '0'),
   ].join('-');
+  // Playwright can wait 500 ms between visibility checks. Measure the app's
+  // input-to-render time in the renderer, as we do for start/stop clicks.
+  const picker = page.locator('input[type=date]');
+  const note = 'History 5000';
+  const entry = page.getByText(note, { exact: true });
+  await picker.evaluate((input, note) => {
+    input.addEventListener(
+      'input',
+      (event) => {
+        const observer = new MutationObserver(() => {
+          const row = [...document.querySelectorAll('main .entry small')].find(
+            (el) => el.textContent === note,
+          );
+          if (!row?.checkVisibility({ visibilityProperty: true }) || !row.offsetHeight) return;
+          observer.disconnect();
+          performance.measure('historical-day', { start: event.timeStamp });
+        });
+        observer.observe(document.querySelector('main'), {
+          childList: true,
+          subtree: true,
+          characterData: true,
+        });
+      },
+      { once: true, capture: true },
+    );
+  }, note);
   const before = performance.now();
-  await page.locator('input[type=date]').fill(date);
-  await page.getByText('History 5000', { exact: true }).waitFor({ timeout: 3000 });
-  const past = performance.now() - before;
-  console.log('Load historical day (ms)', Math.round(past));
+  await picker.fill(date);
+  await entry.waitFor({ timeout: 3000 });
+  const wall = performance.now() - before;
+  const past = await page.evaluate(
+    () => performance.getEntriesByName('historical-day', 'measure')[0]?.duration,
+  );
+  assert.ok(Number.isFinite(past), 'Missing renderer timing for the historical entry');
+  console.log('Load historical day (ms)', Math.round(past), 'including Playwright (ms)', Math.round(wall));
   if (process.env.GITHUB_STEP_SUMMARY) {
     await appendFile(
       process.env.GITHUB_STEP_SUMMARY,
@@ -124,7 +154,7 @@ try {
         `| Normal | ${results.clickMedianMs} ms | ${results.clickP95Ms} ms | ${results.clickMaxMs} ms | ${attempts.Normal} |`,
         `| With backup requested | ${percentile(during, 0.5)} ms | ${percentile(during, 0.95)} ms | ${percentile(during, 1)} ms | ${attempts['With backup requested']} |`,
         '',
-        `Launch to first Start button took ${startup} ms with ${rows} rows loaded. Opening an older day took ${Math.round(past)} ms.`,
+        `Launch to first Start button took ${startup} ms with ${rows} rows loaded. Opening an older day took ${Math.round(past)} ms in the renderer (${Math.round(wall)} ms including Playwright).`,
         '',
         'Limits are under 100 ms at the 95th percentile, under 250 ms per click, fewer than 1,000 startup rows and under 500 ms for an older day. A series over the click limits is measured again, up to three times.',
         '',
@@ -137,7 +167,7 @@ try {
   assert.ok(percentile(during, 0.95) < 100, 'Backup delayed start/stop');
   assert.ok(percentile(during, 1) < 250, 'Backup stalled a timer action');
   assert.ok(past < 500, 'Loading a day took over 500 ms');
-  await page.getByText('History 5000', { exact: true }).click();
+  await entry.click();
   await page.getByLabel('Note (optional)').fill('Edited older entry');
   await click(page, 'Save');
   await page.getByText('Edited older entry', { exact: true }).waitFor({ timeout: 3000 });
