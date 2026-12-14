@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkBuild, isNewVersion } from '../scripts/release-policy.mjs';
+import { checkBuild, isNewVersion, latestBuildId } from '../scripts/release-policy.mjs';
 
 test('only the completed desktop push for the tested main commit can publish', () => {
   const run = {
+    id: 789,
     head_sha: 'tested',
     event: 'push',
     head_branch: 'main',
@@ -12,6 +13,9 @@ test('only the completed desktop push for the tested main commit can publish', (
     conclusion: 'success',
   };
   checkBuild(run, 'tested');
+  assert.equal(latestBuildId([run], 'tested'), '789');
+  assert.throws(() => latestBuildId([], 'tested'), /No desktop push/);
+  assert.throws(() => latestBuildId([{ ...run, id: '789\\nversion=bad' }], 'tested'), /No desktop push/);
   for (const change of [
     { head_sha: 'old' },
     { event: 'pull_request' },
@@ -23,6 +27,8 @@ test('only the completed desktop push for the tested main commit can publish', (
     { conclusion: 'cancelled' },
   ]) {
     assert.throws(() => checkBuild({ ...run, ...change }, 'tested'), /desktop push/);
+    // A manual run must never fall back to an older success.
+    assert.throws(() => latestBuildId([{ ...run, ...change }, run], 'tested'), /desktop push/);
   }
 });
 
