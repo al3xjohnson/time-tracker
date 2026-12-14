@@ -30,7 +30,7 @@ jobs:
         run: |
           version=1.7.12
           archive="actionlint_${version}_linux_amd64.tar.gz"
-          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}" -o "/tmp/${archive}"
+          curl -fsSL --retry 3 --retry-all-errors "https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}" -o "/tmp/${archive}"
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/${archive}" | sha256sum -c -
           tar -xzf "/tmp/${archive}" -C /tmp actionlint
           /tmp/actionlint
@@ -175,7 +175,7 @@ jobs:
       matrix:
         os: [windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -193,7 +193,8 @@ jobs:
       - name: Run Setup, check shortcuts, replace, uninstall and reinstall
         id: install
         shell: pwsh
-        timeout-minutes: 6
+        # Windows ARM has taken 5m59s for a passing run.
+        timeout-minutes: 12
         run: |
           $token = [guid]::NewGuid().ToString('N')
           $env:CLOCKSTITCH_LIFECYCLE_TOKEN = $token
@@ -220,7 +221,7 @@ jobs:
       - name: Uninstall and verify local data retention
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         shell: pwsh
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: node tests/windows-lifecycle.mjs --uninstall-only
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
@@ -238,7 +239,8 @@ jobs:
       matrix:
         os: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Node setup alone has taken over 11 minutes on Intel Mac runners.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

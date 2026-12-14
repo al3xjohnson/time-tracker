@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { tempHome, clean, click, getState } from './desktop-fixture.mjs';
+import { tempHome, clean, click, getState, actionTimeout } from './desktop-fixture.mjs';
 
 const home = await tempHome();
 let app;
@@ -42,7 +42,7 @@ try {
   delete env.ELECTRON_RUN_AS_NODE;
   app = await electron.launch({ env, args: [dir] });
   const p = await app.firstWindow();
-  p.setDefaultTimeout(5500);
+  p.setDefaultTimeout(actionTimeout);
   await p.locator('.td').waitFor();
   assert.equal(app.windows().length, 1);
   assert.equal(p.url(), 'app://clockstitch/index.html#main');
@@ -137,10 +137,10 @@ try {
   await go('Close');
   const showMini = async () => {
     await p.evaluate(() => window.clockstitch.show('tray'));
-    if (app.windows().length < 2) await app.waitForEvent('window', { timeout: 5000 });
+    if (app.windows().length < 2) await app.waitForEvent('window', { timeout: actionTimeout });
     const mini = app.windows().find((w) => w !== p);
     await mini.waitForFunction(() => !document.hidden && document.querySelector('.quickrows'), undefined, {
-      timeout: 5000,
+      timeout: actionTimeout,
     });
     await app.evaluate(() => globalThis.firstPaint);
     return mini;
@@ -150,7 +150,7 @@ try {
     app.on('browser-window-created', (_, w) => {
       w.prependOnceListener('ready-to-show', () => globalThis.miniEvents.push('ready'));
       globalThis.firstPaint = new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(Error('Mini window never became visible')), 5000);
+        const timer = setTimeout(() => reject(Error('Mini window never became visible')), 15000);
         w.once('show', () => {
           clearTimeout(timer);
           globalThis.miniEvents.push('show');

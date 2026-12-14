@@ -47,16 +47,15 @@ const keyExists = () => shell("Test-Path -LiteralPath '" + registry + "'") === '
 const run = (file, args) => execFileSync(file, args, { timeout: 120000, stdio: 'inherit' });
 async function remove() {
   run(uninstall, ['/S']);
-  // NSIS may hand off to its temporary uninstaller.
-  for (
-    let i = 0;
-    i < 100 &&
-    (existsSync(exe) || existsSync(uninstall) || keyExists() || shortcuts.some((p) => existsSync(p)));
-    i++
-  )
-    await wait(100);
-  assert.ok(!existsSync(exe) && !existsSync(uninstall) && !keyExists());
-  for (const path of shortcuts) assert.ok(!existsSync(path));
+  // NSIS hands off to its temporary uninstaller, which can still be deleting
+  // files for well over ten seconds on a busy Windows ARM runner.
+  const left = () => [
+    ...[exe, uninstall, ...shortcuts].filter((p) => existsSync(p)),
+    ...(keyExists() ? [registry] : []),
+  ];
+  const deadline = Date.now() + 60000;
+  while (left().length && Date.now() < deadline) await wait(250);
+  assert.deepEqual(left(), [], 'Uninstall left files, shortcuts or registration behind');
 }
 async function verifyData(copies) {
   assert.ok(existsSync(join(home, 'clockstitch.sqlite')));
