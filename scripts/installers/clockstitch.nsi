@@ -23,7 +23,7 @@ VIAddVersionKey "LegalCopyright" "Clockstitch contributors"
 !include "x64.nsh"
 !include "WordFunc.nsh"
 !include "payload.nsh"
-!define REMOVE_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\TandemTimeTracker"
+!define REMOVE_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClockstitchTimeTracker"
 !define MUI_ICON "mark.ico"
 !define MUI_UNICON "mark.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "wizard.bmp"
@@ -47,20 +47,14 @@ VIAddVersionKey "LegalCopyright" "Clockstitch contributors"
 Var Arch
 Var Mutex
 !macro InstallPath
-  ; Use only the two fixed per-user destinations. A marked Tandem install
-  ; must be replaced in place, including an interrupted previous upgrade.
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Clockstitch Time Tracker"
-  ${If} ${FileExists} "$LOCALAPPDATA\Programs\Tandem Time Tracker\App\tandem-install.id"
-  ${OrIf} ${FileExists} "$LOCALAPPDATA\Programs\Tandem Time Tracker\Previous\tandem-install.id"
-    StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Tandem Time Tracker"
-  ${EndIf}
 !macroend
 
 !macro Init
   SetShellVarContext current
   SetRegView 64
   !insertmacro InstallPath
-  System::Call 'kernel32::CreateMutexW(p0,i0,w"Local\TandemTimeTrackerSetup")p.r0 ?e'
+  System::Call 'kernel32::CreateMutexW(p0,i0,w"Local\ClockstitchTimeTrackerSetup")p.r0 ?e'
   Pop $1
   StrCpy $Mutex $0
   ${If} $Mutex = 0
@@ -78,13 +72,9 @@ FunctionEnd
 ; An open executable cannot be opened for writing. Leave running apps alone.
 !macro RequireClosed
   retryClose:
-    StrCpy $2 "$INSTDIR\App\Clockstitch.exe"
-    ${IfNot} ${FileExists} "$2"
-      StrCpy $2 "$INSTDIR\App\Tandem.exe"
-    ${EndIf}
-    IfFileExists "$2" 0 appClosed
+    IfFileExists "$INSTDIR\App\Clockstitch.exe" 0 appClosed
     ClearErrors
-    FileOpen $0 "$2" a
+    FileOpen $0 "$INSTDIR\App\Clockstitch.exe" a
     IfErrors stillOpen
     FileClose $0
     Goto appClosed
@@ -97,7 +87,7 @@ FunctionEnd
 
 ; Only touch the installed files we own. Never delete an arbitrary directory tree.
 !macro ClearKnown folder
-  ${If} ${FileExists} "${folder}\tandem-install.id"
+  ${If} ${FileExists} "${folder}\clockstitch-install.id"
     !insertmacro RemovePayload "${folder}"
   ${EndIf}
 !macroend
@@ -109,13 +99,13 @@ Section "Clockstitch"
   SetOutPath "$INSTDIR"
   ; Recover if a previous install was interrupted during the directory swap.
   IfFileExists "$INSTDIR\App\*.*" checkExisting
-  IfFileExists "$INSTDIR\Previous\tandem-install.id" 0 checkExisting
+  IfFileExists "$INSTDIR\Previous\clockstitch-install.id" 0 checkExisting
   ClearErrors
   Rename "$INSTDIR\Previous" "$INSTDIR\App"
   IfErrors installFailed
   checkExisting:
   IfFileExists "$INSTDIR\App\*.*" 0 ready
-  IfFileExists "$INSTDIR\App\tandem-install.id" ready installFailed
+  IfFileExists "$INSTDIR\App\clockstitch-install.id" ready installFailed
   ready:
   !insertmacro RequireClosed
   !insertmacro ClearKnown "$INSTDIR\Previous"
@@ -127,11 +117,11 @@ Section "Clockstitch"
   SetOverwrite on
   ${If} $Arch == "arm64"
     SetOutPath "$INSTDIR\Staging\arm64"
-    File "tandem-install.id"
+    File "clockstitch-install.id"
     File /r "arm64\*"
   ${Else}
     SetOutPath "$INSTDIR\Staging\x64"
-    File "tandem-install.id"
+    File "clockstitch-install.id"
     File /r "x64\*"
   ${EndIf}
   WriteUninstaller "$INSTDIR\Staging\$Arch\Uninstall Clockstitch.exe"
@@ -141,7 +131,7 @@ Section "Clockstitch"
   IfFileExists "$INSTDIR\Staging\$Arch\resources\app.asar" 0 installFailed
   IfFileExists "$INSTDIR\Staging\$Arch\Uninstall Clockstitch.exe" 0 installFailed
   ClearErrors
-  IfFileExists "$INSTDIR\App\tandem-install.id" 0 activate
+  IfFileExists "$INSTDIR\App\clockstitch-install.id" 0 activate
   Rename "$INSTDIR\App" "$INSTDIR\Previous"
   IfErrors installFailed
   activate:
@@ -165,10 +155,6 @@ Section "Clockstitch"
   WriteRegDWORD HKCU "${REMOVE_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${REMOVE_KEY}" "NoRepair" 1
   IfErrors registrationFailed
-  ${If} ${FileExists} "$INSTDIR\Previous\Tandem.exe"
-    Delete "$SMPROGRAMS\Tandem.lnk"
-    Delete "$DESKTOP\Tandem.lnk"
-  ${EndIf}
   !insertmacro ClearKnown "$INSTDIR\Previous"
   RMDir "$INSTDIR\Staging"
   Goto done
@@ -178,7 +164,7 @@ Section "Clockstitch"
     SetErrorLevel 1
     Abort
   rollback:
-    IfFileExists "$INSTDIR\Previous\tandem-install.id" 0 installFailed
+    IfFileExists "$INSTDIR\Previous\clockstitch-install.id" 0 installFailed
     Rename "$INSTDIR\Previous" "$INSTDIR\App"
   installFailed:
     MessageBox MB_ICONSTOP|MB_OK "Setup could not complete. Check available space, close Clockstitch, and retry. Your recorded time and backups are unchanged." /SD IDOK
@@ -207,7 +193,6 @@ Function .onInit
     ; Default to the existing choice on repair and silent updates.
     ; The components page can still opt back in on an interactive install.
     ${IfNot} ${FileExists} "$DESKTOP\Clockstitch.lnk"
-    ${AndIfNot} ${FileExists} "$DESKTOP\Tandem.lnk"
       !insertmacro UnselectSection ${DesktopShortcut}
     ${EndIf}
     ${VersionCompare} "$1" "${VERSION}" $2
@@ -221,7 +206,7 @@ FunctionEnd
 
 Section "Uninstall"
   !insertmacro InstallPath
-  IfFileExists "$INSTDIR\App\tandem-install.id" 0 uninstallFailed
+  IfFileExists "$INSTDIR\App\clockstitch-install.id" 0 uninstallFailed
   !insertmacro RequireClosed
   SetOutPath "$TEMP"
   !insertmacro ClearKnown "$INSTDIR\App"

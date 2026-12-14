@@ -253,7 +253,7 @@ test('real cleanup leaves unrecognized files, manual copies, safety copies and d
   b.create('manual');
   b.create('safety');
   writeFileSync(join(b.folder, 'extra.sqlite'), 'unrelated');
-  const damaged = 'Tandem-1000000000000-auto-00000000.sqlite';
+  const damaged = 'Clockstitch-1000000000000-auto-00000000.sqlite';
   writeFileSync(join(b.folder, damaged), 'corrupt');
   for (let i = 0; i < 13; i++) {
     advance(60000);
@@ -402,7 +402,7 @@ test('Header integrity, schema and row invariants are independently enforced', a
     'CREATE TRIGGER inject AFTER INSERT ON sessions BEGIN SELECT 1; END',
     'CREATE VIEW example AS SELECT * FROM projects',
     'CREATE VIRTUAL TABLE example USING fts5(value)',
-    'UPDATE tandem_backup SET version=2',
+    'UPDATE clockstitch_backup SET version=2',
     'PRAGMA user_version=99',
     "INSERT INTO preferences VALUES('connector',1)",
     "INSERT INTO preferences VALUES('control',1)",
@@ -427,10 +427,11 @@ test('Header integrity, schema and row invariants are independently enforced', a
             d.entries,
             d.settings.seconds,
             d.settings.shortcuts,
+            d.settings.sundayStart,
           ]),
         )
         .digest('hex');
-      db.prepare('UPDATE tandem_backup SET checksum=?').run(checksum);
+      db.prepare('UPDATE clockstitch_backup SET checksum=?').run(checksum);
     } finally {
       db.close();
     }
@@ -505,47 +506,36 @@ test('Deterministic action sequences always yield a restorable manual snapshot',
   }
 });
 
-test('Clockstitch keeps Tandem profiles in place and new profiles independent', (t) => {
+test('the app and connector use a dedicated Clockstitch profile or the explicit override', (t) => {
   const { dir } = fixture(t);
-  const roaming = join(dir, 'Roaming'),
-    local = join(dir, 'Local');
-  const old = join(roaming, 'Tandem Time Tracker'),
-    legacyLocal = join(local, 'Tandem Time Tracker');
-  const fresh = join(local, 'Clockstitch Time Tracker');
-  assert.equal(profileDir(roaming, local), fresh);
-  assert.equal(databasePath(fresh), join(fresh, 'clockstitch.sqlite'));
-  assert.equal(profileDir(roaming, local, dir), dir);
-  mkdirSync(join(old, 'Backups'), { recursive: true });
-  assert.equal(profileDir(roaming, local), old);
-  writeFileSync(join(old, 'tandem.sqlite'), 'original');
-  assert.equal(profileDir(roaming), old);
-  assert.equal(databasePath(profileDir(roaming, local)), join(old, 'tandem.sqlite'));
-  mkdirSync(legacyLocal, { recursive: true });
-  writeFileSync(join(legacyLocal, 'tandem.sqlite'), 'local');
-  assert.equal(profileDir(roaming, local), legacyLocal);
-  mkdirSync(fresh, { recursive: true });
-  writeFileSync(join(fresh, 'clockstitch.sqlite'), 'new');
-  assert.equal(profileDir(roaming, local), fresh);
-  assert.equal(readFileSync(join(old, 'tandem.sqlite'), 'utf8'), 'original');
+  const root = join(dir, 'Local');
+  const other = join(root, 'Other Time Tracker');
+  mkdirSync(join(other, 'Backups'), { recursive: true });
+  writeFileSync(join(other, 'other.sqlite'), 'unrelated');
+  const expected = join(root, 'Clockstitch Time Tracker');
+  assert.equal(profileDir(root), expected);
+  assert.equal(databasePath(expected), join(expected, 'clockstitch.sqlite'));
+  assert.equal(profileDir(root, dir), dir);
+  assert.equal(databasePath(profileDir(root, dir)), join(dir, 'clockstitch.sqlite'));
+  assert.equal(readFileSync(join(other, 'other.sqlite'), 'utf8'), 'unrelated');
 });
 
-test('backup discovery accepts both brands without changing saved data', (t) => {
-  const { b, auto, project, advance, state } = fixture(t);
+test('backup discovery and interrupted backup cleanup only manage Clockstitch files', (t) => {
+  const { b, auto, project, state } = fixture(t);
   project('Existing timer', true);
   assert.ok(auto());
   const current = b.status().items[0].file;
-  assert.match(current, /^Clockstitch-/);
-  const legacy = current.replace(/^Clockstitch-/, 'Tandem-');
-  renameSync(join(b.folder, current), join(b.folder, legacy));
+  assert.match(current, /^Clockstitch-\d{13}-auto-[a-f0-9]{8}\.sqlite$/);
+  const other = current.replace(/^Clockstitch-/, 'Other-');
+  copyFileSync(join(b.folder, current), join(b.folder, other));
+  const partial = '.' + other + '.partial';
+  writeFileSync(join(b.folder, partial), 'unrelated');
+  b.clearInterrupted();
   assert.deepEqual(
     b.status().items.map((i) => i.file),
-    [legacy],
+    [current],
   );
-  assert.equal(b.preview(join(b.folder, legacy), state()).projects, 1);
-  advance(hour + 1);
-  assert.ok(auto());
-  assert.deepEqual(
-    b.status().items.map((i) => i.file.split('-')[0]),
-    ['Clockstitch', 'Tandem'],
-  );
+  assert.equal(b.preview(join(b.folder, current), state()).projects, 1);
+  assert.equal(readFileSync(join(b.folder, partial), 'utf8'), 'unrelated');
+  assert.deepEqual(readFileSync(join(b.folder, other)), readFileSync(join(b.folder, current)));
 });

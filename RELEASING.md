@@ -32,7 +32,7 @@ Check the [workflow runs](https://github.com/clockstitch/clockstitch/actions/wor
 
 Keep upcoming changes under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md). When bumping the version, move those changes into exactly one heading matching the package version, for example `## 0.5.0`. Run `npm test` to check the section. Both publisher modes read the notes from the tested commit and stop on a missing, empty or duplicate section. The script adds the installation instructions, signing warning, screenshots and CI link.
 
-Use a new numeric version greater than 0.4.0 and commit the package files. The withdrawn 0.4.0 tag must never be reused. A push runs CI. To make that version available to users, run the following from the trusted publishing checkout at the successful main commit, using GitHub CLI with release access. Replace `RUN_ID` with the Actions run number from the end of its URL. Use the run within one day while the installer artifacts are available.
+Use an untagged numeric version and commit the package files with the matching changelog entry. A push runs CI. To make that version available to users, run the following from the trusted publishing checkout at the successful main commit, using GitHub CLI with release access. Replace `RUN_ID` with the Actions run number from the end of its URL. Use the run within one day while the installer artifacts are available.
 
 ```sh
 npm run release:publish -- RUN_ID --publish
@@ -42,7 +42,7 @@ The publisher checks the run and commit, downloads the two CI artifacts into a n
 
 Keep the publisher's Ed25519 key at `.publisher/updates-private.pem` outside version control and save a secure offline copy. Only the public keys from `src/update-key.json` ship with the app. Losing the private key prevents existing installations from verifying new updates. The update signature is independent of Windows publisher trust and Apple notarization.
 
-Publish exactly five files. Include `Clockstitch-Setup.exe`, `Clockstitch.dmg`, their two `.sha256` checksums and `clockstitch-update.json`. The withdrawn 0.4.0 test build requires a one-time manual upgrade. Check the download links after publication.
+Publish exactly five files. Include `Clockstitch-Setup.exe`, `Clockstitch.dmg`, their two `.sha256` checksums and `clockstitch-update.json`. Check the download links after publication.
 
 ## Signing and key rotation
 
@@ -54,6 +54,6 @@ An encrypted PKCS#8 Ed25519 PEM is supported. Supply its passphrase only to the 
 2. Allow existing installations to receive the new key. Check that the successor verifies in a rehearsal with `--prepare`.
 3. Switch signers only after distributing the bridge version. Clients that missed it need a verified manual upgrade. Retire the old public key in a subsequent version.
 
-The first signature covers the numeric version and platform hashes. A second signature covers those exact payload bytes, issuance and expiration in milliseconds. Newer clients require this proof for releases after 0.4.0. Publish a fresh tested release before the 90-day deadline to keep automatic discovery available. Expiry never stops local tracking. Do not reuse tags.
+The first signature covers the numeric version and platform hashes. A second signature covers those exact payload bytes, issuance and expiration in milliseconds. Clockstitch verifies both signatures for every release. Publish a fresh tested release before the 90-day deadline to keep automatic discovery available. Expiry never stops local tracking. Do not reuse tags.
 
 A production release also requires Windows Authenticode with an RFC 3161 timestamp and Apple Developer ID signing, notarization and stapling for the app and image. The test workflow does not distribute trusted credentials or submit builds to Apple. Check the actual trust chain, ticket and upgrade on clean machines before changing the public test-build warning.

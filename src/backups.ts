@@ -24,7 +24,7 @@ import {
 } from './model';
 import { Tracker } from './store';
 
-const filePattern = /^(?:Clockstitch|Tandem)-(\d{13})-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite$/;
+const filePattern = /^Clockstitch-(\d{13})-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite$/;
 const version = 1;
 const hour = 3600000;
 const id = z.number().int().positive();
@@ -54,8 +54,7 @@ function fingerprint(data: Data, created: number, kind: BackupKind) {
         data.entries,
         data.settings.seconds,
         data.settings.shortcuts,
-        // Preserve the original v1 checksum for the default Monday start.
-        ...(data.settings.sundayStart ? [true] : []),
+        data.settings.sundayStart,
       ]),
     )
     .digest('hex');
@@ -86,7 +85,7 @@ function readBackupHeader(file: string) {
       .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
       .all();
     if (
-      tables.map((t) => t.name).join(',') !== 'preferences,projects,sessions,tandem_backup' ||
+      tables.map((t) => t.name).join(',') !== 'clockstitch_backup,preferences,projects,sessions' ||
       db
         .prepare(
           "SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view') OR upper(sql) LIKE 'CREATE VIRTUAL%'",
@@ -96,7 +95,7 @@ function readBackupHeader(file: string) {
       db.prepare('PRAGMA foreign_key_check').get()
     )
       throw Error(invalid);
-    const rows = db.prepare('SELECT version,created,kind,checksum FROM tandem_backup').all();
+    const rows = db.prepare('SELECT version,created,kind,checksum FROM clockstitch_backup').all();
     if (rows.length !== 1 || rows[0].version !== version) throw Error(invalid);
     const created = instant.parse(rows[0].created);
     const kind = z.enum(['auto', 'manual', 'safety', 'import']).parse(rows[0].kind);
@@ -164,7 +163,7 @@ export class Backups {
     for (const file of readdirSync(this.folder)) {
       // Only a newly started single-instance backup worker calls this.
       if (
-        /^\.(?:Clockstitch|Tandem)-\d{13}-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite\.partial(?:-journal|-wal|-shm)?$/.test(
+        /^\.Clockstitch-\d{13}-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite\.partial(?:-journal|-wal|-shm)?$/.test(
           file,
         )
       ) {
@@ -240,14 +239,14 @@ export class Backups {
         copy.exec(`PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;
           BEGIN;
           DELETE FROM preferences WHERE key IN ('connector','control');
-          CREATE TABLE tandem_backup(version INTEGER, created INTEGER, kind TEXT, checksum TEXT);
+          CREATE TABLE clockstitch_backup(version INTEGER, created INTEGER, kind TEXT, checksum TEXT);
         `);
         // The UI may commit another change during VACUUM. Hash and validate
         // the exact standalone snapshot we are about to publish.
         const snapshot = Tracker.readData(copy);
         validateRows(snapshot);
         checksum = fingerprint(snapshot, created, kind);
-        copy.prepare('INSERT INTO tandem_backup VALUES(?,?,?,?)').run(version, created, kind, checksum);
+        copy.prepare('INSERT INTO clockstitch_backup VALUES(?,?,?,?)').run(version, created, kind, checksum);
         copy.exec('COMMIT');
       } finally {
         copy.close();

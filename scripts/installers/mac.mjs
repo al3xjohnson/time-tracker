@@ -13,7 +13,7 @@ const root = resolve('.cache/installers/mac'),
   release = resolve('release');
 const app = join(root, 'Clockstitch-darwin-universal/Clockstitch.app'),
   image = join(root, 'Clockstitch.dmg');
-const identity = process.env.CLOCKSTITCH_MAC_IDENTITY ?? process.env.TANDEM_MAC_IDENTITY;
+const identity = process.env.CLOCKSTITCH_MAC_IDENTITY;
 const run = (bin, ...args) => execFileSync(bin, args, { stdio: 'inherit' });
 const verify = (path) => run('codesign', '--verify', '--verbose=1', '--strict', '--deep', path);
 await mkdir(root, { recursive: true });

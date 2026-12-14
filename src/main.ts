@@ -44,11 +44,9 @@ import { isDamagedDatabase, recoverDatabase } from './recovery';
 import type { Entry, State, StateUpdate, Setup, BackupTask, BackupReply, TransferResult } from './model';
 
 const mac = process.platform === 'darwin';
-const override = process.env.CLOCKSTITCH_DATA_DIR || process.env.TANDEM_DATA_DIR;
-const roaming = app.getPath('appData');
-const root = process.platform === 'win32' ? process.env.LOCALAPPDATA || roaming : roaming;
-const local = join(root, 'Clockstitch Time Tracker');
-const dir = resolve(profileDir(roaming, root, override));
+const override = process.env.CLOCKSTITCH_DATA_DIR;
+const root = (process.platform === 'win32' && process.env.LOCALAPPDATA) || app.getPath('appData');
+const dir = resolve(profileDir(root, override));
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
@@ -57,7 +55,7 @@ if (process.platform !== 'win32') process.umask(0o077);
 mkdirSync(dir, { recursive: true, mode: 0o700 });
 app.setPath('userData', dir);
 if (process.platform === 'win32' && !override) {
-  const cache = join(local, 'Browser');
+  const cache = join(dir, 'Browser');
   mkdirSync(cache, { recursive: true });
   app.setPath('sessionData', cache);
 }
@@ -625,10 +623,7 @@ function enableUpdates() {
     }
     return updates.run(op);
   });
-  if (
-    app.isPackaged &&
-    (process.env.CLOCKSTITCH_NO_UPDATE_CHECK ?? process.env.TANDEM_NO_UPDATE_CHECK) !== '1'
-  ) {
+  if (app.isPackaged && process.env.CLOCKSTITCH_NO_UPDATE_CHECK !== '1') {
     const check = () => {
       if (!quitting) void updates.run('check');
     };
@@ -639,7 +634,7 @@ function enableUpdates() {
 function boot() {
   registerAssets();
   app.on('child-process-gone', (_, details) => recordFailure(details.type + ' ' + details.reason));
-  app.setAppUserModelId('app.tandem.timetracker');
+  app.setAppUserModelId('app.clockstitch.timetracker');
   if (process.platform === 'win32' && app.isPackaged) {
     const link = join(
       app.getPath('appData'),
@@ -653,11 +648,11 @@ function boot() {
       const info = shell.readShortcutLink(link);
       if (
         info.target.toLowerCase() === process.execPath.toLowerCase() &&
-        info.appUserModelId !== 'app.tandem.timetracker'
+        info.appUserModelId !== 'app.clockstitch.timetracker'
       )
         shell.writeShortcutLink(link, 'update', {
           target: process.execPath,
-          appUserModelId: 'app.tandem.timetracker',
+          appUserModelId: 'app.clockstitch.timetracker',
         });
     } catch {
       /* No Start menu shortcut, e.g. portable installation. */

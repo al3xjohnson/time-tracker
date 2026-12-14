@@ -18,5 +18,4 @@ local-access.json
 *.dmg
 *.exe
 __pycache__/
-Tandem-concepts.zip
-Clockstitch-concepts.zip
+/*-concepts.zip

@@ -44,7 +44,7 @@ try {
     const extracted = join(staging, arch),
       reference = join(stage, arch);
     const files = await entries(reference);
-    assert.deepEqual(await entries(extracted), [...files, 'tandem-install.id'].sort());
+    assert.deepEqual(await entries(extracted), [...files, 'clockstitch-install.id'].sort());
     for (const f of files) {
       assert.doesNotMatch(f, /\.sqlite|\.pfx|\.pem|\.key/i);
       assert.equal(await digest(join(extracted, f)), await digest(join(reference, f)), f);
@@ -95,8 +95,8 @@ try {
     }
     const { version } = JSON.parse(await readFile('build/package.json', 'utf8'));
     assert.equal(
-      (await readFile(join(extracted, 'tandem-install.id'), 'utf8')).trim(),
-      'app.tandem.timetracker ' + version,
+      (await readFile(join(extracted, 'clockstitch-install.id'), 'utf8')).trim(),
+      'app.clockstitch.timetracker ' + version,
     );
     console.log(arch, files.length, 'app files match the signed build.');
   }

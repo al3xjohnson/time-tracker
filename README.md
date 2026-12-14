@@ -14,7 +14,7 @@ Track several projects at once on Windows or Mac. Start beside a project name an
 
 ## Download
 
-**The first Clockstitch release is in preparation.** [GitHub Releases](https://github.com/clockstitch/clockstitch/releases) will list the installers when they are available. Upgrading an existing copy? [Read the upgrade notes](docs/guide.md#upgrading-from-040).
+**The first Clockstitch release is in preparation.** [GitHub Releases](https://github.com/clockstitch/clockstitch/releases) will list the installers when they are available.
 
 Choose one file. SQLite, the desktop runtime, backups and the local connector are included. No account or server is required. The screenshots show version 0.5.0 with example data.
 

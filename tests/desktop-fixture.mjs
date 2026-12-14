@@ -9,7 +9,7 @@ export async function desktopWindows(app) {
   const first = await app.firstWindow({ timeout: 18000 });
   await first.waitForURL(/#main$/);
   const lazy = app.windows().length === 1;
-  if (lazy) await first.evaluate(() => (window.clockstitch ?? window.tandem).show('tray'));
+  if (lazy) await first.evaluate(() => window.clockstitch.show('tray'));
   // Electron's load event and Playwright's document state can arrive in
   // different orders. Wait for both actual navigations in Playwright.
   if (app.windows().length < 2) await app.waitForEvent('window', { timeout: 12000 });
@@ -19,16 +19,12 @@ export async function desktopWindows(app) {
   const main = get('main'),
     tray = get('tray');
   assert.ok(main && tray, pages.map((p) => p.url()).join(','));
-  if (lazy) await tray.evaluate(() => (window.clockstitch ?? window.tandem).hide());
+  if (lazy) await tray.evaluate(() => window.clockstitch.hide());
   return { main, tray };
 }
-export async function openDesktop(home, exe = process.argv[2], { useProfile = false, previousProfile } = {}) {
+export async function openDesktop(home, exe = process.argv[2], { useProfile = false } = {}) {
   const env = { ...process.env, CLOCKSTITCH_DATA_DIR: home, CLOCKSTITCH_NO_UPDATE_CHECK: '1' };
-  if (useProfile) {
-    delete env.CLOCKSTITCH_DATA_DIR;
-    delete env.TANDEM_DATA_DIR;
-  } else env.TANDEM_DATA_DIR = home;
-  env.TANDEM_NO_UPDATE_CHECK = '1';
+  if (useProfile) delete env.CLOCKSTITCH_DATA_DIR;
   delete env.ELECTRON_RUN_AS_NODE;
   const app = await electron.launch({
     env,
@@ -41,11 +37,9 @@ export async function openDesktop(home, exe = process.argv[2], { useProfile = fa
     await main.waitForURL(/#main$/);
     const tray = app.windows().find((p) => p.url().endsWith('#tray'));
     await main.locator('.td').waitFor({ state: 'attached', timeout: 12000 });
-    const profile = await main.evaluate(
-      async () => (await (window.clockstitch ?? window.tandem).setup()).path,
-    );
-    if (!previousProfile || profile !== resolve(previousProfile)) assert.equal(profile, resolve(home));
-    return { app, main, tray, profile };
+    const profile = await main.evaluate(async () => (await window.clockstitch.setup()).path);
+    assert.equal(profile, resolve(home));
+    return { app, main, tray };
   } catch (e) {
     await app.close();
     throw e;
@@ -58,5 +52,5 @@ export async function clean(home, app) {
     await rm(home, { recursive: true, force: true, maxRetries: 4 });
   }
 }
-export const getState = (page) => page.evaluate(() => (window.clockstitch ?? window.tandem).get());
+export const getState = (page) => page.evaluate(() => window.clockstitch.get());
 export const click = (page, name) => page.getByRole('button', { name, exact: true }).click({ timeout: 5000 });

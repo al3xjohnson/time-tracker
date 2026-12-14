@@ -22,18 +22,13 @@ async function launch(bundle) {
   execFileSync('ditto', [bundle, installed]);
   execFileSync('codesign', ['--verify', '--strict', '--deep', installed]);
   console.log('Launching', installed);
-  ({ app, main: page } = await openDesktop(
-    data,
-    join(
-      installed,
-      'Contents/MacOS',
-      execFileSync(
-        '/usr/libexec/PlistBuddy',
-        ['-c', 'Print :CFBundleExecutable', join(installed, 'Contents/Info.plist')],
-        { encoding: 'utf8' },
-      ).trim(),
-    ),
-  ));
+  const bundleId = execFileSync(
+    '/usr/libexec/PlistBuddy',
+    ['-c', 'Print :CFBundleIdentifier', join(installed, 'Contents/Info.plist')],
+    { encoding: 'utf8' },
+  ).trim();
+  assert.equal(bundleId, 'app.clockstitch.timetracker');
+  ({ app, main: page } = await openDesktop(data, join(installed, 'Contents/MacOS/Clockstitch')));
   console.log('Opened Clockstitch', await app.evaluate(({ app }) => app.getVersion()));
 }
 async function replace(name) {
@@ -44,15 +39,13 @@ async function replace(name) {
   await launch(newBundle);
 }
 async function state() {
-  const { projects, entries, settings } = await page.evaluate(() =>
-    (window.clockstitch ?? window.tandem).get(),
-  );
+  const { projects, entries, settings } = await page.evaluate(() => window.clockstitch.get());
   return { projects, entries, settings };
 }
 async function act(action) {
   const response = await page.evaluate(async (action) => {
-    const s = await (window.clockstitch ?? window.tandem).get();
-    return (window.clockstitch ?? window.tandem).dispatch(s.revision, action);
+    const s = await window.clockstitch.get();
+    return window.clockstitch.dispatch(s.revision, action);
   }, action);
   assert.equal(response.error, undefined);
 }
@@ -72,12 +65,10 @@ try {
     note: 'Previous version',
   });
   const prior = await state();
-  // A release before the week preference uses the Monday default on upgrade.
-  prior.settings.sundayStart ??= false;
   assert.equal(prior.entries.length, 3);
   await replace('original.app');
   assert.deepEqual(await state(), prior);
-  const manual = await page.evaluate(() => (window.clockstitch ?? window.tandem).backup({ kind: 'create' }));
+  const manual = await page.evaluate(() => window.clockstitch.backup({ kind: 'create' }));
   assert.ok(manual.status.items.some((i) => i.kind === 'manual'));
   const folder = join(data, 'Backups');
   const saved = new Map();

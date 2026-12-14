@@ -21,8 +21,6 @@ function readManifest(bytes: Buffer, keys: string[], now: number): Release {
   const key = keys.find((pub) => verify(null, Buffer.from(payload), pub, Buffer.from(signature, 'base64')));
   if (!key) throw Error('Invalid signature');
   const next = manifest.parse(JSON.parse(payload));
-  // v0.4.0 is the last undated release. It can only indicate "current".
-  if (!newer(next.version, '0.4.0')) return { ...next, expires: 0 };
   if (
     !Number.isSafeInteger(issued) ||
     !Number.isSafeInteger(expires) ||
@@ -139,7 +137,7 @@ export class Updates {
           newer(next.version, this.release.version) ||
           next.version === this.release.version
         ) {
-          this.release = next.expires && newer(next.version, current) ? next : undefined;
+          this.release = newer(next.version, current) ? next : undefined;
         }
         return this.send(this.release ? 'available' : 'current');
       } catch {

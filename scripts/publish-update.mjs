@@ -6,8 +6,7 @@ import { join, resolve } from 'node:path';
 import { releaseChanges } from './release-notes.mjs';
 
 // Keep the optional signing passphrase out of git and gh subprocesses.
-const passphrase = process.env.CLOCKSTITCH_PUBLISH_PASSPHRASE ?? process.env.TANDEM_PUBLISH_PASSPHRASE;
-delete process.env.TANDEM_PUBLISH_PASSPHRASE;
+const passphrase = process.env.CLOCKSTITCH_PUBLISH_PASSPHRASE;
 delete process.env.CLOCKSTITCH_PUBLISH_PASSPHRASE;
 const repo = 'clockstitch/clockstitch';
 const [id, flag, ...other] = process.argv.slice(2);

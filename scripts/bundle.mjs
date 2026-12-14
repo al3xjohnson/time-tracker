@@ -18,15 +18,15 @@ export async function bundleApp(platform, arch, out) {
     prune: false,
     asar: true,
     osxUniversal: { mergeASARs: true },
-    appBundleId: 'app.tandem.timetracker',
+    appBundleId: 'app.clockstitch.timetracker',
     appCategoryType: 'public.app-category.productivity',
     electronVersion: version,
     electronZipDir: cache,
     appVersion: meta.version,
     icon: resolve('build/mark.' + (mac ? 'icns' : 'ico')),
     ignore: [
-      // Exclude both generations of wrappers when rebuilding in an existing checkout.
-      /^\/((?:clockstitch|tandem)(\.cmd)?|connector\.cjs|mark\.icns)$/,
+      // Keep command wrappers out of the app archive, including stale build outputs.
+      /^\/(?:[^/.]+(?:\.cmd)?|connector\.cjs|mark\.icns)$/,
       mac ? /^\/tray-\d+\.(?:ico|png)$/ : /^\/trayTemplate(?:@2x)?\.png$/,
     ],
     extraResource: [

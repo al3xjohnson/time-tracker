@@ -18,13 +18,12 @@ if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('Expected a numeric app versio
 const credentials = await mkdtemp(join(cache, 'session-'));
 const cert = join(credentials, 'test.pem'),
   key = join(credentials, 'temporary.key');
-const custom = process.env.CLOCKSTITCH_WINDOWS_SIGNER ?? process.env.TANDEM_WINDOWS_SIGNER;
+const custom = process.env.CLOCKSTITCH_WINDOWS_SIGNER;
 if (custom && !custom.startsWith('/'))
   throw Error('Set CLOCKSTITCH_WINDOWS_SIGNER to the absolute path of your signing helper.');
 const nsis = resolve('.cache/tools/makensis/3.13/share/nsis');
 const env = {
   ...process.env,
-  ...(custom ? { CLOCKSTITCH_WINDOWS_SIGNER: custom } : {}),
   ...(existsSync(nsis) && !process.env.MAKENSIS ? { NSISDIR: nsis } : {}),
   CLOCKSTITCH_SIGNTOOL: process.env.CLOCKSTITCH_SIGNTOOL || local('osslsigncode'),
   CLOCKSTITCH_TEST_CERT: cert,
@@ -96,15 +95,7 @@ try {
   // Generate exact deletions for our payload. No recursive wildcard removals.
   const lines = ['!macro RemovePayload folder'],
     dirs = new Set();
-  for (const path of [
-    ...paths,
-    'Uninstall Clockstitch.exe',
-    'tandem-install.id',
-    // These are the three renamed v0.4.0 payload files.
-    'Tandem.exe',
-    'Uninstall Tandem.exe',
-    'resources/tandem.cmd',
-  ]) {
+  for (const path of [...paths, 'Uninstall Clockstitch.exe', 'clockstitch-install.id']) {
     const parts = path.split('/');
     lines.push('  Delete "${folder}\\' + parts.join('\\') + '"');
     while (parts.length > 1) {
@@ -116,7 +107,7 @@ try {
     lines.push('  RMDir "${folder}\\' + dir + '"');
   lines.push('  RMDir "${folder}"', '!macroend', '');
   await writeFile(join(stage, 'payload.nsh'), lines.join('\n'));
-  await writeFile(join(stage, 'tandem-install.id'), 'app.tandem.timetracker ' + version + '\n');
+  await writeFile(join(stage, 'clockstitch-install.id'), 'app.clockstitch.timetracker ' + version + '\n');
   await copyFile(src, join(stage, 'clockstitch.nsi'));
   run(
     process.env.MAKENSIS || local('makensis'),

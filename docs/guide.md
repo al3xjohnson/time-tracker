@@ -2,12 +2,6 @@
 
 [Back to Clockstitch](../README.md) · [Release notes](../CHANGELOG.md) · [Screenshots](../screenshots/README.md)
 
-## Upgrading from 0.4.0
-
-Install Clockstitch manually once. The previous updater uses a retired address. Quit the previous app and its connector first. On Windows, run the new installer under the same account. On Mac, drag Clockstitch.app into Applications. After checking your projects in Clockstitch, you can remove the previous app bundle. Do not delete your data folder. Check the open-at-login setting and replace old shortcuts.
-
-Clockstitch opens your existing database in its original folder, including Windows Roaming profiles. You can restore backups created by either version. If you use MCP or Grok Bot, replace old commands with a fresh copy from **Settings → Integrations**. Local access still requires your permission.
-
 ## Local backups and restore
 
 Open **Settings → Manage backups**. Clockstitch saves your work immediately in SQLite. It checks for changes at launch, every 30 seconds while running and when you quit. While a timer is active, it also makes an hourly backup. Backups require no account, network or background service. Each computer has its own history.
@@ -70,7 +64,7 @@ Enable **Local access** and click **Copy MCP config**. Add the `clockstitch` ser
 
 Each computer has its own SQLite database. There is no cloud sync. The system's local time zone determines day boundaries. Choose **Settings → Open data folder** to see the folder used by this installation.
 
-- New Windows installs use `%LOCALAPPDATA%\Clockstitch Time Tracker\clockstitch.sqlite`. Older Windows installs keep their existing Roaming profile. Keep that folder in place.
-- New macOS installs use `~/Library/Application Support/Clockstitch Time Tracker/clockstitch.sqlite`.
+- Windows uses `%LOCALAPPDATA%\Clockstitch Time Tracker\clockstitch.sqlite`.
+- macOS uses `~/Library/Application Support/Clockstitch Time Tracker/clockstitch.sqlite`.
 
 Keep the data directory private. The app uses the permissions of your OS account. Local access is off initially. When enabled, processes running as you can use the local helper to read project names, timers and totals. The helper omits notes and offers no session editing, deletion, backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.

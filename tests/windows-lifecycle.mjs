@@ -19,15 +19,12 @@ if (process.env.RUNNER_ARCH) assert.equal(process.arch, process.env.RUNNER_ARCH.
 const expected = (await readFile(setup + '.sha256', 'utf8')).split(' ')[0];
 assert.equal(await digest(setup), expected);
 const seed = process.env.CLOCKSTITCH_PREVIOUS_SETUP ? resolve(process.env.CLOCKSTITCH_PREVIOUS_SETUP) : setup;
-const legacy = seed !== setup;
-const legacyName = 'Tandem Time Tracker';
-const currentName = 'Clockstitch Time Tracker';
-const root = join(process.env.LOCALAPPDATA, 'Programs', legacy ? legacyName : currentName);
-let exe = join(root, 'App', 'Clockstitch.exe'),
+const name = 'Clockstitch Time Tracker';
+const root = join(process.env.LOCALAPPDATA, 'Programs', name);
+const exe = join(root, 'App', 'Clockstitch.exe'),
   uninstall = join(root, 'App', 'Uninstall Clockstitch.exe');
-const localHome = join(process.env.LOCALAPPDATA, legacy ? legacyName : currentName);
-const previousHome = join(process.env.APPDATA, legacyName);
-const registry = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TandemTimeTracker';
+const home = join(process.env.LOCALAPPDATA, name);
+const registry = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ClockstitchTimeTracker';
 const shell = (script) =>
   execFileSync(
     'powershell.exe',
@@ -39,16 +36,7 @@ const shortcuts = ['DesktopDirectory', 'Programs'].map((n) =>
 );
 const keyExists = () => shell("Test-Path -LiteralPath '" + registry + "'") === 'True';
 assert.equal(keyExists(), false);
-const legacyLinks = shortcuts.map((p) => p.replace(/Clockstitch\.lnk$/, 'Tandem.lnk'));
-for (const path of [
-  ...shortcuts,
-  ...legacyLinks,
-  ...[legacyName, currentName].flatMap((n) => [
-    join(process.env.LOCALAPPDATA, n),
-    join(process.env.APPDATA, n),
-    join(process.env.LOCALAPPDATA, 'Programs', n),
-  ]),
-])
+for (const path of [...shortcuts, home, join(process.env.APPDATA, name), root])
   assert.ok(!existsSync(path), 'Refusing to touch existing ' + path);
 const run = (file, args) => execFileSync(file, args, { timeout: 120000, stdio: 'inherit' });
 const version = JSON.parse(await readFile('package.json', 'utf8')).version;
@@ -94,14 +82,7 @@ async function remove() {
 run(seed, ['/S']);
 if (seed === setup) await verify();
 console.log('Installed Windows build on', process.arch);
-const {
-  app,
-  main,
-  profile: home,
-} = await openDesktop(localHome, legacy ? join(root, 'App', 'Tandem.exe') : exe, {
-  useProfile: true,
-  previousProfile: seed === setup ? undefined : previousHome,
-});
+const { app, main } = await openDesktop(home, exe, { useProfile: true });
 let expectedState;
 try {
   await click(main, 'Create your first project');
@@ -110,7 +91,7 @@ try {
   await click(main, 'Create project');
   await main.getByRole('button', { name: 'Stop Install test' }).waitFor();
   expectedState = await getState(main);
-  const copy = await main.evaluate(() => (window.clockstitch ?? window.tandem).backup({ kind: 'create' }));
+  const copy = await main.evaluate(() => window.clockstitch.backup({ kind: 'create' }));
   assert.ok(copy.status.items.some((i) => i.kind === 'manual'));
 } finally {
   await app.close();
@@ -119,7 +100,7 @@ const copies = new Map();
 for (const file of await readdir(join(home, 'Backups')))
   copies.set(file, await digest(join(home, 'Backups', file)));
 async function verifyData() {
-  assert.ok(existsSync(join(home, legacy ? 'tandem.sqlite' : 'clockstitch.sqlite')));
+  assert.ok(existsSync(join(home, 'clockstitch.sqlite')));
   for (const [name, hash] of copies) assert.equal(await digest(join(home, 'Backups', name)), hash);
 }
 async function reopen() {
@@ -129,7 +110,7 @@ async function reopen() {
       ({ shell }, path) => shell.readShortcutLink(path).appUserModelId,
       shortcuts[1],
     );
-    assert.equal(appId, 'app.tandem.timetracker');
+    assert.equal(appId, 'app.clockstitch.timetracker');
     const after = await getState(main);
     assert.deepEqual(after.projects, expectedState.projects);
     assert.deepEqual(after.entries, expectedState.entries);
@@ -139,23 +120,17 @@ async function reopen() {
 }
 await verifyData();
 // A user who removed the desktop shortcut must keep that choice on repair.
-await rename((legacy ? legacyLinks : shortcuts)[0], join(root, 'saved-desktop.lnk'));
+await rename(shortcuts[0], join(root, 'saved-desktop.lnk'));
 // Exercise the real replacement/repair path, including replacing a missing resource.
 await rename(join(root, 'App', 'resources', 'NOTICES.txt'), join(root, 'saved-notices.txt'));
 run(setup, ['/S']);
 assert.ok(existsSync(join(root, 'App', 'resources', 'NOTICES.txt')));
 await verify(false);
-for (const path of legacyLinks) assert.ok(!existsSync(path));
 await verifyData();
 await reopen();
 console.log('Repair restored missing resources and preserved the timer and backups.');
 await remove();
 await verifyData();
-if (legacy) {
-  const freshRoot = join(process.env.LOCALAPPDATA, 'Programs', currentName, 'App');
-  exe = join(freshRoot, 'Clockstitch.exe');
-  uninstall = join(freshRoot, 'Uninstall Clockstitch.exe');
-}
 run(setup, ['/S']);
 await verify();
 await reopen();

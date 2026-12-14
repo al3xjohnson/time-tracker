@@ -12,10 +12,9 @@ import { version } from '../package.json';
 
 const dataDir = profileDir(
   process.platform === 'win32'
-    ? process.env.APPDATA || join(homedir(), 'AppData', 'Roaming')
+    ? process.env.LOCALAPPDATA || process.env.APPDATA || join(homedir(), 'AppData', 'Roaming')
     : join(homedir(), 'Library', 'Application Support'),
-  process.platform === 'win32' ? process.env.LOCALAPPDATA || undefined : undefined,
-  process.env.CLOCKSTITCH_DATA_DIR || process.env.TANDEM_DATA_DIR,
+  process.env.CLOCKSTITCH_DATA_DIR,
 );
 function request(input: Tool, signal?: AbortSignal): Promise<unknown> {
   const unavailable = 'Open Clockstitch and turn on local access in Settings → Integrations.';

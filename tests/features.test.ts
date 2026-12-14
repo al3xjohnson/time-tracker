@@ -172,13 +172,14 @@ test('updates require a newer signed manifest, correct installer and explicit in
     const file = windows ? 'Clockstitch-Setup.exe' : 'Clockstitch.dmg';
     const hash = (name: string) => createHash('sha256').update(name).digest('hex');
     let version = '0.3.9',
+      dated = false,
       broken = false,
       tamper = false,
       installed = 0;
     const events: UpdateStatus[] = [];
     const updates = new Updates({
       temp,
-      current: '0.4.0',
+      current: '0.5.0',
       windows,
       publicKeys: [publicKey.export({ type: 'spki', format: 'pem' }).toString()],
       change: (state) => events.push(state),
@@ -200,7 +201,7 @@ test('updates require a newer signed manifest, correct installer and explicit in
               JSON.stringify({
                 payload: broken ? payload + ' ' : payload,
                 signature,
-                ...validity(payload, privateKey),
+                ...(dated ? validity(payload, privateKey) : {}),
               }),
             ),
           );
@@ -213,8 +214,10 @@ test('updates require a newer signed manifest, correct installer and explicit in
       },
     });
     assert.equal((await updates.run('install')).stage, 'idle');
+    assert.equal((await updates.run('check')).stage, 'error');
+    dated = true;
     assert.equal((await updates.run('check')).stage, 'current');
-    version = '0.4.0';
+    version = '0.5.0';
     assert.equal((await updates.run('check')).stage, 'current');
     version = '0.10.0';
     broken = true;
@@ -273,7 +276,7 @@ test('update transport rejects HTTP errors, empty and oversized manifests and st
   let opened = false;
   const updates = new Updates({
     temp,
-    current: '0.4.0',
+    current: '0.5.0',
     windows: true,
     publicKeys: [publicKey.export({ type: 'spki', format: 'pem' }).toString()],
     change: () => {},
@@ -381,7 +384,7 @@ test('Update proofs bind both dates to the exact payload and a trusted key, incl
   const good = validity(payload, key, now);
   let fields: object = {};
   const updates = new Updates({
-    current: '0.4.0',
+    current: '0.5.0',
     publicKeys: keys.map((k) => String(k.publicKey.export({ type: 'spki', format: 'pem' }))),
     clock: () => now,
     temp: tmpdir(),
