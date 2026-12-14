@@ -27,3 +27,13 @@ export function isNewVersion(version, refs) {
   }
   return true;
 }
+
+export function latestBuildId(runs, head) {
+  const build = runs[0];
+  if (!build || !Number.isSafeInteger(build.id) || build.id < 1)
+    throw Error('No desktop push build found for this main commit.');
+  if (build.status !== 'completed' || build.conclusion !== 'success')
+    throw Error('Wait for a successful desktop push build on main. Check ' + build.html_url);
+  checkBuild(build, head);
+  return String(build.id);
+}
