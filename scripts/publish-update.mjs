@@ -3,15 +3,18 @@ import { execFileSync } from 'node:child_process';
 import { createHash, createPrivateKey, sign, verify } from 'node:crypto';
 import { createReadStream, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { checkBuild, isNewVersion } from './release-policy.mjs';
 import { releaseChanges } from './release-notes.mjs';
 
-// Keep the optional signing passphrase out of git and gh subprocesses.
+// Never pass signing material to git or gh, or write the environment key to disk.
+const signingKey = process.env.CLOCKSTITCH_UPDATE_PRIVATE_KEY;
+delete process.env.CLOCKSTITCH_UPDATE_PRIVATE_KEY;
 const passphrase = process.env.CLOCKSTITCH_PUBLISH_PASSPHRASE;
 delete process.env.CLOCKSTITCH_PUBLISH_PASSPHRASE;
 const repo = 'clockstitch/clockstitch';
 const [id, flag, ...other] = process.argv.slice(2);
-if (!/^\d+$/.test(id) || other.length || !['--prepare', '--publish'].includes(flag)) {
-  throw Error('Usage: npm run release:publish -- RUN_ID --prepare | --publish');
+if (!/^\d+$/.test(id) || other.length || !['--check', '--prepare', '--publish'].includes(flag)) {
+  throw Error('Usage: npm run release:publish -- RUN_ID --check | --prepare | --publish');
 }
 const run = (tool, ...args) =>
   execFileSync(tool, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
@@ -21,28 +24,24 @@ const head = run('git', 'rev-parse', 'HEAD');
 const fromCommit = (file) => JSON.parse(run('git', 'show', 'HEAD:' + file));
 const { version } = fromCommit('package.json');
 const { publicKeys } = fromCommit('src/update-key.json');
-if (!/^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/.test(version))
-  throw Error('Use a numeric release version.');
 const build = api('actions/runs/' + id);
-if (
-  build.head_sha !== head ||
-  build.event !== 'push' ||
-  build.head_branch !== 'main' ||
-  build.path !== '.github/workflows/desktop.yml' ||
-  build.status !== 'completed' ||
-  build.conclusion !== 'success'
-) {
-  throw Error('Expected a passing Clockstitch desktop push run for this commit on main.');
-}
+checkBuild(build, head);
 function checkTarget() {
   if (api('commits/main').sha !== head) throw Error('The checkout is no longer the head of main.');
-  if (api('git/matching-refs/tags/v' + version).some((ref) => ref.ref === 'refs/tags/v' + version))
-    throw Error('Version already tagged. Increase the version and run CI again.');
+  if (!isNewVersion(version, api('git/matching-refs/tags/v'))) {
+    if (flag === '--check') process.exit(0);
+    throw Error('Version already tagged or superseded. Increase the version and run CI again.');
+  }
 }
 checkTarget();
 const changes = releaseChanges(run('git', 'show', head + ':CHANGELOG.md'), version);
+if (flag === '--check') {
+  console.log('version=' + version);
+  process.exit(0);
+}
+if (process.env.GITHUB_ACTIONS && !signingKey) throw Error('Missing release environment signing key.');
 const key = createPrivateKey({
-  key: readFileSync(resolve('.publisher', 'updates-private.pem')),
+  key: signingKey ?? readFileSync(resolve('.publisher', 'updates-private.pem')),
   passphrase,
 });
 mkdirSync('release', { recursive: true });

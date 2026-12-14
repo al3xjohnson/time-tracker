@@ -84,6 +84,7 @@ export type UI = {
   setLogin: (enabled: boolean) => void;
   csv: { busy: boolean; failed: boolean; message: string };
   setCsv: (result: UI['csv']) => void;
+  undo?: { count: number; restore: () => void; dismiss: () => void };
   historyStatus?: 'error' | 'loading' | 'refreshing';
   theme: Theme;
   setTheme: (theme: Theme) => void;
@@ -255,7 +256,7 @@ function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number 
     rows.push(
       <button
         key={start}
-        aria-label={
+        aria-description={
           rangeTitle(start) +
           (start === weekStart(today, sundayStart) ? ', today is ' + dateLabel(today, true) : '')
         }
@@ -300,7 +301,7 @@ function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number 
             <ChevronLeft />
           </button>
           <label className="datelabel">
-            {new Date(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+            <span>{new Date(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>
             <input
               type="month"
               aria-label="Jump to month"
@@ -351,7 +352,7 @@ export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
         <WeekRange ui={ui} first={first} today={today} />
       ) : (
         <label className="datelabel">
-          {dateLabel(ui.date, true)}
+          <span>{dateLabel(ui.date, true)}</span>
           <input
             aria-label="Choose day"
             type="date"
@@ -406,7 +407,7 @@ export function Running({ ui }: { ui: UI }) {
   const n = running(ui.state).length;
   return (
     <div className="row">
-      <span className={'runinfo ' + (!n ? 'idle' : '')}>
+      <span className={'runinfo ' + (!n ? 'idle' : '')} tabIndex={compact ? -1 : undefined}>
         {n ? (
           <>
             <span className="dot" />

@@ -2,6 +2,7 @@
 // key, OS side effects and download transport are replaced. No runtime bypass.
 import { _electron as electron } from 'playwright';
 import axe from 'axe-core';
+import { checkDateField, checkProjectColors, checkSwitches, checkUndo } from './accessibility.mjs';
 import { join } from 'node:path';
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
@@ -75,7 +76,10 @@ try {
     if (!(await page.evaluate(() => !!window.axe))) await page.evaluate(axe.source);
     const issues = await page.evaluate(async () => {
       const result = await window.axe.run(document, {
-        runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] },
+        runOnly: {
+          type: 'tag',
+          values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'],
+        },
       });
       return result.violations.map((v) => [
         v.id,
@@ -95,6 +99,7 @@ try {
   for (const swatch of await p.locator('input[name=color]').all()) await swatch.click();
   for (const icon of await p.locator('.iconpicker button').all()) await icon.click();
   await audit('New project');
+  await checkProjectColors(p);
   await go('Create project');
   await go('Start Studio');
   await p.getByTitle('Edit Studio time entry').click();
@@ -119,11 +124,16 @@ try {
   assert.equal((await getState(p)).entries[0].note, 'Keep this draft1');
   await go('Start Studio');
   await audit('Timers');
+  await p.getByRole('button', { name: 'Timers', exact: true, description: '1 running' }).waitFor();
   await go('Add time');
   await p.getByLabel('Hours', { exact: true }).fill('1.5');
   await go('Set start time');
   await go('Auto start time');
   await audit('Add time');
+  await go('Set start time');
+  await go('Change day');
+  await p.getByRole('button', { name: 'Add note' }).press('Enter');
+  await p.locator('textarea[name=note]:focus').waitFor();
   await go('Close');
   const showMini = async () => {
     await p.evaluate(() => window.clockstitch.show('tray'));
@@ -157,6 +167,10 @@ try {
   const mini = await showMini();
   assert.deepEqual(await order(), ['ready', 'show', 'ready', 'show']);
   await audit('Mini timer', mini);
+  await mini
+    .getByRole('main')
+    .getByRole('heading', { level: 1, name: 'Mini timer' })
+    .waitFor({ state: 'attached' });
   await mini.getByTitle('Edit Studio', { exact: true }).click();
   await p.getByRole('dialog', { name: 'Edit project' }).waitFor();
   await go('Save');
@@ -172,6 +186,11 @@ try {
   await p.getByTitle('Previous month').click();
   await p.getByTitle('Next month').click();
   await audit('Week picker');
+  const week = p.getByRole('button', { pressed: true, description: /today is/ });
+  await week.waitFor();
+  const numbers = (await week.locator('span').allTextContents()).join(' ');
+  await p.getByRole('button', { name: numbers, exact: true, pressed: true }).waitFor();
+  await checkDateField(p, 'Jump to month');
   await p.keyboard.press('Escape');
   await click(await showMini(), 'Projects');
   await p.getByTitle('Pin Studio').click();
@@ -183,6 +202,7 @@ try {
   await audit('Projects');
   await go('Time entries');
   await audit('Time entries');
+  await checkDateField(p, 'Choose day');
   await go('Timeline');
   const pair = p.getByRole('button', { name: 'Studio · 2 time entries' });
   await pair.click();
@@ -211,6 +231,7 @@ try {
   await p.getByRole('switch', { name: 'Show seconds' }).click();
   await p.locator('summary').click();
   await audit('Settings');
+  await checkSwitches(p);
   assert.ok(!(await p.locator('main').innerText()).includes(env.CLOCKSTITCH_DATA_DIR));
   await go('Open data folder');
   const refused = p.getByText(/Could not open the data folder/);
@@ -228,10 +249,12 @@ try {
   for (const name of ['Copy Grok instructions', 'Copy test command', 'Copy MCP config']) await go(name);
   for (const summary of await p.locator('summary').all()) await summary.click();
   await go('Back to settings');
-  await go('Manage backups');
+  await p.getByRole('button', { name: 'Manage backups' }).press('Enter');
+  await p.locator('main h1:focus').filter({ hasText: 'Local backups' }).waitFor();
   await go('Open folder');
   await audit('Backups');
-  await go('Back to Settings');
+  await p.getByRole('button', { name: 'Back to Settings' }).press('Enter');
+  await p.locator('button:focus').filter({ hasText: 'Manage backups' }).waitFor();
   assert.equal((await calls()).filter((c) => c.startsWith('copied ')).length, 3);
   assert.ok((await calls()).includes('opened Backups'));
   const expired = issued - 86400000;
@@ -282,6 +305,45 @@ try {
       process.platform === 'win32' ? 'opened Clockstitch-Setup.exe' : 'opened Clockstitch.dmg',
     ),
   );
+  await go('Timers');
+  await go('Start Studio');
+  await go('New project');
+  await p.getByLabel('Project name').fill('Planning');
+  await p.getByLabel('Start timer now').check();
+  await go('Create project');
+  await go('Run both');
+  await p.getByRole('button', { name: 'Timers', exact: true, description: '2 running' }).waitFor();
+  await audit('Parallel timers');
+  await showMini();
+  const stopAll = mini.getByRole('button', { name: 'Stop all', exact: true });
+  const confirmation = mini.getByRole('dialog', { name: 'Stop all timers?' });
+  await stopAll.press('Enter');
+  await confirmation.waitFor();
+  await mini.keyboard.press('Escape');
+  await confirmation.waitFor({ state: 'detached' });
+  assert.ok(await stopAll.evaluate((el) => el === document.activeElement));
+  await stopAll.press('Enter');
+  await confirmation.getByRole('button', { name: 'Stop all' }).press('Enter');
+  await confirmation.waitFor({ state: 'detached' });
+  const idle = mini.getByText('No timers running', { exact: true });
+  await idle.waitFor();
+  assert.ok(
+    await idle.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return (
+        el.matches(':focus-visible') &&
+        style.clipPath === 'none' &&
+        style.outlineStyle !== 'none' &&
+        parseFloat(style.outlineWidth) > 0
+      );
+    }),
+    'Stopping all timers must leave keyboard focus on the visible idle status',
+  );
+  await mini.keyboard.press('Tab');
+  assert.ok(
+    await mini.getByTitle('Edit Studio', { exact: true }).evaluate((el) => el === document.activeElement),
+  );
+  await p.getByRole('button', { name: 'Start Studio' }).waitFor();
   // An old week that failed in the list needs its own fetch in Add time.
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler('history');
@@ -292,11 +354,13 @@ try {
     });
   });
   await go('Time entries');
+  const previousDay = p.getByTitle('Previous day');
   for (let n = 0; n < 16; n++) {
-    await p.getByTitle('Previous day').click();
+    await previousDay.press('Enter');
     if (await p.locator('.history-status').innerText()) break;
   }
   await p.getByText(/Could not load this week/).waitFor();
+  assert.ok(await previousDay.evaluate((el) => el === document.activeElement));
   await go('Add time');
   await p.getByRole('dialog', { name: 'Add time' }).getByRole('combobox').selectOption('1');
   await p.getByLabel('Hours', { exact: true }).fill('1');
@@ -310,9 +374,16 @@ try {
       return [];
     });
   });
-  for (let n = 0; n < 7; n++) await p.getByTitle('Previous day').click();
+  for (let n = 0; n < 7; n++) await previousDay.press('Enter');
   await p.getByText('No entries this day').waitFor();
   assert.equal(await app.evaluate(() => globalThis.reads), 2);
+  assert.ok(await previousDay.evaluate((el) => el === document.activeElement));
+  await go('Timeline');
+  const nextDay = p.getByTitle('Next day');
+  await nextDay.press('Enter');
+  await p.locator('.day .axis').waitFor();
+  assert.ok(await nextDay.evaluate((el) => el === document.activeElement));
+  await checkUndo(p, audit);
   // Keep the real renderer and preload. Stub startup and delayed replies without changing OS login items.
   const setup = await p.evaluate(() => window.clockstitch.setup());
   await app.evaluate(({ ipcMain }, setup) => {

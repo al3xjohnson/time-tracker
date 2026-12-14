@@ -60,6 +60,8 @@ Choose **Add time**, select a project and type hours, for example `1.5`. Review 
 
 **Time entries → List** contains your history. Click an entry to edit hours and minutes, or select **Adjust times** for exact timestamps. **Timeline** shows overlaps by project. Select a block to edit it. A numbered block lets you pick between closely spaced entries.
 
+After deleting a finished entry from an active project, choose **Undo** near the top of **Time entries** to restore it. Undo stays available until you dismiss it, the data changes, or you quit Clockstitch.
+
 ![Timeline with one row per project](screenshots/day.png)
 
 ### 4. Review totals
@@ -88,7 +90,7 @@ Shortcuts apply while Clockstitch has focus. Number keys work on today’s Timer
 
 **How do I change colors?** Choose **Settings → Appearance → Light, Dark or System**. To change a project icon or color, click its name and expand **Color, icon and pin**.
 
-**Where is my data?** Check **Settings → Local data**. Time entries stay on this computer. Installed builds contact GitHub for updates. CSV exports and backup files include notes. Keep a private copy on another drive. See [backup and restore](docs/guide.md#local-backups-and-restore), [CSV format](docs/guide.md#move-projects-and-entries-with-csv) and [security](SECURITY.md).
+**Where is my data?** Check **Settings → Local data**. Time entries stay on this computer. Installed builds contact GitHub for updates. CSV exports and backup files include notes. Use **Settings → Backup destination** for [automatic copies to a private OneDrive or Google Drive folder](docs/guide.md#copy-backups-to-onedrive-or-google-drive). See [backup and restore](docs/guide.md#local-backups-and-restore), [CSV format](docs/guide.md#move-projects-and-entries-with-csv) and [security](SECURITY.md).
 
 **Why is the connector offline?** Open Clockstitch and enable **Settings → Integrations → Local access**. Run **Test local helper**. Copy fresh instructions or MCP configuration if you moved the app. A client needs local execution on this computer.
 

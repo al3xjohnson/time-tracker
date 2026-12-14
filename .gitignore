@@ -8,6 +8,7 @@ release/
 *.db
 Backups/
 local-access.json
+backup-destination.json*
 .env
 .env.*
 .npmrc
