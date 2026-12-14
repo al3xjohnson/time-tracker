@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { getEventListeners } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -65,6 +66,8 @@ test('starting a second project requires an explicit choice, including create an
     /Use Start/,
   );
   assert.throws(() => tracker.apply({ kind: 'archive', id: 1, archived: true }), /Stop/);
+  assert.throws(() => tracker.apply({ kind: 'delete', id: before.entries[0].id }), /Stop the timer/);
+  assert.deepEqual(tracker.snapshot(), before);
   tracker.close();
 });
 test('three concurrent timers are independent, repeated starts and stops are idempotent', () => {
@@ -139,6 +142,69 @@ test('manual intervals can touch, cannot overlap in one project, and are preserv
   assert.equal(tracker.snapshot().entries.length, 3);
   tracker.close();
 });
+test('stale edits and invalid control actions leave stored data unchanged', (t) => {
+  const { tracker } = fixture();
+  t.after(() => tracker.close());
+  const save = { kind: 'save', projectId: 1, start: 100, end: 200, note: 'Original' } as const;
+  const { id } = tracker.apply(save).entries[0];
+  tracker.apply({ kind: 'archive', id: 2, archived: true });
+  const before = tracker.snapshot();
+  assert.throws(() => tracker.apply({ ...save, id, projectId: 2 }), /Restore that project first/);
+  assert.throws(() => tracker.apply({ kind: 'start', id: 99 }), /project no longer exists/);
+  assert.throws(
+    // @ts-expect-error Legacy settings cannot grant access.
+    () => tracker.apply({ kind: 'settings', key: 'control', value: true }),
+    { name: 'ZodError' },
+  );
+  assert.throws(
+    () => tracker.apply({ kind: 'answer', request: 'stale', decision: 'allow' }),
+    /no active request/,
+  );
+  assert.deepEqual(tracker.snapshot(), before);
+  tracker.apply({ kind: 'delete', id });
+  assert.throws(() => tracker.apply({ ...save, id, note: 'Edited' }), /entry no longer exists/);
+  assert.deepEqual(tracker.snapshot().entries, []);
+});
+
+test('history includes long sessions saved or stopped after the first lookup', (t) => {
+  const week = weekStart(new Date(2026, 1, 12).getTime());
+  let now = week;
+  const tracker = new Tracker(':memory:', () => now);
+  t.after(() => tracker.close());
+  tracker.apply(create('Timer', true));
+  tracker.apply(create('Manual'));
+  now = addDays(week, 28);
+  const history = () => tracker.history(week, tracker.currentSince());
+  assert.deepEqual(history(), []);
+  const end = addDays(week, 10);
+  tracker.apply({ kind: 'save', projectId: 2, start: week, end, note: 'Crosses weeks' });
+  assert.deepEqual(
+    history().map((e) => e.end),
+    [end],
+  );
+  tracker.apply({ kind: 'stop', id: 1 });
+  const stopped = now;
+  // The live window owns the stopped timer until it ages into history.
+  assert.deepEqual(
+    tracker.current().entries.map((e) => e.end),
+    [stopped],
+  );
+  now = addDays(now, 21);
+  assert.deepEqual(
+    history().map((e) => e.end),
+    [end, stopped],
+  );
+});
+
+test('instant stops and timers ahead of the clock do not add time or inflate counts', () => {
+  const entries = [sample(1, 100, 200), sample(1, 250, 250), sample(2, 400, null)];
+  const report = summary(entries, 0, 500, 300);
+  assert.equal(report.elapsed, 100);
+  assert.equal(report.total, 100);
+  assert.deepEqual([...report.totals], [[1, 100]]);
+  assert.deepEqual([...report.counts], [[1, 1]]);
+});
+
 test('project hours include nested intervals, elapsed time is the union, clipped at midnight', () => {
   const entries = [
     sample(1, 100, 400),
@@ -192,6 +258,9 @@ test('restart preserves running timestamps, notes and opt-in preferences', () =>
     db.apply({ kind: 'save', id: 1, projectId: 1, start: 5000, end: null, note: 'Note' });
     const before = db.apply({ kind: 'settings', key: 'seconds', value: false });
     db.close();
+    const future = new DatabaseSync(path);
+    future.exec("INSERT INTO preferences(key,value) VALUES('future-setting',1)");
+    future.close();
     const again = new Tracker(path);
     assert.deepEqual(again.snapshot(), before);
     again.close();
@@ -253,6 +322,31 @@ test('no client can provide its own overlap approval or replay a decision', asyn
   assert.throws(() => svc.dispatch(revision, { kind: 'start', id: 3, mode: 'switch' }), /changed/);
   svc.close();
 });
+test('a disconnected client cannot open an approval or cancel a later request', async (t) => {
+  const { svc, act, enable } = connection();
+  t.after(() => svc.close());
+  const code = enable();
+  const before = svc.snapshot();
+  const start = { op: 'start', id: 1 } as const;
+  await assert.rejects(svc.tool('Local MCP', start, AbortSignal.abort(), code), /Client disconnected/);
+  assert.deepEqual(svc.snapshot(), before);
+
+  const first = new AbortController();
+  const denied = svc.tool('Local MCP', start, first.signal, code);
+  const [disconnect] = getEventListeners(first.signal, 'abort');
+  act({ kind: 'answer', request: svc.snapshot().pending!.id, decision: 'deny' });
+  await assert.rejects(denied, /denied/);
+  assert.deepEqual(getEventListeners(first.signal, 'abort'), []);
+  const second = svc.tool('Desktop helper', start, new AbortController().signal, code);
+  const waiting = svc.snapshot();
+  first.abort();
+  // A disconnect callback already queued before cleanup belongs to the first request.
+  disconnect.call(first.signal, new Event('abort'));
+  assert.deepEqual(svc.snapshot(), waiting);
+  act({ kind: 'answer', request: waiting.pending!.id, decision: 'allow' });
+  assert.deepEqual(await second, { projectId: 1, running: true, switched: false });
+});
+
 test('timeout, disconnect, denial, and revocation default to no change', async () => {
   for (const mode of ['timeout', 'abort', 'deny', 'disable', 'change', 'expiry']) {
     let now = 1000;
@@ -311,4 +405,26 @@ test('SQLite lock waiting is already configured when the schema version is read'
   const store = new Tracker(':memory:');
   store.close();
   assert.equal(observed, 2000);
+});
+
+test('timer requests reject missing projects and skip approval for unchanged state', async (t) => {
+  const { svc, act, enable } = connection();
+  t.after(() => svc.close());
+  const code = enable();
+  const signal = new AbortController().signal;
+  const request = (op: 'start' | 'stop', id = 1) => svc.tool('Local MCP', { op, id }, signal, code);
+  await assert.rejects(request('start', 999), /Unknown or archived project/);
+  for (const running of [false, true]) {
+    if (running) act({ kind: 'start', id: 1 });
+    const before = svc.snapshot();
+    assert.deepEqual(await request(running ? 'start' : 'stop'), {
+      projectId: 1,
+      running,
+      unchanged: true,
+    });
+    assert.deepEqual(svc.snapshot(), before);
+  }
+  const stop = request('stop');
+  act({ kind: 'answer', request: svc.snapshot().pending!.id, decision: 'allow' });
+  assert.deepEqual(await stop, { projectId: 1, running: false, switched: false });
 });

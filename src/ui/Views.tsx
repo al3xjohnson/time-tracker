@@ -380,7 +380,7 @@ export function Day({ ui }: { ui: UI }) {
                     <button
                       className="iconbutton"
                       title={'Add time for ' + p.name}
-                      onClick={() => ui.open({ kind: 'session', date, projectId: p.id })}
+                      onClick={() => ui.open({ kind: 'add', date, projectId: p.id })}
                     >
                       <Plus />
                     </button>

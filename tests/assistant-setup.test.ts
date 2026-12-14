@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { profileId, pruneProfiles, readProfile, saveProfile } from '../src/helper-profiles';
@@ -102,4 +102,13 @@ test('the reusable private skill is independent of the machine, assistant and cr
     /[0-9a-f]{64}|--connection|CLOCKSTITCH_CONNECTION|[A-Z]:\\|\/Users\/|Grok Bot|Codex|Claude/i,
   );
   assert.ok(skillRequest(skill).endsWith(skill.trim()));
+});
+
+test('a failed profile rename leaves no temporary credential behind', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-profile-'));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const destination = 'helper-' + profileId(code) + '.key';
+  mkdirSync(join(dir, destination));
+  assert.throws(() => saveProfile(dir, code));
+  assert.deepEqual(readdirSync(dir), [destination]);
 });

@@ -367,7 +367,7 @@ function NewConnection({ ui, onClose }: { ui: UI; onClose: (name?: string) => vo
       for (let n = 2; used.has(projectKey(candidate)); n++) candidate = base + ' ' + n;
       return candidate;
     };
-    if (!name.trim() || name === suggestion(assistant || 'other')) setName(suggestion(next));
+    if (!name.trim() || (assistant && name === suggestion(assistant))) setName(suggestion(next));
     setAssistant(next);
   }
   return (

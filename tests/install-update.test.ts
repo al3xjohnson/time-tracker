@@ -1,4 +1,8 @@
 import test from 'node:test';
+import fs from 'node:fs/promises';
+import childProcess, { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { join, win32 } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -111,4 +115,81 @@ test('Mac stages a verified bundle beside the app and detaches on copy failure',
     ),
     /from Applications/,
   );
+});
+
+test('Mac update reports missing helper, staging errors and failed disk image attachment', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'clockstitch-stage-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const contents = join(root, 'Clockstitch.app', 'Contents');
+  const helper = join(contents, 'Helpers', 'ClockstitchUpdate');
+  const update = () =>
+    macUpdate(join(root, 'sample.dmg'), join(contents, 'MacOS', 'Clockstitch'), '0.5.1', async () =>
+      assert.fail('Unexpected relaunch'),
+    );
+  await mkdir(join(contents, 'Helpers'), { recursive: true });
+  await assert.rejects(update(), /helper is unavailable/);
+  await writeFile(helper, 'fixture', { mode: 0o700 });
+  let code: string | undefined = 'EROFS';
+  const stage = t.mock.method(fs, 'mkdtemp', async () => {
+    throw Object.assign(Error('staging failed'), { code });
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(update(), /writable Applications folder/);
+    code = 'ENOSPC';
+    await assert.rejects(update(), { code });
+    code = undefined;
+    await assert.rejects(update(), /staging failed/);
+  } finally {
+    stage.mock.restore();
+    syncBuiltinESMExports();
+  }
+  // Don't mount anything. Preserve a nonempty mount point on attachment failure.
+  let volume = '';
+  // Replace the function itself, since a method proxy preserves Node's
+  // custom promisify implementation and would still launch a subprocess.
+  const original = childProcess.execFile;
+  const commands: string[] = [];
+  let failAttach = true;
+  const tool = t.mock.fn(
+    (
+      path: string,
+      args: string[],
+      options: { timeout: number },
+      done: (err: Error | null, result?: { stdout: string }) => void,
+    ) => {
+      assert.equal(options.timeout, 120000);
+      if (path === '/usr/bin/ditto') {
+        commands.push('copy');
+        return done(Error('copy failed'));
+      }
+      assert.equal(path, '/usr/bin/hdiutil');
+      commands.push(args[0]);
+      if (!failAttach) return done(null, { stdout: 'ok\n' });
+      assert.equal(args[0], 'attach');
+      volume = args[4];
+      void writeFile(join(volume, 'unrelated'), 'keep').then(() => done(Error('attachment failed')), done);
+    },
+  );
+  Object.assign(childProcess, { execFile: tool });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(execFile, tool);
+    assert.equal(Reflect.has(execFile, promisify.custom), false);
+    await assert.rejects(update(), /attachment failed/);
+    assert.equal(tool.mock.callCount(), 1);
+    assert.deepEqual(await readdir(root), ['Clockstitch.app']);
+    assert.deepEqual(await readdir(volume), ['unrelated']);
+    failAttach = false;
+    await assert.rejects(update(), /copy failed/);
+    assert.deepEqual(commands, ['attach', 'attach', 'copy', 'detach']);
+    assert.deepEqual(await readdir(root), ['Clockstitch.app']);
+  } finally {
+    childProcess.execFile = original;
+    syncBuiltinESMExports();
+    if (volume) {
+      await rm(join(volume, 'unrelated'), { force: true });
+      await fs.rmdir(volume);
+    }
+  }
 });

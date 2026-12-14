@@ -50,6 +50,8 @@ test('Calendar boundaries contain each local hour exactly once, even on a midnig
     const repeat = Date.parse('2026-11-01T01:26:00-06:00');
     assert.equal(readLocal('2026-11-01T01:26', repeat), repeat);
     assert.equal(local(readLocal('2026-07-08T08:33')), '2026-07-08T08:33:00');
+    assert.equal(local(readLocal('2026-07-08T08:33:47')), '2026-07-08T08:33:47');
+    assert.ok(Number.isNaN(readLocal('2026-02-30T08:33:47')));
     assert.equal(span(-400), '0h 00m');
     assert.equal(span(1), '< 1m');
     assert.equal(span(3600000), '1h 00m');

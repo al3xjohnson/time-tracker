@@ -23,6 +23,7 @@ import {
   type BackupItem,
   type BackupKind,
   type BackupStatus,
+  type BackupReply,
   type Data,
   type RestorePreview,
   type State,
@@ -169,7 +170,7 @@ class BackupCopies {
   private readonly config: string;
   constructor(
     private local: string,
-    private clock: () => number = Date.now,
+    private clock: () => number,
   ) {
     this.config = join(local, '..', 'backup-destination.json');
     try {
@@ -393,6 +394,9 @@ export class Backups {
         items.push({ file, created: Number(match[1]), kind: match[2] as BackupKind, size: stat.size });
     }
     return items.sort((a, b) => b.created - a.created);
+  }
+  failure(error: unknown): BackupReply {
+    return { error: error instanceof Error ? error.message : 'Backup failed.', status: this.status() };
   }
   status(): BackupStatus {
     try {

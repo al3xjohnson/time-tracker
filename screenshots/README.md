@@ -2,9 +2,11 @@
 
 [Back to Clockstitch](../README.md) · [Release notes](../CHANGELOG.md) · [Design](../DESIGN.md)
 
-[Main pages](#main-pages) · [Mini tracker](#mini-tracker) · [Tracking](#tracking) · [Time entries](#time-entries) · [Data and access](#data-and-access)
+[Main pages](#main-pages) · [Integrations](#integrations) · [Mini timer](#mini-tracker) · [Tracking](#tracking) · [Time entries](#time-entries) · [Data and access](#data-and-access)
 
-These 36 captures use the desktop renderer with example projects and a fixed clock. Review the full pages, the small window and six mini timer states. Settings, approvals, updates and backups illustrate local test data. Select an image to see it at full size.
+Explore 41 screenshots of the desktop app, including six views of the mini timer. Select any image to see it at full size.
+
+The gallery uses sample projects and a fixed clock. The sample update banner shows the background download feature in development. See the [latest release](https://github.com/clockstitch/clockstitch/releases/latest) for what’s available to download.
 
 ## Main pages
 
@@ -48,7 +50,9 @@ These 36 captures use the desktop renderer with example projects and a fixed clo
 
 [![Local backups](backups.png)](backups.png)
 
-### Integrations
+## Integrations
+
+These screens show [guided setup](../docs/guide.md#guided-setup), individual assistant permissions and recent activity. For the controls in your installation, see [Connect an assistant](../docs/guide.md#connect-an-assistant).
 
 [![Choose an assistant](assistant-choose.png)](assistant-choose.png)
 
@@ -140,9 +144,9 @@ These 36 captures use the desktop renderer with example projects and a fixed clo
 
 [![Delete an entry](delete-time.png)](delete-time.png)
 
-### Choose an overlapping timeline block
+### Choose an entry from a grouped timeline block
 
-[![Choose an overlapping timeline block](grouped.png)](grouped.png)
+[![Choose a time entry dialog listing three sessions in a single timeline block](grouped.png)](grouped.png)
 
 ### Choose a week
 
@@ -172,4 +176,4 @@ These 36 captures use the desktop renderer with example projects and a fixed clo
 
 ## Refresh the gallery
 
-After [setting up the development environment](../RELEASING.md), run `npm run screenshots` from the repository root and review the PNG changes. The script opens an isolated Electron window and uses sample data. It leaves the separate local and CI [visual test references](../TESTING.md) untouched.
+Follow the [development setup](../README.md#development), then run `npm run screenshots` from the repository root. The script opens an isolated Electron window and writes PNGs to this folder. Review the changed images and update the gallery links and count if you add or remove a view. The [visual test baselines](../TESTING.md#visual-changes) are separate.

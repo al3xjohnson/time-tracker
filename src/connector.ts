@@ -1,73 +1,23 @@
 import { readProfile } from './helper-profiles';
-import { profileDir } from './profile';
-import { readFileSync } from 'node:fs';
+import { connectorRoot, profileDir } from './profile';
+import { request } from './connector-client';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { createConnection } from 'node:net';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { projectFields, timeFields, type Tool } from './model';
-import { validAddress, parseCommand } from './commands';
+import { parseCommand } from './commands';
 import { version } from '../package.json';
 
 const dataDir = profileDir(
-  process.platform === 'win32'
-    ? process.env.LOCALAPPDATA || process.env.APPDATA || join(homedir(), 'AppData', 'Roaming')
-    : join(homedir(), 'Library', 'Application Support'),
+  connectorRoot(process.platform, process.env, homedir()),
   process.env.CLOCKSTITCH_DATA_DIR,
 );
 const args = process.argv.slice(2);
 let connection: string | undefined;
-function request(input: Tool, signal?: AbortSignal): Promise<unknown> {
-  const unavailable = 'Open Clockstitch and connect an assistant in Settings → Integrations.';
-  return new Promise((resolve, reject) => {
-    let descriptor;
-    try {
-      descriptor = JSON.parse(readFileSync(join(dataDir, 'local-access.json'), 'utf8'));
-    } catch {
-      return reject(Error(unavailable));
-    }
-    const { address, token } = descriptor;
-    if (!validAddress(address)) return reject(Error(unavailable));
-    const socket = createConnection(address);
-    const abort = () => socket.destroy();
-    socket.on('error', () => reject(Error(unavailable)));
-    socket.once('close', () => {
-      signal?.removeEventListener('abort', abort);
-      reject(Error('Clockstitch closed the connection.'));
-    });
-    socket.setTimeout(input.op === 'import' || input.op === 'export' ? 180000 : 49000, abort);
-    if (signal?.aborted) {
-      abort();
-      return;
-    }
-    signal?.addEventListener('abort', abort, { once: true });
-    socket.setEncoding('utf8');
-    socket.on('connect', () =>
-      socket.write(
-        JSON.stringify({ token, connection, input, source: signal ? 'Local MCP' : 'Desktop helper' }) + '\n',
-      ),
-    );
-    let buffer = '';
-    socket.on('data', (chunk) => {
-      buffer += chunk;
-      if (buffer.length > 4 * 1024 * 1024) return abort();
-      if (!buffer.includes('\n')) return;
-      try {
-        const reply = JSON.parse(buffer.slice(0, buffer.indexOf('\n')));
-        if (reply.error) reject(Error(reply.error));
-        else resolve(reply.result);
-      } catch {
-        reject(Error('Invalid response from Clockstitch.'));
-      }
-      socket.destroy();
-    });
-  });
-}
 async function invoke(input: Tool, signal: AbortSignal) {
   try {
-    const result = await request(input, signal);
+    const result = await request(dataDir, input, signal, connection);
     return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
   } catch (e) {
     return { isError: true, content: [{ type: 'text' as const, text: (e as Error).message }] };
@@ -179,7 +129,7 @@ async function main() {
     );
   const input = parseCommand(args);
   if (input === 'mcp') return mcp();
-  console.log(JSON.stringify(await request(input)));
+  console.log(JSON.stringify(await request(dataDir, input, undefined, connection)));
 }
 main().catch((e) => {
   console.error(e.message);

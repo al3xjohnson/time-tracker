@@ -62,7 +62,8 @@ export type Proposal = {
       end: number;
       previousEnd: number;
     }
-  | { op: 'import' | 'export' }
+  | { op: 'import' }
+  | { op: 'export' }
 );
 export type State = Data & {
   revision: number;
@@ -294,7 +295,8 @@ export function nextMinuteDelay(entries: Entry[], from: number, now: number) {
       continue;
     }
     count++;
-    delay = Math.min(delay, untilMinute(now - start), untilMinute(data.totals.get(e.projectId) ?? 0));
+    // This open entry has positive duration in the same window used by summary().
+    delay = Math.min(delay, untilMinute(now - start), untilMinute(data.totals.get(e.projectId)!));
   }
   if (count) delay = Math.min(delay, untilMinute(data.elapsed), untilMinute(data.total, count));
   if (count > 1) delay = Math.min(delay, untilMinute(data.total - data.elapsed, count - 1));
