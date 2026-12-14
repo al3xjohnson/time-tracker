@@ -1,7 +1,7 @@
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mkdir } from 'node:fs/promises';
-import { launchElectron, tempHome, clean, click } from './desktop-fixture.mjs';
+import { captureFailure, launchElectron, tempHome, clean, click } from './desktop-fixture.mjs';
 import assert from 'node:assert/strict';
 
 const now = new Date(2026, 11, 13, 14, 32, 15).getTime();
@@ -189,6 +189,9 @@ try {
   await load('empty', true, 285);
   await take('quick-empty');
   assert.deepEqual(errors, []);
+} catch (error) {
+  await captureFailure('screenshots', app, error);
+  throw error;
 } finally {
   await clean(home, app);
 }
