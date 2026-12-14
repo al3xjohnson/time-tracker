@@ -104,7 +104,7 @@ export function Projects({ ui }: { ui: UI }) {
         const edit = () => open({ kind: 'project', project: p });
         return (
           <div key={p.id} className="project entry" style={style(p.color)}>
-            <Name p={p} sub={archived ? 'Archived' : p.pinned ? 'Pinned' : ''} onClick={edit} />
+            <Name p={p} sub={archived && 'Archived'} onClick={edit} />
             <span className="mono">{duration(data.totals.get(p.id) ?? 0, state.settings.seconds)}</span>
             {!archived && (
               <button
