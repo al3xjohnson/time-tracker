@@ -8,6 +8,8 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -29,6 +31,7 @@ const startTime = Date.parse('2026-12-13T13:00:00Z');
 const hour = 3600000;
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'clockstitch-backup-'));
+  const external = mkdtempSync(join(tmpdir(), 'clockstitch-drive-'));
   const file = join(dir, 'clockstitch.sqlite');
   let now = startTime;
   const clock = () => now;
@@ -44,8 +47,9 @@ function fixture(t: TestContext) {
   t.after(() => {
     svc.close();
     rmSync(dir, { recursive: true, force: true });
+    rmSync(external, { recursive: true, force: true });
   });
-  return { b, store, svc, state, dir, file, auto, act, project, clock, advance };
+  return { b, store, svc, state, dir, external, file, auto, act, project, clock, advance };
 }
 
 test('post-write verification rejects a valid SQLite file whose rows changed after hashing', (t) => {
@@ -561,23 +565,27 @@ test('backup discovery and interrupted backup cleanup only manage Clockstitch fi
 });
 
 test('A private folder receives verified snapshots, never the active database or old history files', (t) => {
-  const { b, dir, project, auto, store, state, advance } = fixture(t);
+  const { b, dir, external, project, auto, store, state, advance, clock } = fixture(t);
   project('OneDrive example');
   auto();
-  const target = join(dir, 'OneDrive');
+  const nested = join(dir, 'Browser');
+  mkdirSync(nested);
+  const target = join(external, 'OneDrive');
   mkdirSync(target);
   assert.throws(() => b.setDestination(dir), /outside/);
   assert.throws(() => b.setDestination(b.folder), /outside/);
-  assert.throws(() => b.setDestination(join(dir, 'missing')));
+  assert.throws(() => b.setDestination(nested), /outside/);
+  assert.throws(() => b.setDestination(''));
+  assert.throws(() => b.setDestination(join(external, 'missing')));
   assert.equal(b.status().destination, undefined);
   advance(1);
   b.setDestination(target);
   const [first] = readdirSync(target);
   assert.match(first, /-manual-/);
   assert.equal(readdirSync(target).length, 1);
-  assert.ok(b.status().destination?.copiedAt);
+  assert.equal(b.status().destination?.copiedAt, clock());
   assert.equal(b.preview(join(target, first), state()).projects, 1);
-  const reopened = new Backups(dir, store);
+  const reopened = new Backups(dir, store, clock);
   assert.equal(reopened.status().destination?.folder, b.status().destination?.folder);
   project('Next');
   assert.ok(reopened.automatic(state()));
@@ -587,28 +595,29 @@ test('A private folder receives verified snapshots, never the active database or
     assert.deepEqual(readFileSync(join(target, file)), readFileSync(join(b.folder, file)));
     assert.equal(readBackup(join(target, file)).data.projects.length, file === first ? 1 : 2);
   }
-  const other = join(dir, 'Google Drive');
+  const other = join(external, 'Google Drive');
   mkdirSync(other);
   reopened.setDestination(other);
   assert.equal(readdirSync(target).length, 5);
   assert.equal(readdirSync(other).length, 1);
   reopened.setDestination(null);
-  const stopped = new Backups(dir, store);
+  const stopped = new Backups(dir, store, clock);
   assert.equal(stopped.status().destination, undefined);
   stopped.create('manual');
   assert.equal(readdirSync(other).length, 1);
 });
 
 test('Offline destination retries after restart even without new changes, leaving unrelated files alone', (t) => {
-  const { b, dir, store, project, auto, state, advance } = fixture(t);
-  const folder = join(dir, 'Drive'),
-    offline = join(dir, 'offline');
+  const { b, dir, external, store, project, auto, state, advance } = fixture(t);
+  const folder = join(external, 'Drive'),
+    offline = join(external, 'offline');
   mkdirSync(folder);
   b.setDestination(folder);
   renameSync(folder, offline);
   project('Offline');
   advance(100);
   assert.equal(auto(), true);
+  assert.equal(auto(), false);
   const file = b.status().items[0].file;
   assert.equal(readBackup(join(b.folder, file)).data.projects.length, 1);
   assert.equal(b.status().warning, '');
@@ -623,6 +632,9 @@ test('Offline destination retries after restart even without new changes, leavin
   assert.ok(restarted.automatic(state()));
   assert.match(restarted.status().destination!.warning, /retry/);
   assert.equal(readFileSync(target, 'utf8'), 'unrelated');
+  const configIno = statSync(join(dir, 'backup-destination.json')).ino;
+  assert.equal(restarted.automatic(state()), false);
+  assert.equal(statSync(join(dir, 'backup-destination.json')).ino, configIno);
   rmSync(target);
   assert.ok(restarted.automatic(state()));
   assert.equal(restarted.status().destination?.warning, '');
@@ -632,7 +644,7 @@ test('Offline destination retries after restart even without new changes, leavin
 });
 
 test('A damaged destination configuration cannot redirect copies or prevent local backups', (t) => {
-  const { dir, store } = fixture(t);
+  const { dir, external, store } = fixture(t);
   writeFileSync(join(dir, 'backup-destination.json'), JSON.stringify({ folder: '../relative', pending: [] }));
   const b = new Backups(dir, store);
   assert.match(b.status().destination!.warning, /Choose a folder/);
@@ -640,11 +652,29 @@ test('A damaged destination configuration cannot redirect copies or prevent loca
   assert.equal(b.status().items.length, 1);
   b.setDestination(null);
   assert.equal(b.status().destination, undefined);
+  const linked = join(external, 'linked.json');
+  writeFileSync(linked, JSON.stringify({ folder: external, pending: [], cleanup: true, managed: [] }));
+  symlinkSync(linked, join(dir, 'backup-destination.json'));
+  const withLink = new Backups(dir, store);
+  assert.match(withLink.status().destination!.warning, /Choose a folder/);
+});
+
+test('Status retains destination when the local Backups folder is unavailable', (t) => {
+  const { b, external } = fixture(t);
+  const folder = join(external, 'Cloud');
+  mkdirSync(folder);
+  b.setDestination(folder);
+  rmSync(b.folder, { recursive: true, force: true });
+  writeFileSync(b.folder, 'blocked');
+  const status = b.status();
+  assert.match(status.warning, /Backups folder/);
+  assert.equal(status.destination?.folder, b.status().destination?.folder);
+  assert.ok(status.destination?.folder.endsWith('Cloud'));
 });
 
 test('Synced cleanup keeps five recent and seven previous daily snapshots across restarts', (t) => {
-  const { b, dir, advance, store, clock, project } = fixture(t);
-  const folder = join(dir, 'OneDrive');
+  const { b, dir, external, advance, store, clock, project } = fixture(t);
+  const folder = join(external, 'OneDrive');
   mkdirSync(folder);
   project('Keep');
   const foreign = b.create('auto');
@@ -676,17 +706,24 @@ test('Synced cleanup keeps five recent and seven previous daily snapshots across
 });
 
 test('Cleanup can be disabled and never deletes replaced backups', (t) => {
-  const { b, dir, advance } = fixture(t);
-  const folder = join(dir, 'Google Drive');
+  const { b, external, advance, project } = fixture(t);
+  const folder = join(external, 'Google Drive');
   mkdirSync(folder);
   b.setDestination(folder);
   const first = join(folder, b.create('auto').file);
   writeFileSync(first, 'not a backup');
+  project('Different');
+  advance(1);
+  const second = join(folder, b.create('auto').file);
+  advance(1);
+  const replacement = b.create('manual');
+  copyFileSync(join(b.folder, replacement.file), second);
   for (let i = 0; i < 6; i++) {
     advance(1);
     b.create('auto');
   }
   assert.equal(readFileSync(first, 'utf8'), 'not a backup');
+  assert.equal(readBackup(second).kind, 'manual');
   assert.match(b.status().destination!.warning, /clean up/);
   b.setDestination(folder, false);
   const before = readdirSync(folder).length;
@@ -699,8 +736,8 @@ test('Cleanup can be disabled and never deletes replaced backups', (t) => {
 });
 
 test('Failed cleanup waits for the next backup instead of retrying on idle checks', (t) => {
-  const { b, dir, advance, auto, project } = fixture(t);
-  const folder = join(dir, 'Drive');
+  const { b, external, advance, auto, project } = fixture(t);
+  const folder = join(external, 'Drive');
   mkdirSync(folder);
   project('Example');
   assert.equal(auto(), true);

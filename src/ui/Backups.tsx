@@ -46,7 +46,10 @@ export function BackupDestination() {
     void api
       .backup({ kind: 'list' })
       .then((reply) => {
-        if (pending) setDestination(reply.status?.destination);
+        if (pending) {
+          setDestination(reply.status?.destination);
+          if (!reply.status && reply.error) setError(reply.error);
+        }
       })
       .catch(() => {
         if (pending) setError('Could not load the backup destination.');
@@ -98,14 +101,14 @@ export function BackupDestination() {
           </p>
         )}
       </div>
-      <div className="stack">
+      <div className="update-actions">
         <button className="outline" disabled={busy} onClick={() => choose('chooseDestination')}>
           <FolderOpen />
           {destination?.folder ? 'Change folder' : 'Choose folder'}
         </button>
-        {destination?.folder && (
+        {(destination?.folder || destination?.warning) && (
           <button className="ghost" disabled={busy} onClick={() => choose('stopCopies')}>
-            Stop copying
+            {destination?.folder ? 'Stop copying' : 'Clear setting'}
           </button>
         )}
       </div>

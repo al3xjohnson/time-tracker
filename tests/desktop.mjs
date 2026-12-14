@@ -10,6 +10,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import assert from 'node:assert/strict';
 
 const home = await mkdtemp(join(tmpdir(), 'clockstitch-desktop-'));
+const drive = await mkdtemp(join(tmpdir(), 'clockstitch-drive-'));
 const env = { ...process.env, CLOCKSTITCH_DATA_DIR: home, CLOCKSTITCH_NO_UPDATE_CHECK: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
 const executablePath = process.argv[2] ? resolve(process.argv[2]) : undefined;
@@ -589,7 +590,7 @@ try {
   await click('Start Coverling');
   await count(1);
   await click('Settings');
-  const synced = join(home, 'Test Drive');
+  const synced = join(drive, 'Test Drive');
   await mkdir(synced);
   await app.evaluate(({ dialog }, folder) => {
     const open = dialog.showOpenDialog,
@@ -877,4 +878,5 @@ try {
   await client?.close();
   await app?.close();
   await rm(home, { recursive: true, force: true, maxRetries: 3 });
+  await rm(drive, { recursive: true, force: true, maxRetries: 3 });
 }

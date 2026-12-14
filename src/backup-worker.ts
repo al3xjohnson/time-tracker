@@ -31,7 +31,7 @@ function execute(job: BackupJob): BackupReply {
       return { transfer: transfers.prepare(job.file) };
     case 'csv-commit':
       cache = undefined;
-      return { transfer: transfers.commit() };
+      return { transfer: transfers.commit(), status: backups.status() };
     case 'csv-cancel':
       transfers.cancel();
       return {};

@@ -432,7 +432,10 @@ async function checkBackups() {
     .run({ kind: 'automatic' })
     .catch(() => ({ error: 'Automatic backups unavailable.', status: undefined }));
   if ((status || error) && !quitting && !main.isDestroyed())
-    main.webContents.send('backups', error ? { items: status?.items ?? [], warning: error } : status);
+    main.webContents.send(
+      'backups',
+      error ? { items: status?.items ?? [], warning: error, destination: status?.destination } : status,
+    );
 }
 let choosingDestination = false;
 async function changeDestination(stop: boolean): Promise<BackupReply> {
@@ -442,8 +445,10 @@ async function changeDestination(stop: boolean): Promise<BackupReply> {
     let folder: string | null = null;
     let cleanup = false;
     if (!stop) {
+      const current = (await backups.run({ kind: 'list' })).status?.destination;
       const picked = await dialog.showOpenDialog(main, {
         title: 'Choose a private folder for backup copies',
+        defaultPath: current?.folder && existsSync(current.folder) ? current.folder : undefined,
         properties: ['openDirectory', 'createDirectory'],
       });
       if (picked.canceled || !picked.filePaths.length || quitting) return {};
@@ -452,7 +457,7 @@ async function changeDestination(stop: boolean): Promise<BackupReply> {
         type: 'question',
         message: 'Save backup copies in this folder?',
         checkboxLabel: 'Clean up older automatic copies from this device (recommended)',
-        checkboxChecked: true,
+        checkboxChecked: current?.folder ? current.cleanup : true,
         detail:
           folder +
           '\n\nClockstitch will create a backup now and copy each new backup here. Files include notes and are not encrypted by Clockstitch. Anyone with folder access can read them. With cleanup on, Clockstitch keeps the five newest automatic copies and one per day for seven prior active days. It never removes manual or safety copies.',
@@ -516,9 +521,10 @@ async function handleBackup(task: BackupTask): Promise<BackupReply> {
       case 'preview':
         return await backups.run({ kind: 'preview', file: task.file, revision: service.snapshot().revision });
       case 'browse': {
+        const destination = (await backups.run({ kind: 'list' })).status?.destination?.folder;
         const result = await dialog.showOpenDialog(main, {
           title: 'Choose a Clockstitch backup',
-          defaultPath: (await backups.run({ kind: 'list' })).status?.destination?.folder || backups.folder,
+          defaultPath: destination && existsSync(destination) ? destination : backups.folder,
           properties: ['openFile'],
           filters: [{ name: 'Clockstitch backups', extensions: ['sqlite'] }],
         });
@@ -587,11 +593,17 @@ async function transfer(op: 'import' | 'export', remote?: AbortSignal): Promise<
       cancelId: 0,
     });
     if (confirm.response !== 1 || revoked()) return { canceled: true };
-    await service.restoreWith(async (current) => {
-      if (current !== revision) throw Error('Clockstitch changed. Review the CSV again.');
-      const result = await backups.run({ kind: 'csv-commit' });
-      if (!result.transfer) throw Error(result.error || 'Import failed.');
-    });
+    let backupStatus: BackupReply['status'];
+    try {
+      await service.restoreWith(async (current) => {
+        if (current !== revision) throw Error('Clockstitch changed. Review the CSV again.');
+        const result = await backups.run({ kind: 'csv-commit' });
+        backupStatus = result.status;
+        if (!result.transfer) throw Error(result.error || 'Import failed.');
+      });
+    } finally {
+      if (backupStatus && !quitting && !main.isDestroyed()) main.webContents.send('backups', backupStatus);
+    }
     return { counts };
   } catch (e) {
     return { error: e instanceof Error ? e.message : 'Could not complete transfer.' };
