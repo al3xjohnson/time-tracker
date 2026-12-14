@@ -82,7 +82,7 @@ export function Timers({ ui }: { ui: UI }) {
   if (compact)
     return (
       <div className="popup">
-        <div className="pophead">
+        <header className="pophead">
           <Brand />
           <div className="right">
             <button className="iconbutton" title="Open Clockstitch" onClick={() => api.show('timers')}>
@@ -92,8 +92,9 @@ export function Timers({ ui }: { ui: UI }) {
               <ChevronDown />
             </button>
           </div>
-        </div>
-        <div className="quick">
+        </header>
+        <main className="quick">
+          <h1 className="sr-only">Mini timer</h1>
           <div className="spread">
             <Running ui={ui} />
             <small>Today</small>
@@ -110,7 +111,7 @@ export function Timers({ ui }: { ui: UI }) {
               Elapsed today <b>{span(data.elapsed)}</b>
             </div>
           </div>
-        </div>
+        </main>
         <nav className="appnav" aria-label="Open in Clockstitch">
           {destinations.map((k) => {
             const [label, I] = pages[k];

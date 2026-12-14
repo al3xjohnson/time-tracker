@@ -6,6 +6,7 @@ import { readLocal } from '../time-format';
 import {
   type UI,
   type Editor,
+  compact,
   style,
   colors,
   symbols,
@@ -39,8 +40,10 @@ export function Dialog({
       el.close();
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
       queueMicrotask(() => {
-        if (document.activeElement === document.body && !document.querySelector('dialog[open]'))
-          document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
+        if (document.activeElement === document.body && !document.querySelector('dialog[open]')) {
+          const fallback = compact ? 'main .runinfo' : 'main h1';
+          document.querySelector<HTMLElement>(fallback)?.focus({ preventScroll: true });
+        }
       });
     };
   }, []);
@@ -214,17 +217,19 @@ function ProjectEditor({ ui, close, error, project: p }: Props & { project?: Pro
             <legend>Color</legend>
             <div className="row">
               {colors.map(([label], i) => (
-                <input
-                  key={i}
-                  title={label}
-                  aria-label={label}
-                  type="radio"
-                  name="color"
-                  className="project"
-                  style={style(i)}
-                  checked={color === i}
-                  onChange={() => setColor(i)}
-                />
+                <label className="swatch" key={i}>
+                  <input
+                    title={label}
+                    aria-label={label}
+                    type="radio"
+                    name="color"
+                    className="project"
+                    style={style(i)}
+                    checked={color === i}
+                    onChange={() => setColor(i)}
+                  />
+                  <span>{label}</span>
+                </label>
               ))}
             </div>
           </fieldset>
@@ -432,6 +437,7 @@ function AddEntry({ ui, projectId, date, close, error }: Props & { projectId?: n
           <label>
             Note (optional)
             <textarea
+              autoFocus
               name="note"
               rows={2}
               maxLength={500}
