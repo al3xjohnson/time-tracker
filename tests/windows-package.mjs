@@ -1,5 +1,6 @@
 // Cross-platform inspection of an actual compiled NSIS installer. Native
 // shortcut, uninstall and registry behavior still needs a Windows machine.
+import { getCurrentFuseWire, FuseV1Options as F, FuseState } from '@electron/fuses';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -11,12 +12,12 @@ const tool = (name) =>
   existsSync(resolve('.cache/tools/bin', name)) ? resolve('.cache/tools/bin', name) : name;
 if (!process.argv[2]) throw Error('Pass the verification directory printed by the Windows installer build.');
 const stage = resolve(process.argv[2]),
-  installer = resolve('release/Tandem-Setup.exe');
-const check = await mkdtemp(join(tmpdir(), 'tandem-setup-'));
+  installer = resolve('release/Clockstitch-Setup.exe');
+const check = await mkdtemp(join(tmpdir(), 'clockstitch-setup-'));
 const cert = join(stage, 'test-public.pem');
 const verify = (file) => {
   const output = execFileSync(
-    process.env.TANDEM_SIGNTOOL || tool('osslsigncode'),
+    process.env.CLOCKSTITCH_SIGNTOOL || tool('osslsigncode'),
     ['verify', '-ignore-crl', ...(existsSync(cert) ? ['-CAfile', cert] : []), '-in', file],
     { encoding: 'utf8' },
   );
@@ -31,7 +32,7 @@ try {
   verify(installer);
   execFileSync(process.env.SEVENZIP || tool('7zz'), ['x', '-y', '-o' + check, installer]);
   const staging = join(check, 'Staging');
-  const uninstaller = (await entries(staging)).filter((p) => p.endsWith('Uninstall Tandem.exe'));
+  const uninstaller = (await entries(staging)).filter((p) => p.endsWith('Uninstall Clockstitch.exe'));
   assert.equal(uninstaller.length, 1);
   const un = join(staging, uninstaller[0]);
   verify(un);
@@ -43,12 +44,22 @@ try {
     const extracted = join(staging, arch),
       reference = join(stage, arch);
     const files = await entries(reference);
-    assert.deepEqual(await entries(extracted), [...files, 'tandem-install.id'].sort());
+    assert.deepEqual(await entries(extracted), [...files, 'clockstitch-install.id'].sort());
     for (const f of files) {
       assert.doesNotMatch(f, /\.sqlite|\.pfx|\.pem|\.key/i);
       assert.equal(await digest(join(extracted, f)), await digest(join(reference, f)), f);
     }
-    const exe = join(extracted, 'Tandem.exe');
+    const exe = join(extracted, 'Clockstitch.exe');
+    const fuses = await getCurrentFuseWire(exe);
+    for (const key of [
+      F.RunAsNode,
+      F.EnableCookieEncryption,
+      F.EnableEmbeddedAsarIntegrityValidation,
+      F.OnlyLoadAppFromAsar,
+    ])
+      assert.equal(fuses[key], FuseState.ENABLE);
+    for (const key of [F.EnableNodeOptionsEnvironmentVariable, F.GrantFileProtocolExtraPrivileges])
+      assert.equal(fuses[key], FuseState.DISABLE);
     const archive = await readFile(join(extracted, 'resources', 'app.asar'));
     for (const item of [
       'main.cjs',
@@ -56,6 +67,9 @@ try {
       'ui.js',
       'preload.cjs',
       'style.css',
+      'mark.svg',
+      'mark.ico',
+      ...Array.from({ length: 11 }, (_, i) => 'tray-' + i + '.ico'),
       'package.json',
     ]) {
       // The packager pretty-prints package.json inside app.asar.
@@ -81,8 +95,8 @@ try {
     }
     const { version } = JSON.parse(await readFile('build/package.json', 'utf8'));
     assert.equal(
-      (await readFile(join(extracted, 'tandem-install.id'), 'utf8')).trim(),
-      'app.tandem.timetracker ' + version,
+      (await readFile(join(extracted, 'clockstitch-install.id'), 'utf8')).trim(),
+      'app.clockstitch.timetracker ' + version,
     );
     console.log(arch, files.length, 'app files match the signed build.');
   }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   DatabaseBackup,
@@ -8,6 +8,7 @@ import {
   History,
   ShieldCheck,
   TriangleAlert,
+  Trash2,
 } from 'lucide-react';
 import type { BackupKind, BackupStatus, BackupTask, RestorePreview } from '../model';
 import { api, Heading, running, type UI } from './shared';
@@ -19,20 +20,23 @@ const labels: Record<BackupKind, string> = {
   safety: 'Before restore',
   import: 'Before import',
 };
-const format = new Intl.DateTimeFormat(undefined, {
-  year: 'numeric',
-  month: 'short',
-  day: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-  second: '2-digit',
-});
-const when = (ms: number) => format.format(ms);
+const when = (ms: number) =>
+  new Date(ms).toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+
 const size = (bytes: number) =>
   bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.ceil(bytes / 1024) + ' KB';
 
 export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
   const [status, setStatus] = useState<BackupStatus>({ items: [], warning: '' });
+  const [loaded, setLoaded] = useState(false);
+  const sequence = useRef(0);
   const [preview, setPreview] = useState<RestorePreview | null>(null);
   const [resume, setResume] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -41,17 +45,32 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
   const active = running(ui.state).length;
   const latest = status.items.find((i) => i.kind === 'auto');
   useEffect(() => {
-    let mounted = true;
     const refresh = () => {
-      void api.backup({ kind: 'list' }).then((reply) => {
-        if (mounted && reply.status) setStatus(reply.status);
-      });
+      const request = ++sequence.current;
+      void api
+        .backup({ kind: 'list' })
+        .then((reply) => {
+          if (request === sequence.current) {
+            setStatus(reply.status ?? { items: [], warning: reply.error || 'Cannot read backups.' });
+            setLoaded(true);
+          }
+        })
+        .catch(() => {
+          if (request === sequence.current) {
+            setStatus({ items: [], warning: 'Cannot read backups. Reopen this page to retry.' });
+            setLoaded(true);
+          }
+        });
     };
-    const off = api.onBackup(setStatus);
+    const off = api.onBackup((status) => {
+      sequence.current++;
+      setStatus(status);
+      setLoaded(true);
+    });
     refresh();
     window.addEventListener('focus', refresh);
     return () => {
-      mounted = false;
+      sequence.current++;
       off();
       window.removeEventListener('focus', refresh);
     };
@@ -62,8 +81,15 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
     setNotice('');
     setError('');
     try {
+      const request = sequence.current;
       const result = await api.backup(task);
-      if (result.status) setStatus(result.status);
+      if (result.status && request === sequence.current) {
+        sequence.current++;
+        setStatus(result.status);
+      } else if (result.status && task.kind !== 'list') {
+        // A focus refresh or a pushed warning landed while the operation was running.
+        setStatus((previous) => ({ ...previous, items: result.status!.items }));
+      }
       if (task.kind === 'restore') setPreview(null);
       if (result.error) {
         setError(result.error);
@@ -73,12 +99,13 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
         setPreview(result.preview);
         setResume(false);
       }
+      if (task.kind === 'delete' && result.status) setNotice('Backup deleted.');
       if (task.kind === 'create') setNotice('Backup saved on this computer.');
       if (result.restored)
         setNotice('Backup restored. Choose the new “Before restore” copy to undo this change.');
     } catch {
       setPreview(null);
-      setError('Could not reach Tandem. Reopen the app and check your backups.');
+      setError('Could not reach Clockstitch. Reopen the app and check your backups.');
     } finally {
       setBusy(false);
     }
@@ -95,25 +122,29 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
           Back up now
         </button>
       </Heading>
-      <div className="backup-status">
-        <div className="row">
-          {status.warning ? <TriangleAlert className="danger" /> : <ShieldCheck className="on" />}
-          <strong>{status.warning ? 'Check automatic backups' : 'Automatic backups are on'}</strong>
-        </div>
-        <p>
-          {latest ? 'Last automatic backup on ' + when(latest.created) + '. ' : ''}Tandem checks for changes
-          every 30 seconds and backs up running timers every hour.
-        </p>
-        {status.warning && (
-          <p className="danger" role="alert">
-            {status.warning}
+      {!loaded ? (
+        <p role="status">Checking backups…</p>
+      ) : (
+        <div className="backup-status">
+          <div className="row">
+            {status.warning ? <TriangleAlert className="danger" /> : <ShieldCheck className="on" />}
+            <strong>{status.warning ? 'Check automatic backups' : 'Automatic backups are on'}</strong>
+          </div>
+          <p>
+            {latest ? 'Last automatic backup on ' + when(latest.created) + '. ' : ''}Clockstitch checks for
+            changes every 30 seconds and backs up running timers every hour.
           </p>
-        )}
-        <small>
-          Tandem keeps the latest 10 automatic backups plus one per day for 30 active days. Manual and
-          pre-restore copies stay until you remove them.
-        </small>
-      </div>
+          {status.warning && (
+            <p className="danger" role="alert">
+              {status.warning}
+            </p>
+          )}
+          <small>
+            Clockstitch keeps the latest 10 automatic backups plus one per day for 30 active days. Manual and
+            pre-restore copies stay until you remove them.
+          </small>
+        </div>
+      )}
       <div className="toolbar backup-controls">
         <button className="outline" disabled={busy} onClick={() => run({ kind: 'browse' })}>
           <FileClock />
@@ -124,23 +155,19 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
           Open folder
         </button>
       </div>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p className="on" role="status">
-          {notice}
-        </p>
-      )}
+      <div className="error" role="alert">
+        {error}
+      </div>
+      <div className="on" role="status">
+        {notice}
+      </div>
       <div className="groupname">
         <span>Saved backups</span>
         <span>
           {status.items.length} {status.items.length === 1 ? 'file' : 'files'}
         </span>
       </div>
-      {!status.items.length && (
+      {loaded && !status.warning && !status.items.length && (
         <div className="blank">
           <HardDrive />
           <h3>No backups yet</h3>
@@ -173,6 +200,16 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
             >
               Restore
             </button>
+            {item.kind !== 'auto' && (
+              <button
+                className="iconbutton danger"
+                title={'Delete ' + labels[item.kind] + ' backup ' + when(item.created)}
+                disabled={busy}
+                onClick={() => run({ kind: 'delete', file: item.file })}
+              >
+                <Trash2 />
+              </button>
+            )}
           </div>
         );
       })}
@@ -187,12 +224,12 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
             <b>{when(preview.created)}</b>
             <span>
               {preview.projects} {preview.projects === 1 ? 'project' : 'projects'} · {preview.sessions}{' '}
-              {preview.sessions === 1 ? 'session' : 'sessions'}
+              {preview.sessions === 1 ? 'entry' : 'entries'}
             </span>
           </div>
           <p className="dialogcopy">
-            Tandem will save a safety copy, then replace your projects, sessions and preferences. Grok Bot and
-            MCP access will turn off.
+            Clockstitch will save a safety copy, then replace your projects, time entries and preferences.
+            Grok Bot and MCP access will turn off.
           </p>
           {active > 0 && (
             <p className="danger">
@@ -205,7 +242,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
               <p className="dialogcopy">
                 <b>Running in the backup</b> · {preview.running.join(', ')}
               </p>
-              <p>By default these sessions end at the backup time.</p>
+              <p>By default these entries end at the backup time.</p>
               <label className="check">
                 <input type="checkbox" checked={resume} onChange={(e) => setResume(e.target.checked)} />
                 Keep running and count the time since this backup

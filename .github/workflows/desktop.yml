@@ -1,76 +1,130 @@
-name: Tandem desktop
+name: Clockstitch desktop
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: clockstitch-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  visual:
-    runs-on: macos-15
-    timeout-minutes: 10
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm audit --audit-level=high
+      - name: Check UTC, midnight DST and half-hour clock changes
+        run: |
+          for zone in UTC America/Santiago America/Havana Atlantic/Azores Australia/Lord_Howe; do
+            TZ="$zone" npm test
+          done
+
+  visual:
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            check: visual
+          - os: windows-2025
+            check: visual-windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24.6.0'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .cache/electron
+          key: clockstitch-electron-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('package-lock.json') }}
       - run: npm run runtime
       - run: npm run build
-      - run: npm run test:visual -- --macos-15-runner
-      - uses: actions/upload-artifact@v7
-        if: failure()
+      - if: runner.os == 'macOS'
+        run: node tests/desktop-audit.mjs
+      - if: runner.os == 'macOS'
+        run: npm run test:visual -- --macos-15-runner
+      - if: runner.os == 'Windows'
+        run: npm run test:visual
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
         with:
-          name: visual-failures
+          name: ${{ matrix.check }}-${{ job.status == 'success' && 'captures' || 'failures' }}
           path: .cache/visual/*.png
           include-hidden-files: true
           if-no-files-found: ignore
-          retention-days: 5
+          retention-days: ${{ job.status == 'success' && 1 || 5 }}
 
   build:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run check
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .cache/electron
+          key: clockstitch-electron-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('package-lock.json') }}
       - name: Prepare packaging tools
         run: |
-          brew install makensis sevenzip osslsigncode openssl@3
-          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+          node scripts/installers/ci-tools.mjs
+          echo "$PWD/.cache/tools/bin" >> "$GITHUB_PATH"
+          echo "OPENSSL_CONF=/dev/null" >> "$GITHUB_ENV"
           python3 -m pip install --require-hashes --target .cache/tools/pylib -r scripts/installers/requirements.txt
-      - name: Package and inspect the test builds
+      - name: Package both architectures for each platform
+        run: npm run package:all
+      - name: Sign and compress Windows Setup
+        run: npm run installers:windows
+      - name: Build the universal Mac disk image
+        run: npm run installers:mac
+      - name: Verify installer payloads and checksums
         run: |
-          npm run installers
           node tests/windows-package.mjs .cache/installers/windows-*
           (cd release && shasum -a 256 -c SHA256SUMS.txt)
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: setup
           path: |
-            release/Tandem-Setup.exe
-            release/Tandem-Setup.exe.sha256
+            release/Clockstitch-Setup.exe
+            release/Clockstitch-Setup.exe.sha256
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: disk-image
           path: |
-            release/Tandem.dmg
-            release/Tandem.dmg.sha256
+            release/Clockstitch.dmg
+            release/Clockstitch.dmg.sha256
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -84,14 +138,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: setup
           path: release
@@ -109,26 +163,26 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
           cache: npm
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: disk-image
           path: release
       - run: npm ci --ignore-scripts
       - run: npm run check
-      - name: Verify the disk image and install Tandem
+      - name: Verify the disk image and install Clockstitch
         id: install
         run: |
           bash tests/mount-dmg.sh
           app="$(cat .cache/installed-mac-path)"
           echo "APP_BUNDLE=$app" >> "$GITHUB_ENV"
-          echo "APP_EXE=$app/Contents/MacOS/Tandem" >> "$GITHUB_ENV"
+          echo "APP_EXE=$app/Contents/MacOS/Clockstitch" >> "$GITHUB_ENV"
       - name: Exercise timers, backups, restore and MCP
         run: node tests/desktop.mjs "$APP_EXE"
       # Each suite uses a fresh profile. Keep diagnostic results from the other

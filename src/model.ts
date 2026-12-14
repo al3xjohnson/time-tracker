@@ -9,7 +9,13 @@ export type Project = {
   archived: boolean;
 };
 export type Entry = { id: number; projectId: number; start: number; end: number | null; note: string };
-export type Settings = { seconds: boolean; shortcuts: boolean; connector: boolean; control: boolean };
+export type Settings = {
+  seconds: boolean;
+  sundayStart: boolean;
+  shortcuts: boolean;
+  connector: boolean;
+  control: boolean;
+};
 export type Data = { projects: Project[]; entries: Entry[]; settings: Settings; since?: number };
 export type Proposal = {
   id: string;
@@ -35,7 +41,17 @@ export function receiveUpdate(state: State, update: StateUpdate): State | undefi
   const { revision, pending, changed } = update;
   return { ...state, revision, pending, entries: mergeTimers(state.entries, changed) };
 }
-export type Setup = { mcp: string; helper: string; prompt: string; path: string };
+export type Theme = 'system' | 'light' | 'dark';
+export type Setup = {
+  login?: boolean;
+  installed?: boolean;
+  moveToApplications?: boolean;
+  theme: Theme;
+  mcp: string;
+  helper: string;
+  prompt: string;
+  path: string;
+};
 export type BackupKind = 'auto' | 'manual' | 'safety' | 'import';
 export type BackupItem = { file: string; created: number; kind: BackupKind; size: number };
 export type BackupStatus = { items: BackupItem[]; warning: string };
@@ -49,7 +65,7 @@ export type RestorePreview = {
 };
 export type BackupTask =
   | { kind: 'list' | 'create' | 'folder' | 'browse' }
-  | { kind: 'preview'; file: string }
+  | { kind: 'preview' | 'delete'; file: string }
   | { kind: 'restore'; token: string; resume: boolean };
 export type BackupReply = {
   transfer?: TransferCounts;
@@ -63,16 +79,22 @@ export type TransferResult = { counts?: TransferCounts; error?: string; canceled
 export type UpdateStatus = {
   current: string;
   latest?: string;
+  manualDownload?: boolean;
   error?: string;
+  progress?: number;
   stage: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'opened' | 'error';
 };
 export type Bridge = {
-  updates: (op: 'status' | 'check' | 'install') => Promise<UpdateStatus>;
+  updates: (op: 'status' | 'check' | 'install' | 'releases') => Promise<UpdateStatus>;
   onUpdate: (listener: (status: UpdateStatus) => void) => () => void;
   transfer: (op: 'import' | 'export') => Promise<TransferResult>;
   get: () => Promise<State>;
   history: (day: number, revision: number) => Promise<Entry[]>;
   setup: () => Promise<Setup>;
+  openDataFolder: () => Promise<boolean>;
+  setLogin: (enabled: boolean) => Promise<boolean>;
+  moveToApplications: () => Promise<boolean>;
+  setTheme: (theme: Theme) => Promise<void>;
   checkHelper: () => Promise<number>;
   backup: (task: BackupTask) => Promise<BackupReply>;
   onBackup: (listener: (status: BackupStatus) => void) => () => void;
@@ -93,7 +115,7 @@ export const projectFields = {
     .trim()
     .min(1)
     .max(64)
-    .refine((n) => !/[\x00-\x1f\x7f]/.test(n)),
+    .refine((n) => !/\p{Cc}/u.test(n)),
   color: z.number().int().min(0).max(6),
   icon: z.number().int().min(0).max(7),
   pinned: z.boolean(),
@@ -116,7 +138,7 @@ export const schema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('delete'), id }),
   z.strictObject({
     kind: z.literal('settings'),
-    key: z.enum(['seconds', 'shortcuts', 'connector', 'control']),
+    key: z.enum(['seconds', 'sundayStart', 'shortcuts', 'connector', 'control']),
     value: z.boolean(),
   }),
   z.strictObject({
@@ -139,6 +161,10 @@ export const toolSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('export') }),
 ]);
 export type Tool = z.infer<typeof toolSchema>;
+// Match SQLite ASCII NOCASE folding for project name uniqueness.
+export function projectKey(name: string) {
+  return name.replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
 export function ordered(projects: Project[]) {
   return projects
     .filter((p) => !p.archived)
@@ -151,11 +177,13 @@ export function dayStart(t: number) {
 }
 export function addDays(t: number, n: number) {
   const d = new Date(t);
+  const midnight = t === dayStart(t);
   d.setDate(d.getDate() + n);
-  return d.getTime();
+  return midnight ? dayStart(d.getTime()) : d.getTime();
 }
-export function weekStart(t: number) {
-  return addDays(dayStart(t), -((new Date(t).getDay() + 6) % 7));
+export function weekStart(t: number, sundayStart = false) {
+  const weekday = new Date(t).getDay();
+  return dayStart(addDays(t, -(sundayStart ? weekday : (weekday + 6) % 7)));
 }
 export function summary(entries: Entry[], from: number, to: number, now: number) {
   const totals = new Map<number, number>();
@@ -177,4 +205,27 @@ export function summary(entries: Entry[], from: number, to: number, now: number)
     counts.set(e.projectId, (counts.get(e.projectId) ?? 0) + 1);
   }
   return { total, elapsed, totals, counts };
+}
+
+// Wall time, individual timers and cumulative totals can roll over at different moments.
+// Each project has at most one running entry. Concurrent project hours advance faster.
+export function nextMinuteDelay(entries: Entry[], from: number, now: number) {
+  const untilMinute = (value: number, rate = 1) => Math.ceil((60000 - (value % 60000)) / rate);
+  const data = summary(entries, from, now, now);
+  let delay = untilMinute(now);
+  let count = 0;
+  for (const e of entries) {
+    if (e.end !== null) continue;
+    const start = Math.max(e.start, from);
+    if (start >= now) {
+      // Let a new timer contribute to the summary as soon as it has positive duration.
+      delay = Math.min(delay, start - now + 1);
+      continue;
+    }
+    count++;
+    delay = Math.min(delay, untilMinute(now - start), untilMinute(data.totals.get(e.projectId) ?? 0));
+  }
+  if (count) delay = Math.min(delay, untilMinute(data.elapsed), untilMinute(data.total, count));
+  if (count > 1) delay = Math.min(delay, untilMinute(data.total - data.elapsed, count - 1));
+  return delay;
 }

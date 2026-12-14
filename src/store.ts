@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import type { ImportPlan } from './transfers';
 import {
   type Action,
@@ -12,18 +12,31 @@ import {
   schema,
 } from './model';
 
-const initial: Settings = { seconds: true, shortcuts: true, connector: false, control: false };
+const initial: Settings = {
+  seconds: true,
+  sundayStart: false,
+  shortcuts: true,
+  connector: false,
+  control: false,
+};
 export class Tracker {
   private db: DatabaseSync;
+  private statements = new Map<string, StatementSync>();
+  private maxSpan?: { version: unknown; span: number };
   constructor(
     file: string,
     private clock: () => number = Date.now,
   ) {
     this.db = new DatabaseSync(file);
     try {
+      this.db.exec('PRAGMA busy_timeout=2000');
+      const schemaVersion = Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
+      if (schemaVersion > 1)
+        throw Error(
+          'This database was created by a newer version of Clockstitch. Update Clockstitch to open it.',
+        );
       this.db.exec(`
       PRAGMA foreign_keys=ON;
-      PRAGMA busy_timeout=2000;
       PRAGMA journal_mode=WAL;
       PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS projects(
@@ -40,12 +53,22 @@ export class Tracker {
       CREATE INDEX IF NOT EXISTS by_project_end ON sessions(projectId,end);
       CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY,value INTEGER NOT NULL);
       `);
+      if (schemaVersion === 0) this.db.exec('PRAGMA user_version=1');
     } catch (e) {
       this.db.close();
       throw e;
     }
   }
+  private stmt(sql: string) {
+    let cached = this.statements.get(sql);
+    if (!cached) {
+      cached = this.db.prepare(sql);
+      this.statements.set(sql, cached);
+    }
+    return cached;
+  }
   close() {
+    this.statements.clear();
     this.db.close();
   }
   snapshot(): Data {
@@ -58,20 +81,29 @@ export class Tracker {
     return addDays(weekStart(this.clock()), -7);
   }
   version() {
-    return this.db.prepare('PRAGMA data_version').get()!.data_version;
+    return this.stmt('PRAGMA data_version').get()!.data_version;
+  }
+  private closedMaxSpan() {
+    const version = this.version();
+    if (!this.maxSpan || this.maxSpan.version !== version) {
+      const row = this.stmt(
+        'SELECT COALESCE(MAX(end - start), 0) AS span FROM sessions WHERE end IS NOT NULL',
+      ).get();
+      this.maxSpan = { version, span: Number(row?.span ?? 0) };
+    }
+    return this.maxSpan.span;
   }
   // Recent and still-running sessions are already in the live state. Only
   // fetch the remaining sessions intersecting the requested local week.
-  history(day: number, since: number): Entry[] {
+  history(day: number, since: number, sundayStart = false): Entry[] {
     if (!Number.isSafeInteger(day) || Math.abs(day) > 8.63e15) throw Error('Invalid date');
-    const first = weekStart(day),
+    const first = weekStart(day, sundayStart),
       until = addDays(first, 7);
-    return this.db
-      .prepare(
-        `SELECT * FROM sessions WHERE end>=? AND end<? AND start<?
+    const upper = Math.min(since, until + this.closedMaxSpan() + 1);
+    return this.stmt(
+      `SELECT * FROM sessions WHERE end>=? AND end<? AND start<?
       ORDER BY start DESC,id DESC`,
-      )
-      .all(first, since, until) as Entry[];
+    ).all(first, upper, until) as Entry[];
   }
   static readData(db: DatabaseSync, since?: number): Data {
     const projects = db
@@ -108,6 +140,7 @@ export class Tracker {
       );
       for (const e of plan.entries) entry.run(e.project, e.start, e.end, e.note);
       this.db.exec('COMMIT');
+      this.maxSpan = undefined;
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
@@ -128,8 +161,10 @@ export class Tracker {
       const pref = this.db.prepare('INSERT INTO preferences(key,value) VALUES(?,?)');
       pref.run('seconds', +data.settings.seconds);
       pref.run('shortcuts', +data.settings.shortcuts);
+      pref.run('sundayStart', +data.settings.sundayStart);
       const restored = this.snapshot();
       this.db.exec('COMMIT');
+      this.maxSpan = undefined;
       return restored;
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -144,8 +179,8 @@ export class Tracker {
     const a = schema.parse(input),
       t = this.clock();
     const changed: Entry[] = [];
-    const run = (sql: string, ...args: (number | string | null)[]) => this.db.prepare(sql).run(...args);
-    const get = (sql: string, ...args: (number | string | null)[]) => this.db.prepare(sql).get(...args);
+    const run = (sql: string, ...args: (number | string | null)[]) => this.stmt(sql).run(...args);
+    const get = (sql: string, ...args: (number | string | null)[]) => this.stmt(sql).get(...args);
     const project = (id: number) => {
       const p = get('SELECT * FROM projects WHERE id=?', id);
       if (!p) throw Error('This project no longer exists.');
@@ -160,8 +195,13 @@ export class Tracker {
         'UPDATE sessions SET end=MAX(?,start) WHERE end IS NULL' +
         (id === undefined ? '' : ' AND projectId=?') +
         ' RETURNING *';
-      const rows = this.db.prepare(sql).all(...(id === undefined ? [t] : [t, id]));
-      for (const row of rows) changed.push(row as Entry);
+      const rows = this.stmt(sql).all(...(id === undefined ? [t] : [t, id]));
+      for (const row of rows) {
+        const item = row as Entry;
+        if (this.maxSpan && item.end !== null)
+          this.maxSpan.span = Math.max(this.maxSpan.span, item.end - item.start);
+        changed.push(item);
+      }
     };
     const start = (id: number, mode?: Choice) => {
       if (project(id).archived) throw Error('Restore this project before starting a timer.');
@@ -173,7 +213,7 @@ export class Tracker {
       if (get('SELECT id FROM sessions WHERE projectId=? AND end>?', id, t))
         throw Error('Check the system clock before starting this timer.');
       changed.push(
-        this.db.prepare('INSERT INTO sessions(projectId,start) VALUES(?,?) RETURNING *').get(id, t) as Entry,
+        this.stmt('INSERT INTO sessions(projectId,start) VALUES(?,?) RETURNING *').get(id, t) as Entry,
       );
     };
     this.db.exec('BEGIN IMMEDIATE');
@@ -221,12 +261,12 @@ export class Tracker {
           break;
         case 'delete': {
           if (!run('DELETE FROM sessions WHERE id=? AND end IS NOT NULL', a.id).changes)
-            throw Error('Stop the timer before deleting this session.');
+            throw Error('Stop the timer before deleting this time entry.');
           break;
         }
         case 'save': {
           const old = a.id ? get('SELECT * FROM sessions WHERE id=?', a.id) : undefined;
-          if (a.id && !old) throw Error('Session no longer exists.');
+          if (a.id && !old) throw Error('Time entry no longer exists.');
           // Save & stop and ordinary Stop both take time from the store.
           // The renderer's clock can be slightly ahead of this process.
           if (a.end === 'now' && (old?.end !== null || old.projectId !== a.projectId))
@@ -235,19 +275,30 @@ export class Tracker {
           if (project(a.projectId).archived && old?.projectId !== a.projectId)
             throw Error('Restore that project first.');
           if (a.start > t || (finish !== null && finish > t)) throw Error('Times cannot be in the future.');
-          if (finish !== null && finish <= a.start) throw Error('The end must be after the start.');
+          if (
+            finish !== null &&
+            (finish < a.start ||
+              (finish === a.start && !(old && old.start === a.start && old.end === finish)))
+          )
+            throw Error('The end must be after the start.');
           if (finish === null && (old?.end !== null || old.projectId !== a.projectId))
             throw Error('Use Start to open a timer.');
+          const endLimit = finish ?? Number.MAX_SAFE_INTEGER;
           if (
             get(
-              'SELECT id FROM sessions WHERE projectId=? AND id<>? AND start<? AND (end IS NULL OR end>?)',
+              `SELECT id FROM sessions WHERE projectId=? AND end IS NULL AND id<>? AND start<?
+               UNION ALL
+               SELECT id FROM sessions WHERE projectId=? AND end>? AND id<>? AND start<? LIMIT 1`,
               a.projectId,
               a.id ?? 0,
-              finish ?? Number.MAX_SAFE_INTEGER,
+              endLimit,
+              a.projectId,
               a.start,
+              a.id ?? 0,
+              endLimit,
             )
           )
-            throw Error('This project already has a session during that time.');
+            throw Error('This project already has a time entry during that time.');
           if (a.id)
             run(
               'UPDATE sessions SET projectId=?,start=?,end=?,note=? WHERE id=?',
@@ -265,6 +316,8 @@ export class Tracker {
               finish,
               a.note,
             );
+          if (this.maxSpan && finish !== null)
+            this.maxSpan.span = Math.max(this.maxSpan.span, finish - a.start);
           break;
         }
         case 'settings':

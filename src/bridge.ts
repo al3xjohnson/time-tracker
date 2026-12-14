@@ -1,8 +1,13 @@
 import { createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
-import { writeFileSync, rmSync, renameSync } from 'node:fs';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { chmodSync, writeFileSync, rmSync, renameSync } from 'node:fs';
 import { type Service } from './service';
+
+function validToken(actual: unknown, expected: string) {
+  if (typeof actual !== 'string' || !/^[a-f0-9]{64}$/.test(actual)) return false;
+  return timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+}
 
 // One random endpoint per app session. No HTTP port or public listener.
 export class LocalBridge {
@@ -26,7 +31,9 @@ export class LocalBridge {
     const token = randomBytes(32).toString('hex');
     const suffix = randomBytes(18).toString('hex');
     const address =
-      process.platform === 'win32' ? '\\\\.\\pipe\\Tandem-' + suffix : '/tmp/tandem-' + suffix + '.sock';
+      process.platform === 'win32'
+        ? '\\\\.\\pipe\\Clockstitch-' + suffix
+        : '/tmp/clockstitch-' + suffix + '.sock';
     const server = createServer((socket) => this.accept(socket, token));
     this.server = server;
     const fail = (error: Error) => {
@@ -42,6 +49,7 @@ export class LocalBridge {
         return;
       }
       try {
+        if (process.platform !== 'win32') chmodSync(address, 0o600);
         const tmp = this.descriptor + '.' + suffix;
         writeFileSync(tmp, JSON.stringify({ token, address }), { flag: 'wx', mode: 0o600 });
         renameSync(tmp, this.descriptor);
@@ -66,16 +74,18 @@ export class LocalBridge {
     };
     const receive = async (chunk: string) => {
       buffer += chunk;
-      if (buffer.length > 4096) {
+      if (Buffer.byteLength(buffer, 'utf8') > 4096) {
         socket.destroy();
         return;
       }
       if (!buffer.includes('\n')) return;
+      const line = buffer.slice(0, buffer.indexOf('\n'));
       socket.removeListener('data', receive);
       socket.setTimeout(50000);
       try {
-        const msg = JSON.parse(buffer);
-        if (msg.token !== token || !['Local MCP', 'Desktop helper'].includes(msg.source))
+        if (buffer !== line + '\n') throw Error('Unexpected trailing data.');
+        const msg = JSON.parse(line);
+        if (!validToken(msg.token, token) || !['Local MCP', 'Desktop helper'].includes(msg.source))
           throw Error('Unauthorized.');
         // After the 45-second request, the user may still be choosing a file in a native dialog.
         if (msg.input?.op === 'import' || msg.input?.op === 'export') socket.setTimeout(181000);

@@ -6,7 +6,8 @@ export async function updateChecksums(out) {
   const names = (await readdir(out))
     .filter(
       (n) =>
-        /^Tandem-(Windows|macOS)-(arm64|x64)\.zip$/.test(n) || ['Tandem-Setup.exe', 'Tandem.dmg'].includes(n),
+        /^Clockstitch-(Windows|macOS)-(arm64|x64)\.zip$/.test(n) ||
+        ['Clockstitch-Setup.exe', 'Clockstitch.dmg'].includes(n),
     )
     .sort();
   let lines = '';

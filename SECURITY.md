@@ -1,0 +1,25 @@
+# Clockstitch security
+
+## Report a vulnerability
+
+Use [GitHub private vulnerability reporting](https://github.com/clockstitch/clockstitch/security/advisories/new). Include your version, platform, expected behavior, steps using sample data and the impact. Never attach a real database, export, connector descriptor, token or signing key. Report ordinary bugs through [Issues](https://github.com/clockstitch/clockstitch/issues). Security fixes target the current release line.
+
+## Local data
+
+Clockstitch stores projects, entries and notes in SQLite under your operating system account. See **Settings → Local data**. SQLite files, backups and CSV files contain readable data. Use account permissions and disk encryption where appropriate. Keep live databases out of shared and synchronized folders. Backups share the local drive unless you copy them elsewhere.
+
+Backups are checked for structure, SQLite integrity, foreign keys, supported versions, logical constraints and a SHA-256 checksum. A checksum detects damage. Someone who can rewrite a file can also recompute it. Only restore files you trust. Restore disables connector permissions.
+
+## Local access
+
+Local access starts off. While enabled, a random named pipe on Windows or Unix-domain socket on macOS accepts one small request per connection. A per-launch random 32-byte token is stored with the endpoint in the local profile. The helper validates endpoint format. POSIX files use owner-only permissions. There is no listening TCP port.
+
+Local clients may read project names, running timers and totals. Time entry notes are excluded from tool responses. Change requests need a second setting and a fresh in-app approval within 45 seconds. Disconnects, revocation, expiry or intervening edits invalidate approval. CSV transfers require a local file choice. Exports include notes. Imports and restores use a preview and safety backup. A client cannot choose a file path, edit past entries or restore a backup.
+
+Treat other programs running as your OS user as trusted. They can potentially read local files directly. A connected bot may transmit returned information to its service. Review local commands before allowing them.
+
+## Runtime and updates
+
+The renderer uses sandboxing, context isolation, an asset allowlist and a restricted preload bridge. The main process checks sender window, frame and URL. Installed builds enforce ASAR integrity and disable Node options from the environment. The packaged helper still needs Electron’s Node mode and lives outside the archive. The installed-app test harness uses inspector arguments. These are remaining hardening limits. Keep the application directory private. Diagnostic logs stay local and contain process failures, not entry content.
+
+Installed builds check GitHub Releases over HTTPS. No tracker data is included. An Ed25519 signature binds version and platform-specific SHA-256 hashes. Every release also requires a signed validity interval. A verified manifest for the installed version or an older one can still report that no update is available after expiry. Newer offers must be unexpired at the time of the check and through download verification. Clients reject downgrades, verify the streamed installer and require confirmation. The current test signatures do not provide operating-system publisher trust. See [installation](README.md#download) and the [release process](RELEASING.md).

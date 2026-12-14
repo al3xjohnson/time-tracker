@@ -1,11 +1,20 @@
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Tracker } from '../src/store';
 import { Service } from '../src/service';
-import { type Action, type Entry, summary, dayStart, weekStart, addDays } from '../src/model';
+import {
+  type Action,
+  type Entry,
+  summary,
+  nextMinuteDelay,
+  dayStart,
+  weekStart,
+  addDays,
+} from '../src/model';
 
 function create(name: string, start = false): Action {
   return { kind: 'create', color: 0, icon: 0, pinned: false, name, start };
@@ -19,6 +28,31 @@ function fixture() {
 function sample(projectId: number, start: number, end: number | null): Entry {
   return { projectId, start, end, note: '', id: 1 };
 }
+test('minute-only timers wake at wall, entry, project and parallel total boundaries', () => {
+  const now = 600000;
+  const active = sample(1, now - 10000, null);
+  assert.equal(nextMinuteDelay([active], 0, now), 50000);
+  assert.equal(nextMinuteDelay([sample(1, 0, 45000), active], 0, now), 5000);
+  assert.equal(nextMinuteDelay([active, sample(2, now - 20000, null)], 0, now), 15000);
+  // A completed overlap can make the extra project time roll over first.
+  const prior = [sample(3, 0, 49000), sample(4, 0, 49000)];
+  assert.equal(nextMinuteDelay([...prior, active, sample(2, now - 20000, null)], 0, now), 1000);
+  const three = [active, sample(2, now - 20000, null), sample(3, now - 2000, null)];
+  assert.equal(nextMinuteDelay(three, 0, now), 9334);
+  assert.equal(nextMinuteDelay([sample(1, now - 121000, null)], now - 1000, now), 59000);
+  assert.equal(nextMinuteDelay([sample(1, now, null)], 0, now), 1);
+  assert.equal(nextMinuteDelay([sample(1, now + 900, null)], 0, now), 901);
+  assert.equal(nextMinuteDelay([], 0, now + 59996), 4);
+});
+test('a minute-only timer refreshes twice a minute at most over a steady hour', () => {
+  const entries = [sample(1, 17000, null)];
+  let ticks = 0;
+  for (let now = 60000; now < 3660000; now += nextMinuteDelay(entries, 0, now)) {
+    assert.ok(now % 60000 === 0 || now % 60000 === 17000);
+    assert.ok(++ticks <= 120);
+  }
+  assert.equal(ticks, 120);
+});
 test('starting a second project requires an explicit choice, including create and start', () => {
   const { tracker } = fixture();
   tracker.apply({ kind: 'start', id: 1 });
@@ -150,7 +184,7 @@ test('local day boundaries stay at midnight across both DST changes and weeks st
   }
 });
 test('restart preserves running timestamps, notes and opt-in preferences', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'tandem-store-'));
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-store-'));
   try {
     const path = join(dir, 'db.sqlite');
     const db = new Tracker(path, () => 10000);
@@ -165,9 +199,9 @@ test('restart preserves running timestamps, notes and opt-in preferences', () =>
     rmSync(dir, { recursive: true, force: true });
   }
 });
-function connection(timeout = 1500) {
+function connection(timeout = 1500, clock = Date.now) {
   const { tracker } = fixture();
-  const svc = new Service(tracker, () => {}, timeout);
+  const svc = new Service(tracker, () => {}, timeout, undefined, clock);
   const act = (a: Action) => svc.dispatch(svc.snapshot().revision, a);
   const enable = () => {
     act({ kind: 'settings', key: 'connector', value: true });
@@ -194,8 +228,11 @@ test('no client can provide its own overlap approval or replay a decision', asyn
   enable();
   act({ kind: 'start', id: 1 });
   const signal = new AbortController().signal;
-  // @ts-expect-error Clients are never allowed to supply a mode.
-  await assert.rejects(svc.tool('Local MCP', { op: 'start', id: 2, mode: 'switch' }, signal));
+  await assert.rejects(
+    // @ts-expect-error Clients are never allowed to supply a mode.
+    svc.tool('Local MCP', { op: 'start', id: 2, mode: 'switch' }, signal),
+    /unrecognized_keys/,
+  );
   const changed = svc.tool('Desktop helper', { op: 'start', id: 2 }, signal);
   const request = svc.snapshot().pending!.id;
   assert.throws(() => act({ kind: 'answer', request, decision: 'allow' }), /Choose/);
@@ -211,18 +248,61 @@ test('no client can provide its own overlap approval or replay a decision', asyn
   svc.close();
 });
 test('timeout, disconnect, denial, and revocation default to no change', async () => {
-  for (const mode of ['timeout', 'abort', 'deny', 'disable']) {
-    const { svc, act, enable } = connection(30);
+  for (const mode of ['timeout', 'abort', 'deny', 'disable', 'change', 'expiry']) {
+    let now = 1000;
+    const { svc, act, enable } = connection(mode === 'timeout' ? 30 : 60000, () => now);
     enable();
     const controller = new AbortController();
     const result = svc.tool('Local MCP', { op: 'start', id: 1 }, controller.signal);
     if (mode === 'abort') controller.abort();
     if (mode === 'deny') act({ kind: 'answer', request: svc.snapshot().pending!.id, decision: 'deny' });
     if (mode === 'disable') act({ kind: 'settings', key: 'connector', value: false });
-    await assert.rejects(result);
+    if (mode === 'change') act({ kind: 'settings', key: 'seconds', value: false });
+    if (mode === 'expiry') {
+      now = 61000;
+      act({ kind: 'answer', request: svc.snapshot().pending!.id, decision: 'allow' });
+    }
+    await assert.rejects(
+      result,
+      mode === 'disable' || mode === 'change'
+        ? /changed while approval/
+        : mode === 'deny' || mode === 'expiry'
+          ? /denied or expired/
+          : mode === 'abort'
+            ? /Client disconnected/
+            : /Request expired/,
+    );
     assert.equal(svc.snapshot().pending, null);
     assert.equal(svc.snapshot().entries.length, 0);
     if (mode === 'disable') assert.equal(svc.snapshot().settings.control, false);
     svc.close();
   }
+});
+
+test('Updates and creation agree on ASCII case, Unicode names, future starts and zero duration notes', (t) => {
+  const db = new Tracker(':memory:', () => 1000);
+  t.after(() => db.close());
+  db.apply(create('Ä', true));
+  db.apply(create('ä'));
+  const edit = { kind: 'save', id: 1, projectId: 1, start: 1000, end: null, note: 'test' } as const;
+  assert.throws(() => db.apply({ ...edit, start: 1001 }), /future/);
+  db.apply({ kind: 'stop', id: 1 });
+  assert.equal(db.apply({ ...edit, end: 1000 }).entries[0].note, 'test');
+  assert.throws(() => db.apply({ ...edit, id: undefined, end: 1000 }), /after/);
+  const rename = { kind: 'update', id: 1, name: 'NEW', color: 3, icon: 4, pinned: true } as const;
+  assert.equal(db.apply(rename).projects[0].name, 'NEW');
+  assert.throws(() => db.apply({ ...rename, id: 2, name: 'new' }), /already in use/);
+  assert.throws(() => db.apply(create('NeW')), /already in use/);
+});
+
+test('SQLite lock waiting is already configured when the schema version is read', (t) => {
+  const prepare = DatabaseSync.prototype.prepare;
+  let observed;
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (this: DatabaseSync, sql: string) {
+    if (sql === 'PRAGMA user_version') observed = prepare.call(this, 'PRAGMA busy_timeout').get()?.timeout;
+    return prepare.call(this, sql);
+  });
+  const store = new Tracker(':memory:');
+  store.close();
+  assert.equal(observed, 2000);
 });

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 const { Tracker } = createRequire(import.meta.url)('../src/store.ts');
 const home = await tempHome(),
-  file = join(home, 'tandem.sqlite');
+  file = join(home, 'clockstitch.sqlite');
 let app;
 const percentile = (a, p) => Number([...a].sort((x, y) => x - y)[Math.ceil(a.length * p) - 1].toFixed(2));
 try {
@@ -29,11 +29,11 @@ try {
   const page = desktop.main;
   await page.getByRole('button', { name: 'Start Project 0', exact: true }).waitFor();
   const startup = Math.round(performance.now() - start);
-  const rows = await page.evaluate(async () => (await window.tandem.get()).entries.length);
+  const rows = await page.evaluate(async () => (await window.clockstitch.get()).entries.length);
   // Measure real renderer clicks through IPC, SQLite commit and React DOM update.
   const measure = async (withBackup) => {
     const samples = [];
-    const copy = withBackup ? window.tandem.backup({ kind: 'create' }) : null;
+    const copy = withBackup ? window.clockstitch.backup({ kind: 'create' }) : null;
     for (let i = 0; i < 24; i++) {
       const button = document.querySelector('.timerow button.action');
       const expected = (i % 2 ? 'Start' : 'Stop') + ' Project 0';
@@ -80,7 +80,7 @@ try {
     check.close();
   }
   console.log('Concurrent backup click p95 (ms)', percentile(during, 0.95));
-  await click(page, 'History');
+  await click(page, 'Time entries');
   const t = new Date(base + 100 * 86400000);
   const date = [
     t.getFullYear(),

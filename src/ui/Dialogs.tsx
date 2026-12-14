@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
-import { X, TriangleAlert, ArrowRightLeft, Play } from 'lucide-react';
-import { type Choice, type Project, type Entry, dayStart, ordered, addDays } from '../model';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type FormEvent } from 'react';
+import { X, Clock3, CalendarDays, NotebookPen, TriangleAlert, ArrowRightLeft, Play } from 'lucide-react';
+import { type Choice, type Project, type Entry, dayStart, weekStart, ordered, addDays } from '../model';
 import { minute, splitDuration, durationMs, suggestRange, type TimeRange } from '../duration';
+import { readLocal } from '../time-format';
 import {
   type UI,
   type Editor,
@@ -10,9 +11,11 @@ import {
   symbols,
   symbolNames,
   local,
+  loadWeek,
   running,
   clock,
   dateLabel,
+  span,
 } from './shared';
 
 export function Dialog({
@@ -27,11 +30,19 @@ export function Dialog({
   warning?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const previous = document.activeElement;
     const el = ref.current!;
     el.showModal();
     el.querySelector<HTMLElement>('[data-initial]')?.focus();
-    return () => el.close();
+    return () => {
+      el.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+      queueMicrotask(() => {
+        if (document.activeElement === document.body && !document.querySelector('dialog[open]'))
+          document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
+      });
+    };
   }, []);
   return (
     <dialog
@@ -39,6 +50,7 @@ export function Dialog({
       ref={ref}
       className={'panel ' + (warning ? 'warning' : '')}
       onCancel={(e) => {
+        e.stopPropagation();
         e.preventDefault();
         close();
       }}
@@ -67,6 +79,7 @@ export function ConfirmStart({
   cancel: () => void;
 }) {
   const active = running(ui.state);
+  const names = useMemo(() => new Map(ui.state.projects.map((p) => [p.id, p.name])), [ui.state.projects]);
   return (
     <Dialog title="Time is still running" close={cancel} warning>
       <div className="warninglist">
@@ -74,8 +87,8 @@ export function ConfirmStart({
         <div className="stack">
           {active.map((e) => (
             <div key={e.id} className="spread">
-              <b className="cut" title={ui.state.projects.find((p) => p.id === e.projectId)?.name}>
-                {ui.state.projects.find((p) => p.id === e.projectId)?.name}
+              <b className="cut" title={names.get(e.projectId)}>
+                {names.get(e.projectId)}
               </b>
               <small>
                 Since {e.start < dayStart(ui.now) ? dateLabel(e.start, true) + ' · ' : ''}
@@ -132,7 +145,7 @@ export function RequestDialog({ ui }: { ui: UI }) {
           </>
         ) : (
           <>
-            projects and sessions as CSV. You choose the file.{' '}
+            projects and time entries as CSV. You choose the file.{' '}
             {r.op === 'export'
               ? 'Notes will be included in the file.'
               : 'You can review the changes before importing.'}{' '}
@@ -261,15 +274,222 @@ function ProjectEditor({ ui, close, error, project: p }: Props & { project?: Pro
     </Dialog>
   );
 }
+function AddEntry({ ui, projectId, date, close, error }: Props & { projectId?: number; date: number }) {
+  const projects = ordered(ui.state.projects);
+  const [project, select] = useState(projectId ?? projects[0]?.id);
+  const [hours, setHours] = useState('');
+  const [openedAt] = useState(ui.now);
+  const [day, setDay] = useState(date);
+  const [startTime, setStart] = useState<string | null>(null);
+  const [changeDay, setChangeDay] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [submitted, setSubmitted] = useState(false);
+  const { sundayStart } = ui.state.settings;
+  const week = weekStart(day, sundayStart);
+  const past =
+    week < (ui.state.since ?? -Infinity) && (week !== weekStart(ui.date, sundayStart) || !!ui.historyStatus);
+  const [older, setOlder] = useState<{ week: number; revision: number; entries?: Entry[] }>();
+  const revision = ui.state.revision;
+  useEffect(() => {
+    if (!past) return;
+    let current = true;
+    void loadWeek(week, revision).then(
+      (loaded) => {
+        if (current) setOlder({ week, ...loaded });
+      },
+      () => {
+        if (current) setOlder({ week, revision });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [week, revision, past]);
+  const prior = older?.week === week && older.revision === revision ? older : undefined;
+  const entries = past ? [...ui.state.entries, ...(prior?.entries ?? [])] : ui.state.entries;
+  const parts = /^(\d+):([0-5]\d)$/.exec(hours.trim());
+  const amount = durationMs({ hours: parts?.[1] ?? hours, minutes: parts?.[2] ?? '' });
+  const start = startTime ? readLocal(local(day).slice(0, 10) + 'T' + startTime) : undefined;
+  const range =
+    amount && start !== undefined
+      ? { start, end: start + amount }
+      : amount
+        ? suggestRange(entries, project, day, openedAt, amount)
+        : undefined;
+  const dayText = day === dayStart(openedAt) ? 'Today' : dateLabel(day, true);
+  const issue = !projects.some((p) => p.id === project)
+    ? 'Choose an active project.'
+    : past && !prior?.entries
+      ? prior
+        ? 'Could not load that week. Choose another day or reopen Add time.'
+        : 'Checking this week…'
+      : !amount
+        ? 'Enter hours like 1.5 or 1:30.'
+        : start !== undefined && !Number.isFinite(start)
+          ? 'Choose a valid start time.'
+          : !range
+            ? 'No free time fits. Try fewer hours or change the day.'
+            : range.end > Date.now()
+              ? 'This would end in the future. Choose an earlier start or change the day.'
+              : entries.some(
+                    (e) =>
+                      e.projectId === project && e.start < range.end && (e.end ?? Infinity) > range.start,
+                  )
+                ? 'This overlaps another entry for the same project.'
+                : '';
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    setSubmitted(true);
+    if (!issue && range) ui.act({ kind: 'save', projectId: project, ...range, note: note ?? '' });
+  }
+  return (
+    <Dialog title="Add time" close={close}>
+      <form onSubmit={submit}>
+        <label>
+          Project
+          <select name="project" value={project} onChange={(e) => select(Number(e.target.value))}>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Hours
+          <input
+            name="hours"
+            data-initial
+            inputMode="decimal"
+            placeholder="e.g. 1.5"
+            maxLength={8}
+            value={hours}
+            onChange={(e) => setHours(e.target.value)}
+          />
+        </label>
+        <div className="time-summary" aria-live="polite">
+          <b>{dayText}</b>
+          {range && !issue
+            ? ' · ' +
+              span(range.end - range.start) +
+              ' · ' +
+              clock(range.start) +
+              ' – ' +
+              (dayStart(range.end) !== day ? dateLabel(range.end, true) + ' ' : '') +
+              clock(range.end)
+            : ''}
+        </div>
+        <div className="entry-options">
+          <button
+            className="tlink"
+            type="button"
+            aria-expanded={startTime !== null}
+            onClick={() =>
+              setStart(startTime === null ? (range && !issue ? local(range.start).slice(11, 16) : '') : null)
+            }
+          >
+            <Clock3 />
+            {startTime === null ? 'Set start time' : 'Auto start time'}
+          </button>
+          <button
+            className="tlink"
+            type="button"
+            aria-expanded={changeDay}
+            onClick={() => setChangeDay(!changeDay)}
+          >
+            <CalendarDays />
+            {changeDay ? 'Done' : 'Change day'}
+          </button>
+          {note === null && (
+            <button className="tlink" type="button" onClick={() => setNote('')}>
+              <NotebookPen />
+              Add note
+            </button>
+          )}
+        </div>
+        {changeDay && (
+          <label>
+            Day
+            <input
+              type="date"
+              name="day"
+              value={local(day).slice(0, 10)}
+              max={local(openedAt).slice(0, 10)}
+              onChange={(e) => {
+                const value = Date.parse(e.target.value + 'T00:00');
+                if (Number.isFinite(value) && value <= openedAt) setDay(dayStart(value));
+              }}
+            />
+          </label>
+        )}
+        {startTime !== null && (
+          <label>
+            Start time
+            <input type="time" name="start" value={startTime} onChange={(e) => setStart(e.target.value)} />
+          </label>
+        )}
+        {note !== null && (
+          <label>
+            Note (optional)
+            <textarea
+              name="note"
+              rows={2}
+              maxLength={500}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </label>
+        )}
+        <div aria-live="polite" className="error" hidden={!issue || !(submitted || hours)}>
+          {issue}
+        </div>
+        <ErrorLine error={error} />
+        <div className="right">
+          <button type="button" className="ghost" onClick={close}>
+            Cancel
+          </button>
+          <button type="submit" className="primary">
+            Add time
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
 function SessionEditor({
   ui,
   entry: e,
+  externallyStopped,
   projectId,
   date,
   close,
   error,
-}: Props & { entry?: Entry; projectId?: number; date: number }) {
+}: Props & { entry?: Entry; externallyStopped?: boolean; projectId?: number; date: number }) {
   const live = e?.end === null;
+  const [draft, setDraft] = useState(e?.note ?? '');
+  const [deleteRevision, confirmDelete] = useState<number>();
+  const stoppedDialog =
+    externallyStopped && e ? (
+      <Dialog key="stopped" title="Timer stopped" close={close}>
+        <p role="alert">
+          Your timer stopped while you were editing. Save your note to the finished entry? Its recorded times
+          will stay unchanged.
+        </p>
+        <label>
+          Note (optional)
+          <textarea data-initial value={draft} maxLength={500} onChange={(ev) => setDraft(ev.target.value)} />
+        </label>
+        <ErrorLine error={error} />
+        <div className="right">
+          <button className="ghost" onClick={close}>
+            Discard
+          </button>
+          <button className="primary" onClick={() => ui.act({ kind: 'save', ...e, note: draft })}>
+            Save note
+          </button>
+        </div>
+      </Dialog>
+    ) : null;
   const [openedAt] = useState(ui.now);
   const [project, setProject] = useState(e?.projectId ?? projectId ?? ordered(ui.state.projects)[0]?.id);
   const [exact, setExact] = useState(live);
@@ -302,13 +522,16 @@ function SessionEditor({
       ' – ' +
       displayTime(validRange.end)
     : dateLabel(date, true);
-  const invalid = !amount
-    ? 'Enter a duration, like 1.5 hours or 45 minutes.'
-    : !validRange
-      ? 'No open time fits on this day. Shorten the entry or adjust the times.'
-      : validRange.end > Date.now()
-        ? 'This would end in the future. Shorten the entry or adjust the times.'
-        : '';
+  const mixed = !Number.isInteger(Number(fields.hours.replace(',', '.'))) && Number(fields.minutes) > 0;
+  const invalid = mixed
+    ? 'Use decimal hours or whole hours and minutes, not both.'
+    : !amount
+      ? 'Enter a duration, like 1.5 hours or 45 minutes.'
+      : !validRange
+        ? 'No open time fits on this day. Shorten the entry or adjust the times.'
+        : validRange.end > Date.now()
+          ? 'This would end in the future. Shorten the entry or adjust the times.'
+          : '';
   const conflict =
     validRange &&
     ui.state.entries.some(
@@ -322,16 +545,10 @@ function SessionEditor({
     !edited && fixed
       ? ''
       : conflict
-        ? 'This overlaps another session for this project. Shorten it or adjust the times.'
+        ? 'This overlaps another entry for this project. Shorten it or adjust the times.'
         : invalid;
   function read(form: HTMLFormElement, key: string, original: number) {
-    const raw = String(new FormData(form).get(key)),
-      value = raw.length === 16 ? raw + ':00' : raw;
-    // Preserve the original instant through note-only edits and DST transitions.
-    if (local(original) === value) return original;
-    const ms = Date.parse(value);
-    if (!Number.isFinite(ms) || local(ms) !== value) return NaN;
-    return ms;
+    return readLocal(String(new FormData(form).get(key)), original);
   }
   function readExact(form: HTMLFormElement) {
     const start = read(form, 'start', initialExact!.start);
@@ -340,7 +557,7 @@ function SessionEditor({
       setError('Choose a valid local time.');
       return;
     }
-    if (!live && end <= start) {
+    if (!live && end <= start && !(e && e.end === end && e.start === start && end === start)) {
       setError('The end must be after the start.');
       return;
     }
@@ -397,8 +614,9 @@ function SessionEditor({
       ...(field === 'hours' && /[.,]/.test(value) ? { minutes: '' } : {}),
     }));
   }
+  if (stoppedDialog) return stoppedDialog;
   return (
-    <Dialog title={e ? 'Edit session' : 'Add time'} close={close}>
+    <Dialog title={e ? 'Edit time entry' : 'Add time'} close={close}>
       <form
         ref={formRef}
         onSubmit={(ev) => {
@@ -505,22 +723,34 @@ function SessionEditor({
 
         <label>
           Note (optional)
-          <textarea name="note" rows={2} maxLength={500} defaultValue={e?.note} />
+          <textarea
+            name="note"
+            rows={2}
+            maxLength={500}
+            value={draft}
+            onChange={(ev) => setDraft(ev.target.value)}
+          />
         </label>
-        <ErrorLine error={localError || (!exact && edited && amount ? warning : '') || error} />
+        <div
+          aria-live="polite"
+          className="error"
+          hidden={!!localError || exact || !edited || (!amount && !mixed) || !warning}
+        >
+          {warning}
+        </div>
+        <ErrorLine error={localError || error} />
         <div className="toolbar">
-          {e && (
-            <button
-              type="button"
-              className="ghost danger"
-              onClick={(ev) =>
-                e.end === null ? save(ev.currentTarget.form!, true) : ui.open({ kind: 'delete', id: e.id })
-              }
-            >
-              {e.end === null ? 'Save & stop' : 'Delete'}
+          {e && e.end !== null && (
+            <button type="button" className="ghost danger" onClick={() => confirmDelete(ui.state.revision)}>
+              Delete
             </button>
           )}
           <div className="right">
+            {e?.end === null && (
+              <button type="button" className="outline" onClick={(ev) => save(ev.currentTarget.form!, true)}>
+                Save & stop
+              </button>
+            )}
             <button type="button" className="ghost" onClick={close}>
               Cancel
             </button>
@@ -530,27 +760,36 @@ function SessionEditor({
           </div>
         </div>
       </form>
+      {e && deleteRevision === ui.state.revision && (
+        <EditorDialog
+          editor={{ kind: 'delete', id: e.id }}
+          ui={ui}
+          close={() => confirmDelete(undefined)}
+          error={error}
+        />
+      )}
     </Dialog>
   );
 }
 export function EditorDialog(props: Props & { editor: Editor }) {
   const { editor, close, ui, error } = props;
   if (editor.kind === 'project') return <ProjectEditor {...props} project={editor.project} />;
+  if (editor.kind === 'session' && !editor.entry) return <AddEntry {...props} {...editor} />;
   if (editor.kind === 'session') return <SessionEditor {...props} {...editor} />;
   const stop = editor.kind === 'stopAll';
   return (
-    <Dialog title={stop ? 'Stop all timers?' : 'Delete session?'} close={close}>
+    <Dialog title={stop ? 'Stop all timers?' : 'Delete time entry?'} close={close}>
       <p className="dialogcopy">
         {stop
           ? `Finish and save ${running(ui.state).length === 1 ? 'the running timer' : 'all ' + running(ui.state).length + ' running timers'}.`
-          : 'This removes the session from your history and reports.'}
+          : 'This removes this time entry from your list and reports.'}
       </p>
       <ErrorLine error={error} />
       <div className="right">
         <button className="ghost" data-initial onClick={close}>
           Cancel
         </button>
-        <button className="primary" onClick={() => ui.act(editor)}>
+        <button className={stop ? 'primary' : 'primary destructive'} onClick={() => ui.act(editor)}>
           {stop ? 'Stop all' : 'Delete'}
         </button>
       </div>

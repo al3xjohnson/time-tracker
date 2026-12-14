@@ -8,14 +8,15 @@ const update = process.argv.includes('--update');
 const hosted = process.argv.includes('--macos-15-runner');
 if (update && (process.env.CI || hosted)) throw Error('Baseline updates are local only.');
 // Choose one reviewed image set before capture. Never fall back on a mismatch.
-const baselines = resolve('tests/baselines', hosted ? 'macos-15-runner' : '.'),
+const platform = hosted ? 'macos-15-runner' : process.platform === 'win32' ? 'windows' : '.';
+const baselines = resolve('tests/baselines', platform),
   actual = resolve('.cache/visual');
 console.log('Comparing against', baselines);
 await mkdir(actual, { recursive: true });
 if (update) await mkdir(baselines, { recursive: true });
 const now = new Date(2026, 6, 15, 14, 32, 15).getTime();
 const home = await tempHome();
-const env = { ...process.env, TANDEM_DATA_DIR: home, FIXTURE_TIME: String(now) };
+const env = { ...process.env, CLOCKSTITCH_DATA_DIR: home, FIXTURE_TIME: String(now) };
 delete env.ELECTRON_RUN_AS_NODE;
 const failures = [];
 let app;
@@ -38,6 +39,17 @@ try {
     const path = join(actual, name + '.png'),
       reference = join(baselines, name + '.png');
     await page.mouse.move(1, 1);
+    if (await page.locator('dialog[open]').count()) {
+      // Make keyboard focus deterministic even if another window was active.
+      await page.bringToFront();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      assert.ok(
+        await page
+          .locator('dialog[open] [data-initial]')
+          .evaluate((el) => el === document.activeElement && el.matches(':focus-visible')),
+      );
+    }
     await page.evaluate(async () => {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -102,8 +114,46 @@ try {
   await page.getByRole('dialog').waitFor();
   await capture('overlap');
   await click(page, 'Cancel');
-  await click(page, 'Day view');
+  await click(page, 'Time entries');
+  await click(page, 'Timeline');
   await capture('timeline');
+  // Sample before paint too. Checking only the settled layout can miss a
+  // frame where a narrow timeline still shows all of the wide layout's ticks.
+  await page.evaluate(() => {
+    const axis = document.querySelector('.axis');
+    window.timelineCollisions = [];
+    window.timelineObserver = new ResizeObserver(() => {
+      const labels = [...document.querySelectorAll('.axis span,.needle span')]
+        .map((el) => ({
+          text: el.textContent,
+          left: el.getBoundingClientRect().left,
+          right: el.getBoundingClientRect().right,
+        }))
+        .sort((a, b) => a.left - b.left);
+      if (labels.some((r, i) => i > 0 && labels[i - 1].right > r.left))
+        window.timelineCollisions.push({ width: innerWidth, axis: axis.clientWidth, labels });
+    });
+    window.timelineObserver.observe(axis);
+  });
+  for (const width of [404, 680, 900, 1024]) {
+    await page.setViewportSize({ width, height: 710 });
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const labels = [...document.querySelectorAll('.axis span,.needle span')]
+        .map((el) => el.getBoundingClientRect())
+        .sort((a, b) => a.left - b.left);
+      if (!labels.length || labels.some((r, i) => i > 0 && labels[i - 1].right > r.left))
+        throw Error('Overlapping timeline hours at width ' + innerWidth);
+    });
+  }
+  assert.deepEqual(
+    await page.evaluate(() => {
+      window.timelineObserver.disconnect();
+      return window.timelineCollisions;
+    }),
+    [],
+  );
   await click(page, 'Reports');
   await capture('reports');
   await click(page, 'Settings');

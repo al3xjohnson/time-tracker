@@ -9,6 +9,7 @@ import {
   mergeTimers,
   type Tool,
   ordered,
+  projectKey,
   dayStart,
   weekStart,
   summary,
@@ -32,6 +33,7 @@ export class Service {
     private onChange: (s: State, changed?: Entry[]) => void,
     private timeout = 45000,
     private transfer?: (op: 'import' | 'export', signal: AbortSignal) => Promise<unknown>,
+    private clock: () => number = Date.now,
   ) {
     this.data = store.current();
   }
@@ -40,7 +42,7 @@ export class Service {
   }
   history(day: number, revision: number) {
     if (revision !== this.revision) throw Error('History changed');
-    return this.store.history(day, this.data.since!);
+    return this.store.history(day, this.data.since!, this.data.settings.sundayStart);
   }
   private restoring = false;
   async restoreWith(job: (revision: number) => Promise<void>) {
@@ -75,7 +77,7 @@ export class Service {
     current.reject(Error(message));
   }
   close() {
-    this.cancel('Tandem closed. No change made.');
+    this.cancel('Clockstitch closed. No change made.');
     this.store.close();
   }
   dispatch(revision: number, input: Action) {
@@ -87,7 +89,7 @@ export class Service {
     if (a.kind === 'answer') {
       const p = this.pending;
       if (!p || p.request.id !== a.request) throw Error('Request is no longer active.');
-      if (a.decision === 'deny' || p.request.expires <= Date.now() || !this.data.settings.control) {
+      if (a.decision === 'deny' || p.request.expires <= this.clock() || !this.data.settings.control) {
         this.cancel('Request denied or expired. No change made.');
         this.publish();
         return;
@@ -124,14 +126,14 @@ export class Service {
       p.resolve(result);
     } else {
       changed = this.apply(a);
-      this.cancel('Tandem changed while approval was pending. Request again.');
+      this.cancel('Clockstitch changed while approval was pending. Request again.');
     }
     this.publish(changed);
   }
   async tool(source: Proposal['source'], input: Tool, signal: AbortSignal) {
     if (this.restoring) throw Error('Restore in progress. Try again shortly.');
     const { settings, entries, projects } = this.data;
-    if (!settings.connector) throw Error('Enable local access in Tandem first.');
+    if (!settings.connector) throw Error('Enable local access in Clockstitch first.');
     const a = toolSchema.parse(input);
     const active = entries.filter((e) => e.end === null);
     const projectList = ordered(projects).map(({ id, name }) => ({
@@ -149,8 +151,8 @@ export class Service {
         })),
       };
     if (a.op === 'report') {
-      const now = Date.now(),
-        from = (a.period === 'today' ? dayStart : weekStart)(now),
+      const now = this.clock(),
+        from = a.period === 'today' ? dayStart(now) : weekStart(now, settings.sundayStart),
         s = summary(entries, from, now, now);
       return {
         period: a.period,
@@ -162,14 +164,14 @@ export class Service {
           .map((p) => ({ id: p.id, name: p.name, ms: s.totals.get(p.id) })),
       };
     }
-    if (!settings.control) throw Error('Change requests are disabled in Tandem.');
+    if (!settings.control) throw Error('Change requests are disabled in Clockstitch.');
     if (a.op === 'start' || a.op === 'stop') {
       const project = projectList.find((p) => p.id === a.id);
       if (!project) throw Error('Unknown or archived project.');
       if (project.running === (a.op === 'start'))
         return { projectId: a.id, running: project.running, unchanged: true };
     } else if (a.op === 'create') {
-      if (projects.some((p) => p.name.toLowerCase() === a.name.toLowerCase()))
+      if (projects.some((p) => projectKey(p.name) === projectKey(a.name)))
         throw Error('This project name is already in use. Check archived projects too.');
     } else if (!this.transfer) throw Error('File transfer is unavailable.');
     if (this.pending) throw Error('Another request is waiting for approval.');
@@ -178,12 +180,14 @@ export class Service {
       id: randomUUID(),
       source,
       ...('id' in a ? { op: a.op, projectId: a.id } : a),
-      expires: Date.now() + this.timeout,
+      expires: this.clock() + this.timeout,
     };
     return new Promise((resolve, reject) => {
       const abort = () => {
         if (this.pending?.request !== request) return;
-        this.cancel('Request expired or disconnected. No change made.');
+        this.cancel(
+          signal.aborted ? 'Client disconnected. No change made.' : 'Request expired. No change made.',
+        );
         this.publish();
       };
       const timer = setTimeout(abort, this.timeout);

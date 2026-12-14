@@ -23,8 +23,16 @@ const jobs = await Promise.all([
     outfile: 'build/ui.js',
     define: { 'process.env.NODE_ENV': '"production"' },
   }),
+  build({
+    entryPoints: ['src/ui/style.css'],
+    outfile: 'build/style.css',
+    bundle: false,
+    metafile: true,
+    minify: true,
+    target: 'chrome135',
+  }),
 ]);
-await Promise.all(['style.css', 'index.html'].map((file) => copyFile('src/ui/' + file, 'build/' + file)));
+await copyFile('src/ui/index.html', 'build/index.html');
 const fonts = ['sora', 'jetbrains-mono', 'mulish'];
 for (const f of fonts)
   await copyFile(
@@ -47,27 +55,33 @@ for (const folder of packages) {
 await writeFile('build/NOTICES.txt', notices);
 await writeFile(
   'build/package.json',
-  JSON.stringify({ name: 'tandem', productName: 'Tandem', version: release.version, main: 'main.cjs' }),
+  JSON.stringify({
+    name: 'clockstitch',
+    productName: 'Clockstitch',
+    version: release.version,
+    main: 'main.cjs',
+  }),
 );
+await copyFile('assets/mark.svg', 'build/mark.svg');
 await icons();
 await writeFile(
-  'build/tandem',
+  'build/clockstitch',
   `#!/bin/sh
 set -eu
 here=$(CDPATH= cd -P "$(dirname "$0")" && pwd)
-binary="$here/../MacOS/Tandem"
+binary="$here/../MacOS/Clockstitch"
 if [ ! -x "$binary" ]; then binary="$here/../node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"; fi
 ELECTRON_RUN_AS_NODE=1 exec "$binary" "$here/connector.cjs" "$@"
 `,
   { mode: 0o755 },
 );
 await writeFile(
-  'build/tandem.cmd',
+  'build/clockstitch.cmd',
   [
     '@echo off',
     'setlocal',
     'set "ELECTRON_RUN_AS_NODE=1"',
-    'set "binary=%~dp0..\\Tandem.exe"',
+    'set "binary=%~dp0..\\Clockstitch.exe"',
     'if not exist "%binary%" set "binary=%~dp0..\\node_modules\\electron\\dist\\electron.exe"',
     '"%binary%" "%~dp0connector.cjs" %*',
     'exit /b %errorlevel%',

@@ -1,9 +1,10 @@
 import test from 'node:test';
+import { parse } from 'csv-parse/sync';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
+import { truncateSync, mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
 import { Tracker } from '../src/store';
 import { Service } from '../src/service';
 import { Backups, readBackup } from '../src/backups';
@@ -33,22 +34,28 @@ test('Grok and MCP need one approval for each project or transfer and cannot sel
   await assert.rejects(svc.tool('Local MCP', { op: 'create', name: 'First' }, signal), /disabled/);
   action({ kind: 'settings', key: 'control', value: true });
   for (const name of ['   ', 'x'.repeat(65), 'bad\nname'])
-    await assert.rejects(svc.tool('Desktop helper', { op: 'create', name }, signal));
+    await assert.rejects(
+      svc.tool('Desktop helper', { op: 'create', name }, signal),
+      /too_small|too_big|Invalid input/,
+    );
   const denied = svc.tool('Desktop helper', { op: 'create', name: 'No' }, signal);
   action({ kind: 'answer', request: request(), decision: 'deny' });
-  await assert.rejects(denied);
+  await assert.rejects(denied, /denied/);
   assert.equal(svc.snapshot().projects.length, 0);
   const pending = svc.tool('Local MCP', { op: 'create', name: ' Project X ' }, signal);
   const id = request();
-  assert.throws(() => action({ kind: 'answer', request: id, decision: 'switch' }));
+  assert.throws(() => action({ kind: 'answer', request: id, decision: 'switch' }), /Choose/);
   action({ kind: 'answer', request: id, decision: 'allow' });
   assert.deepEqual(await pending, { projectId: 1, created: true, running: false });
   assert.equal(svc.snapshot().projects[0].name, 'Project X');
   assert.equal(svc.snapshot().entries.length, 0);
-  assert.throws(() => action({ kind: 'answer', request: id, decision: 'allow' }));
+  assert.throws(() => action({ kind: 'answer', request: id, decision: 'allow' }), /no longer/);
   await assert.rejects(svc.tool('Local MCP', { op: 'create', name: 'project x' }, signal), /already/);
-  // @ts-expect-error A remote client cannot choose the local file.
-  await assert.rejects(svc.tool('Local MCP', { op: 'export', file: 'private.csv' }, signal));
+  await assert.rejects(
+    // @ts-expect-error A remote client cannot choose the local file.
+    svc.tool('Local MCP', { op: 'export', file: 'private.csv' }, signal),
+    /unrecognized_keys/,
+  );
   for (const op of ['import', 'export'] as const) {
     const transfer = svc.tool('Desktop helper', { op }, signal);
     assert.equal(operations.includes(op), false);
@@ -59,7 +66,7 @@ test('Grok and MCP need one approval for each project or transfer and cannot sel
 });
 
 test('CSV round trips projects, Unicode, multiline notes, quoting and active snapshots safely', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'tandem-csv-'));
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-csv-'));
   const src = new Tracker(':memory:', () => 5000),
     db = new Tracker(join(dir, 'data.sqlite'));
   t.after(() => {
@@ -76,7 +83,7 @@ test('CSV round trips projects, Unicode, multiline notes, quoting and active sna
   src.apply({ ...create, name: "'Other", start: true });
   src.apply({ ...create, name: 'Empty' });
   src.apply({ kind: 'archive', id: 3, archived: true });
-  assert.throws(() => output.write(join(dir, 'tandem.sqlite')));
+  assert.throws(() => output.write(join(dir, 'clockstitch.sqlite')), /csv file/);
   assert.deepEqual(output.write(file), { projects: 3, sessions: 2, skipped: 0 });
   const text = readFileSync(file, 'utf8');
   assert.ok(text.includes("'=A1"));
@@ -90,7 +97,7 @@ test('CSV round trips projects, Unicode, multiline notes, quoting and active sna
   input.commit();
   const data = db.snapshot();
   assert.equal(data.projects.find((p) => p.name === 'Empty')?.archived, true);
-  assert.equal(data.projects.find((p) => p.name === "\'Other")?.pinned, true);
+  assert.equal(data.projects.find((p) => p.name === "'Other")?.pinned, true);
   assert.equal(data.entries[1].note, '=A1\n"Résumé", test');
   assert.equal(data.entries[0].start, 5000);
   assert.ok(data.entries[0].end);
@@ -102,9 +109,33 @@ test('CSV round trips projects, Unicode, multiline notes, quoting and active sna
   input.prepare(file);
   input.commit();
   assert.equal(copies.status().items.length, 1);
-  assert.throws(() => input.prepare(dir));
+  assert.throws(() => input.prepare(dir), /64 MB/);
   assert.ok(exportCSV(data, Date.now()).includes('Résumé'));
 });
+test('instant stops and just-started timers round-trip without fabricating time', (t) => {
+  const source = new Tracker(':memory:', () => 5000);
+  const dest = new Tracker(':memory:');
+  t.after(() => {
+    source.close();
+    dest.close();
+  });
+  source.apply({ ...create, start: true });
+  source.apply({ kind: 'stop', id: 1 });
+  source.apply({ ...create, name: 'Beta', start: true });
+  const data = source.snapshot();
+  const text = exportCSV(data, 5000);
+  assert.equal(planImport(text, data, 5000).skipped, 2);
+  const plan = planImport(text, dest.snapshot(), 5000);
+  assert.deepEqual(
+    plan.entries.map((e) => e.end - e.start),
+    [0, 0],
+  );
+  dest.append(plan);
+  assert.equal(planImport(text, dest.snapshot(), 5000).skipped, 2);
+  assert.ok(dest.snapshot().entries.every((e) => e.start === 5000 && e.end === 5000));
+  assert.throws(() => planImport(text, dest.snapshot(), 4999), /Invalid CSV/);
+});
+
 test('CSV import rejects malformed, overlapping or future data and rolls back partial writes', (t) => {
   const db = new Tracker(':memory:');
   t.after(() => db.close());
@@ -112,10 +143,11 @@ test('CSV import rejects malformed, overlapping or future data and rolls back pa
     now = Date.parse('2026-01-03T00:00:00Z');
   const row = 'A,2026-01-01T01:00:00Z,2026-01-01T01:30:00Z';
   const header = 'Project,Start,End\n';
+  assert.throws(() => planImport(header + row.replace('01:30', '01:00'), data, now), /Invalid CSV record 1/);
   const valid = planImport(header + row + '\n' + row, data, now);
   assert.equal(valid.skipped, 1);
   assert.equal(planImport('Project\nOne\nTwo', data, now).projects.length, 2);
-  for (const csv of [
+  for (const [index, csv] of [
     'wrong\nX',
     'Project\n"unclosed',
     header + 'A,1,2',
@@ -123,30 +155,57 @@ test('CSV import rejects malformed, overlapping or future data and rolls back pa
     header + row.replaceAll('2026', '2027'),
     header + row + '\n' + row.replace('01:00', '01:10'),
     'Project,Pinned\nX,no',
-  ]) {
-    assert.throws(() => planImport(csv, data, now));
+  ].entries()) {
+    assert.throws(
+      () => planImport(csv, data, now),
+      [
+        /Project column/,
+        /Malformed CSV/,
+        /Invalid CSV/,
+        /Invalid CSV/,
+        /Invalid CSV/,
+        /Overlapping time entries in/,
+        /Invalid CSV/,
+      ][index],
+    );
   }
-  assert.throws(() => db.append({ ...valid, entries: [{ project: 'missing', start: 1, end: 2, note: '' }] }));
+  assert.throws(
+    () => db.append({ ...valid, entries: [{ project: 'missing', start: 1, end: 2, note: '' }] }),
+    /NOT NULL|constraint/i,
+  );
   assert.deepEqual(db.snapshot(), data);
 });
 
+function validity(
+  payload: string,
+  key: import('node:crypto').KeyObject,
+  issued = Date.now(),
+  expires = issued + 86400000,
+) {
+  return {
+    issued,
+    expires,
+    proof: sign(null, Buffer.from(JSON.stringify([payload, issued, expires])), key).toString('base64'),
+  };
+}
 test('updates require a newer signed manifest, correct installer and explicit install', async (t) => {
-  const temp = mkdtempSync(join(tmpdir(), 'tandem-updater-'));
-  t.after(() => rmSync(temp, { recursive: true, force: true }));
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   for (const windows of [true, false]) {
-    const file = windows ? 'Tandem-Setup.exe' : 'Tandem.dmg';
-    const hash = createHash('sha256').update(file).digest('hex');
+    const temp = mkdtempSync(join(tmpdir(), 'clockstitch-updater-'));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const file = windows ? 'Clockstitch-Setup.exe' : 'Clockstitch.dmg';
+    const hash = (name: string) => createHash('sha256').update(name).digest('hex');
     let version = '0.3.9',
+      dated = false,
       broken = false,
       tamper = false,
       installed = 0;
     const events: UpdateStatus[] = [];
     const updates = new Updates({
       temp,
-      current: '0.4.0',
+      current: '0.5.0',
       windows,
-      publicKey: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+      publicKeys: [publicKey.export({ type: 'spki', format: 'pem' }).toString()],
       change: (state) => events.push(state),
       install: async (path) => {
         assert.equal(basename(path), file);
@@ -155,21 +214,34 @@ test('updates require a newer signed manifest, correct installer and explicit in
       },
       download: async (url, _limit, consume) => {
         if (url.endsWith('.json')) {
-          const payload = JSON.stringify({ version, windows: hash, mac: hash });
+          const payload = JSON.stringify({
+            version,
+            windows: hash('Clockstitch-Setup.exe'),
+            mac: hash('Clockstitch.dmg'),
+          });
           const signature = sign(null, Buffer.from(payload), privateKey).toString('base64');
           await consume(
-            Buffer.from(JSON.stringify({ payload: broken ? payload + ' ' : payload, signature })),
+            Buffer.from(
+              JSON.stringify({
+                payload: broken ? payload + ' ' : payload,
+                signature,
+                ...(dated ? validity(payload, privateKey) : {}),
+              }),
+            ),
           );
         } else {
           assert.ok(url.endsWith('/v0.10.0/' + file));
-          await consume(Buffer.from(file.slice(0, 3)));
-          await consume(Buffer.from(tamper ? 'broken' : file.slice(3)));
+          const content = tamper ? (windows ? 'Clockstitch.dmg' : 'Clockstitch-Setup.exe') : file;
+          await consume(Buffer.from(content.slice(0, 3)), content.length);
+          await consume(Buffer.from(content.slice(3)), content.length);
         }
       },
     });
     assert.equal((await updates.run('install')).stage, 'idle');
+    assert.equal((await updates.run('check')).stage, 'error');
+    dated = true;
     assert.equal((await updates.run('check')).stage, 'current');
-    version = '0.4.0';
+    version = '0.5.0';
     assert.equal((await updates.run('check')).stage, 'current');
     version = '0.10.0';
     broken = true;
@@ -181,17 +253,24 @@ test('updates require a newer signed manifest, correct installer and explicit in
     assert.equal(installed, 0);
     tamper = true;
     assert.equal((await updates.run('install')).stage, 'error');
-    assert.equal(readdirSync(temp).length, windows ? 0 : 1);
+    assert.equal(readdirSync(temp).length, 0);
     tamper = false;
     assert.equal((await updates.run('install')).stage, 'opened');
     assert.equal(installed, 1);
+    assert.deepEqual(
+      events
+        .filter((e) => e.stage === 'downloading')
+        .slice(-3)
+        .map((e) => e.progress),
+      [0, Math.floor(300 / file.length), 99],
+    );
     assert.ok(events.some((s) => s.stage === 'available'));
     assert.equal(updates.status().latest, '0.10.0');
   }
 });
 
 test('update transport rejects HTTP errors, empty and oversized manifests and streams verified installers', async (t) => {
-  const temp = mkdtempSync(join(tmpdir(), 'tandem-stream-'));
+  const temp = mkdtempSync(join(tmpdir(), 'clockstitch-stream-'));
   const original = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = original;
@@ -205,8 +284,10 @@ test('update transport rejects HTTP errors, empty and oversized manifests and st
   const replies = [
     new Response(null, { status: 404 }),
     new Response(''),
-    new Response('X'.repeat(65537)),
-    new Response(JSON.stringify({ payload, signature })),
+    new Response(
+      JSON.stringify({ payload, signature, ...validity(payload, privateKey) }) + ' '.repeat(65537),
+    ),
+    new Response(JSON.stringify({ payload, signature, ...validity(payload, privateKey) })),
     new Response(bytes),
   ];
   const requests: string[] = [];
@@ -219,9 +300,9 @@ test('update transport rejects HTTP errors, empty and oversized manifests and st
   let opened = false;
   const updates = new Updates({
     temp,
-    current: '0.4.0',
+    current: '0.5.0',
     windows: true,
-    publicKey: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+    publicKeys: [publicKey.export({ type: 'spki', format: 'pem' }).toString()],
     change: () => {},
     install: async (path) => {
       assert.deepEqual(readFileSync(path), bytes);
@@ -233,9 +314,9 @@ test('update transport rejects HTTP errors, empty and oversized manifests and st
   assert.equal(opened, false);
   assert.equal((await updates.run('install')).stage, 'opened');
   assert.equal(opened, true);
-  const releases = 'https://github.com/get-cubed/tandem/releases';
-  assert.equal(requests[0], releases + '/latest/download/tandem-update.json');
-  assert.equal(requests.at(-1), releases + '/download/v1.0.0/Tandem-Setup.exe');
+  const releases = 'https://github.com/clockstitch/clockstitch/releases';
+  assert.equal(requests[0], releases + '/latest/download/clockstitch-update.json');
+  assert.equal(requests.at(-1), releases + '/download/v1.0.0/Clockstitch-Setup.exe');
 });
 
 test('save and stop uses the store clock, rejects stale requests and keeps manual future times invalid', (t) => {
@@ -261,4 +342,190 @@ test('save and stop uses the store clock, rejects stale requests and keeps manua
   now += 5000;
   assert.throws(() => db.apply(edit), /no longer running/);
   assert.equal(db.snapshot().entries[0].end, 12000);
+});
+
+test('CSV size, encoding, duplicate headers, formula prefixes and failed replacements', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-csv-'));
+  const store = new Tracker(':memory:');
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const backups = new Backups(dir, store),
+    files = new TransferFiles(store, backups);
+  const path = join(dir, 'sample.csv');
+  writeFileSync(path, Buffer.from('Project\nCafé', 'latin1'));
+  assert.throws(() => files.prepare(path), /UTF-8/);
+  truncateSync(path, 64 * 1024 * 1024 + 1);
+  assert.throws(() => files.prepare(path), /64 MB/);
+  writeFileSync(path, 'Project\nExisting');
+  for (const code of ['EPERM', 'EBUSY', 'EACCES', 'EIO']) {
+    const broken = new TransferFiles(store, backups, () => {
+      throw Object.assign(Error('disk'), { code });
+    });
+    assert.throws(() => broken.write(path), code === 'EIO' ? /disk/ : /Close it/);
+    assert.equal(readFileSync(path, 'utf8'), 'Project\nExisting');
+    assert.deepEqual(readdirSync(dir), ['sample.csv']);
+  }
+  const data = store.snapshot();
+  const plan = (text: string) => planImport(text, data, Date.now());
+  assert.throws(() => plan('Project,Project\nx,y'), /Project column/);
+  assert.throws(() => plan('Project\n' + 'a'.repeat(8200)), /Malformed/);
+  assert.throws(
+    () => plan('Project,Start,End,Note\nZ,2024-01-02T00:00:00Z,2024-01-02T01:00:00Z,' + 'x'.repeat(501)),
+    /Invalid CSV/,
+  );
+  const list = plan('Project\nA\nB\nC\nD\nE\nF\nG\nH\nI\nabc\nABC\nÉ\né');
+  assert.deepEqual(
+    list.projects.map((p) => p.color),
+    [0, 1, 2, 3, 4, 5, 6, 0, 1, 2, 3, 4],
+  );
+  assert.deepEqual(
+    list.projects.map((p) => p.icon),
+    [0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3],
+  );
+  for (const prefix of ['=', '+', '-', '@', '\t', '\r', "'", '  =']) {
+    const note = prefix + 'text, quoted "example"';
+    const text = exportCSV(
+      {
+        ...data,
+        projects: [{ id: 1, name: 'Test', pinned: false, color: 0, icon: 0, archived: false }],
+        entries: [{ id: 1, projectId: 1, start: 1000, end: 2000, note }],
+      },
+      3000,
+    );
+    assert.ok(text.includes('"' + "'" + prefix));
+    assert.equal(plan(text).entries[0].note, note);
+  }
+});
+
+test('Update proofs bind both dates to the exact payload and a trusted key, including a staged successor', async () => {
+  const keys = [generateKeyPairSync('ed25519'), generateKeyPairSync('ed25519')];
+  const key = keys[1].privateKey;
+  const payload = JSON.stringify({ version: '1.0.0', mac: 'a'.repeat(64), windows: 'b'.repeat(64) });
+  const signature = sign(null, Buffer.from(payload), key).toString('base64');
+  let now = Date.now();
+  const good = validity(payload, key, now);
+  let fields: object = {};
+  const updates = new Updates({
+    current: '0.5.0',
+    publicKeys: keys.map((k) => String(k.publicKey.export({ type: 'spki', format: 'pem' }))),
+    clock: () => now,
+    temp: tmpdir(),
+    windows: false,
+    change: () => {},
+    install: async () => assert.fail('Unexpected installation'),
+    download: async (_url, _limit, consume) =>
+      consume(Buffer.from(JSON.stringify({ payload, signature, ...fields }))),
+  });
+  for (fields of [
+    {},
+    validity(payload, key, now - 86400001),
+    validity(payload, key, now + 3600000),
+    validity(payload, key, now, now + 91 * 86400000),
+    { ...good, expires: good.expires + 1 },
+    validity(payload, keys[0].privateKey, now),
+  ]) {
+    assert.equal((await updates.run('check')).stage, 'error');
+  }
+  fields = good;
+  assert.equal((await updates.run('check')).stage, 'available');
+  fields = validity(payload, key, now - 86400001);
+  assert.equal((await updates.run('check')).stage, 'available');
+  now = good.expires;
+  assert.match((await updates.run('install')).error!, /expired/);
+  assert.equal(updates.status().latest, undefined);
+});
+
+test('CSV text round-trips without a spreadsheet formula prefix', () => {
+  const store = new Tracker(':memory:');
+  try {
+    const data = store.snapshot();
+    let seed = 991;
+    const random = () => (seed = (seed * 1664525 + 1013904223) >>> 0);
+    const alphabet = Array.from('x ,\\"\n\r\t=+-@\'é猫🕒');
+    for (let i = 0; i < 160; i++) {
+      const note =
+        alphabet[i % alphabet.length] +
+        Array.from({ length: random() % 75 }, () => alphabet[random() % alphabet.length]).join('');
+      const project = ['@A', '-B', '+C', '=D', "'E"][i % 5];
+      const csv = exportCSV(
+        {
+          ...data,
+          projects: [{ id: 1, name: project, color: 0, icon: 0, pinned: false, archived: false }],
+          entries: [{ projectId: 1, id: 1, start: 1000, end: 2000, note }],
+        },
+        3000,
+      );
+      const row = parse(csv, { bom: true })[1];
+      for (const cell of row) assert.doesNotMatch(cell, /^[=+@\t\r-]/);
+      assert.deepEqual(planImport(csv, data, 3000).entries, [{ project, start: 1000, end: 2000, note }]);
+    }
+  } finally {
+    store.close();
+  }
+});
+
+test('a manifest expiring during download clears the offer and removes the installer', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-expiry-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  let now = Date.now();
+  const bytes = Buffer.from('dummy');
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const payload = JSON.stringify({ version: '1.0.0', windows: hash, mac: hash });
+  const proof = validity(payload, privateKey, now);
+  const manifest = JSON.stringify({
+    payload,
+    signature: sign(null, Buffer.from(payload), privateKey).toString('base64'),
+    ...proof,
+  });
+  const updates = new Updates({
+    current: '0.5.0',
+    windows: true,
+    publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
+    temp: dir,
+    clock: () => now,
+    change: () => {},
+    install: async () => assert.fail('Expired installer opened'),
+    download: async (url, _, consume) => {
+      if (url.endsWith('.json')) return consume(Buffer.from(manifest));
+      await consume(bytes);
+      now = proof.expires;
+    },
+  });
+  assert.equal((await updates.run('check')).stage, 'available');
+  const result = await updates.run('install');
+  assert.match(result.error!, /Update information expired.*GitHub Releases/);
+  assert.equal(result.manualDownload, true);
+  assert.equal(result.latest, undefined);
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test('A quiet release cycle does not invalidate an authenticated current version', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const payload = JSON.stringify({ version: '0.5.0', mac: 'a'.repeat(64), windows: 'b'.repeat(64) });
+  const signature = sign(null, Buffer.from(payload), privateKey).toString('base64');
+  const dates = validity(payload, privateKey, Date.now() - 100 * 86400000);
+  for (const current of ['0.5.0', '0.6.0', '0.4.0']) {
+    let fields = dates;
+    const updates = new Updates({
+      current,
+      publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
+      temp: tmpdir(),
+      windows: false,
+      change: () => {},
+      install: async () => assert.fail('Unexpected installation'),
+      download: async (_url, _limit, consume) =>
+        consume(Buffer.from(JSON.stringify({ payload, signature, ...fields }))),
+    });
+    const status = await updates.run('check');
+    assert.equal(status.stage, current === '0.4.0' ? 'error' : 'current');
+    assert.equal(!!status.manualDownload, current === '0.4.0');
+    if (status.manualDownload) assert.match(status.error!, /GitHub Releases/);
+    assert.equal((await updates.run('install')).latest, undefined);
+    fields = { ...dates, expires: dates.expires + 1 };
+    assert.equal((await updates.run('check')).stage, 'error');
+    assert.equal(updates.status().manualDownload, undefined);
+  }
 });

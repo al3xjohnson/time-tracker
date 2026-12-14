@@ -24,7 +24,7 @@ import {
 } from './model';
 import { Tracker } from './store';
 
-const filePattern = /^Tandem-(\d{13})-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite$/;
+const filePattern = /^Clockstitch-(\d{13})-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite$/;
 const version = 1;
 const hour = 3600000;
 const id = z.number().int().positive();
@@ -37,11 +37,12 @@ const content = z.strictObject({
   settings: z.strictObject({
     seconds: z.boolean(),
     shortcuts: z.boolean(),
+    sundayStart: z.boolean(),
     connector: z.literal(false),
     control: z.literal(false),
   }),
 });
-const invalid = 'Choose an intact Tandem backup. This file is damaged or has an unsupported format.';
+const invalid = 'Choose an intact Clockstitch backup. This file is damaged or has an unsupported format.';
 function fingerprint(data: Data, created: number, kind: BackupKind) {
   return createHash('sha256')
     .update(
@@ -53,6 +54,7 @@ function fingerprint(data: Data, created: number, kind: BackupKind) {
         data.entries,
         data.settings.seconds,
         data.settings.shortcuts,
+        data.settings.sundayStart,
       ]),
     )
     .digest('hex');
@@ -72,17 +74,18 @@ function validateRows(data: Data) {
   }
 }
 
-export function readBackup(file: string) {
+function readBackupHeader(file: string) {
   let db: DatabaseSync | undefined;
   try {
     if (!lstatSync(file).isFile()) throw Error(invalid);
     db = new DatabaseSync(file, { readOnly: true, allowExtension: false });
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;');
+    if (Number(db.prepare('PRAGMA user_version').get()?.user_version) > 1) throw Error(invalid);
     const tables = db
       .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
       .all();
     if (
-      tables.map((t) => t.name).join(',') !== 'preferences,projects,sessions,tandem_backup' ||
+      tables.map((t) => t.name).join(',') !== 'clockstitch_backup,preferences,projects,sessions' ||
       db
         .prepare(
           "SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view') OR upper(sql) LIKE 'CREATE VIRTUAL%'",
@@ -92,18 +95,32 @@ export function readBackup(file: string) {
       db.prepare('PRAGMA foreign_key_check').get()
     )
       throw Error(invalid);
-    const rows = db.prepare('SELECT version,created,kind,checksum FROM tandem_backup').all();
+    const rows = db.prepare('SELECT version,created,kind,checksum FROM clockstitch_backup').all();
     if (rows.length !== 1 || rows[0].version !== version) throw Error(invalid);
     const created = instant.parse(rows[0].created);
     const kind = z.enum(['auto', 'manual', 'safety', 'import']).parse(rows[0].kind);
+    const checksum = z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .parse(rows[0].checksum);
+    return { db, created, kind, checksum };
+  } catch {
+    db?.close();
+    throw Error(invalid);
+  }
+}
+
+export function readBackup(file: string) {
+  const { db, created, kind, checksum } = readBackupHeader(file);
+  try {
     const data = Tracker.readData(db);
-    if (rows[0].checksum !== fingerprint(data, created, kind)) throw Error(invalid);
+    if (checksum !== fingerprint(data, created, kind)) throw Error(invalid);
     validateRows(data);
-    return { created, kind, data, checksum: rows[0].checksum };
+    return { created, kind, data, checksum };
   } catch {
     throw Error(invalid);
   } finally {
-    db?.close();
+    db.close();
   }
 }
 
@@ -146,7 +163,7 @@ export class Backups {
     for (const file of readdirSync(this.folder)) {
       // Only a newly started single-instance backup worker calls this.
       if (
-        /^\.Tandem-\d{13}-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite\.partial(?:-journal|-wal|-shm)?$/.test(
+        /^\.Clockstitch-\d{13}-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite\.partial(?:-journal|-wal|-shm)?$/.test(
           file,
         )
       ) {
@@ -181,14 +198,24 @@ export class Backups {
     for (const item of expiredAutos(this.list())) {
       const path = join(this.folder, item.file);
       // Only clean up verified, app-generated automatic files. Leave user files and damaged copies alone.
-      let copy;
+      let header;
       try {
-        copy = readBackup(path);
+        header = readBackupHeader(path);
+        header.db.close();
       } catch {
         continue;
       }
-      if (copy.kind === 'auto' && copy.created === item.created) rmSync(path);
+      if (header.kind === 'auto' && header.created === item.created) rmSync(path);
     }
+  }
+  remove(file: string) {
+    const match = filePattern.exec(file);
+    if (!match || match[2] === 'auto') throw Error('Only manual or pre-action backups can be removed here.');
+    const path = join(this.folder, file);
+    const header = readBackupHeader(path);
+    header.db.close();
+    if (header.kind !== match[2] || header.created !== Number(match[1])) throw Error(invalid);
+    rmSync(path);
   }
   private finishAutomatic() {
     this.warning = '';
@@ -202,7 +229,7 @@ export class Backups {
     this.ensure();
     const created = this.clock(),
       suffix = randomUUID().slice(0, 8);
-    const file = `Tandem-${created}-${kind}-${suffix}.sqlite`;
+    const file = `Clockstitch-${created}-${kind}-${suffix}.sqlite`;
     const temporary = join(this.folder, '.' + file + '.partial');
     let checksum: string;
     try {
@@ -212,17 +239,20 @@ export class Backups {
         copy.exec(`PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;
           BEGIN;
           DELETE FROM preferences WHERE key IN ('connector','control');
-          CREATE TABLE tandem_backup(version INTEGER, created INTEGER, kind TEXT, checksum TEXT);
+          CREATE TABLE clockstitch_backup(version INTEGER, created INTEGER, kind TEXT, checksum TEXT);
         `);
-        // The UI may commit another change during VACUUM. Hash exactly the
-        // standalone snapshot we are about to publish.
-        checksum = fingerprint(Tracker.readData(copy), created, kind);
-        copy.prepare('INSERT INTO tandem_backup VALUES(?,?,?,?)').run(version, created, kind, checksum);
+        // The UI may commit another change during VACUUM. Hash and validate
+        // the exact standalone snapshot we are about to publish.
+        const snapshot = Tracker.readData(copy);
+        validateRows(snapshot);
+        checksum = fingerprint(snapshot, created, kind);
+        copy.prepare('INSERT INTO clockstitch_backup VALUES(?,?,?,?)').run(version, created, kind, checksum);
         copy.exec('COMMIT');
       } finally {
         copy.close();
       }
-      if (readBackup(temporary).checksum !== checksum) throw Error('Backup verification failed.');
+      const verified = readBackup(temporary);
+      if (verified.checksum !== checksum) throw Error('Backup verification failed.');
       const fd = openSync(temporary, 'r+');
       try {
         fsyncSync(fd);
@@ -240,7 +270,13 @@ export class Backups {
   automatic(data: Data): boolean {
     const active = data.entries.some((e) => e.end === null);
     const now = this.clock();
-    if (!data.projects.length && data.settings.seconds && data.settings.shortcuts) return false;
+    if (
+      !data.projects.length &&
+      data.settings.seconds &&
+      data.settings.shortcuts &&
+      !data.settings.sundayStart
+    )
+      return false;
     try {
       if (this.last) {
         const stat = lstatSync(join(this.folder, this.last.file), { throwIfNoEntry: false });
@@ -286,7 +322,8 @@ export class Backups {
       };
       return true;
     } catch {
-      this.warning = 'Automatic backup failed. Check disk space and folder permissions. Tandem will retry.';
+      this.warning =
+        'Automatic backup failed. Check disk space and folder permissions. Clockstitch will retry.';
       return true;
     }
   }
@@ -319,7 +356,7 @@ export class Backups {
       selected.preview.revision !== state.revision ||
       state.pending
     )
-      throw Error('Tandem changed. Review the backup again before restoring.');
+      throw Error('Clockstitch changed. Review the backup again before restoring.');
     const source = readBackup(selected.file);
     if (source.checksum !== selected.checksum) throw Error('The file changed. Choose the backup again.');
     try {

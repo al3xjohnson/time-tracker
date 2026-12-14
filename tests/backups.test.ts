@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  mkdirSync,
   copyFileSync,
   mkdtempSync,
   readdirSync,
@@ -13,6 +14,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { recoverDatabase, isDamagedDatabase } from '../src/recovery';
+import { planImport } from '../src/transfers';
+import { profileDir, databasePath } from '../src/profile';
 import { Tracker } from '../src/store';
 import { Backups, expiredAutos, readBackup } from '../src/backups';
 import { Service } from '../src/service';
@@ -25,8 +28,8 @@ const restore = (svc: Service, b: Backups, token: string, resume: boolean) =>
 const startTime = Date.parse('2026-12-13T13:00:00Z');
 const hour = 3600000;
 function fixture(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'tandem-backup-'));
-  const file = join(dir, 'tandem.sqlite');
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-backup-'));
+  const file = join(dir, 'clockstitch.sqlite');
   let now = startTime;
   const clock = () => now;
   const store = new Tracker(file, clock);
@@ -44,6 +47,26 @@ function fixture(t: TestContext) {
   });
   return { b, store, svc, state, dir, file, auto, act, project, clock, advance };
 }
+
+test('post-write verification rejects a valid SQLite file whose rows changed after hashing', (t) => {
+  const { b, project, store } = fixture(t);
+  project('Original');
+  const read = Tracker.readData;
+  // Simulate a well-formed but inconsistent copy. The stored header hash and quick_check still pass.
+  t.mock.method(
+    Tracker,
+    'readData',
+    (db: DatabaseSync) => {
+      const rows = read(db);
+      db.exec("UPDATE projects SET name='Unexpected change'");
+      return rows;
+    },
+    { times: 1 },
+  );
+  assert.throws(() => b.create('manual'), /intact/);
+  assert.deepEqual(readdirSync(b.folder), []);
+  assert.equal(store.snapshot().projects[0].name, 'Original');
+});
 
 test('automatic snapshots include committed WAL data and suppress idle duplicates across launches', (t) => {
   const { b, auto, state, project, advance, act, dir, store, clock } = fixture(t);
@@ -93,6 +116,7 @@ test('automatic snapshots include committed WAL data and suppress idle duplicate
 test('restore stops captured timers at copy time, revokes access, and leaves a reversible safety copy', async (t) => {
   const { b, project, svc, state, advance, act, file, store } = fixture(t);
   project('First', true);
+  act({ kind: 'settings', key: 'sundayStart', value: true });
   act({ kind: 'settings', key: 'shortcuts', value: false });
   act({ kind: 'settings', key: 'connector', value: true });
   act({ kind: 'settings', key: 'control', value: true });
@@ -101,6 +125,7 @@ test('restore stops captured timers at copy time, revokes access, and leaves a r
   advance(2 * hour);
   project('Second', true);
   act({ kind: 'settings', key: 'shortcuts', value: true });
+  act({ kind: 'settings', key: 'sundayStart', value: false });
   const before = store.snapshot();
   const preview = b.select(saved.file, state());
   assert.deepEqual(preview.running, ['First']);
@@ -109,7 +134,13 @@ test('restore stops captured timers at copy time, revokes access, and leaves a r
   await restore(svc, b, preview.token, false);
   assert.equal(state().entries[0].end, saved.created);
   assert.equal(state().projects.length, 1);
-  assert.deepEqual(state().settings, { seconds: true, shortcuts: false, connector: false, control: false });
+  assert.deepEqual(state().settings, {
+    seconds: true,
+    sundayStart: true,
+    shortcuts: false,
+    connector: false,
+    control: false,
+  });
   await assert.rejects(restore(svc, b, preview.token, false), /Review/);
   const safety = b.status().items[0];
   assert.equal(safety.kind, 'safety');
@@ -120,6 +151,7 @@ test('restore stops captured timers at copy time, revokes access, and leaves a r
   assert.deepEqual(state().entries, before.entries);
   assert.deepEqual(state().projects, before.projects);
   assert.equal(state().settings.shortcuts, true);
+  assert.equal(state().settings.sundayStart, false);
   assert.equal(state().settings.connector, false);
   const connection = new Tracker(file);
   try {
@@ -212,7 +244,7 @@ test('retention covers the latest ten plus a daily snapshot on each of thirty ac
     for (let n = 0; n < 15; n++) {
       items.push({
         file: day + '-' + n,
-        created: startTime - 48 * hour * day - 60000 * n,
+        created: new Date(2026, 11, 13 - 2 * day, 12, 0).getTime() - 60000 * n,
         kind: 'auto',
         size: 10,
       });
@@ -241,7 +273,7 @@ test('real cleanup leaves unrecognized files, manual copies, safety copies and d
   b.create('manual');
   b.create('safety');
   writeFileSync(join(b.folder, 'extra.sqlite'), 'unrelated');
-  const damaged = 'Tandem-1000000000000-auto-00000000.sqlite';
+  const damaged = 'Clockstitch-1000000000000-auto-00000000.sqlite';
   writeFileSync(join(b.folder, damaged), 'corrupt');
   for (let i = 0; i < 13; i++) {
     advance(60000);
@@ -262,7 +294,7 @@ test('startup recovery preserves damaged SQLite files and ignores other startup 
   const saved = b.create('auto');
   const backup = join(b.folder, saved.file);
   const destination = mkdtempSync(join(dir, 'fresh-'));
-  const live = join(destination, 'tandem.sqlite');
+  const live = join(destination, 'clockstitch.sqlite');
   writeFileSync(live, 'damaged data');
   assert.throws(() => new Tracker(live), isDamagedDatabase);
   assert.equal(isDamagedDatabase(Object.assign(Error('busy'), { errcode: 5 })), false);
@@ -285,7 +317,7 @@ test('startup recovery preserves damaged SQLite files and ignores other startup 
   const original = join(
     destination,
     readdirSync(destination).find((f) => f.startsWith('Recovery-'))!,
-    'tandem.sqlite',
+    'clockstitch.sqlite',
   );
   assert.equal(readFileSync(original, 'utf8'), 'damaged data');
   assert.equal(readFileSync(original + '-wal', 'utf8'), 'preserve wal');
@@ -308,7 +340,7 @@ test('a new installation can restore a copied backup, including its notes and ar
   act({ kind: 'archive', id: 1, archived: true });
   advance(5000);
   const destination = mkdtempSync(join(dir, 'second-computer-'));
-  const live = join(destination, 'tandem.sqlite');
+  const live = join(destination, 'clockstitch.sqlite');
   const file = join(destination, 'my backup.sqlite');
   copyFileSync(join(b.folder, b.create('manual').file), file);
   const store = new Tracker(live);
@@ -330,4 +362,200 @@ test('a new installation can restore a copied backup, including its notes and ar
   } finally {
     svc.close();
   }
+});
+
+test('Only manual and safety copies can be removed and the file must match its header', (t) => {
+  const { b, project } = fixture(t);
+  project('one');
+  for (const kind of ['manual', 'safety', 'import'] as const) {
+    const { file } = b.create(kind);
+    assert.throws(() => b.remove('../' + file), /Only manual/);
+    b.remove(file);
+    assert.equal(b.status().items.length, 0);
+  }
+  const { file } = b.create('auto');
+  assert.throws(() => b.remove(file), /Only manual/);
+  const fake = file.replace('-auto-', '-manual-');
+  copyFileSync(join(b.folder, file), join(b.folder, fake));
+  assert.throws(() => b.remove(fake), /intact/);
+});
+
+test('Refuse a newer schema without mutating it; recovery rolls back when a WAL move fails', (t) => {
+  const { b, project, dir } = fixture(t);
+  const path = join(dir, 'future.sqlite');
+  const newer = new DatabaseSync(path);
+  newer.exec('PRAGMA user_version=2');
+  newer.close();
+  const before = readFileSync(path);
+  assert.throws(() => new Tracker(path), /newer version/);
+  assert.deepEqual(readFileSync(path), before);
+  for (const errcode of [5, 10, 13, 14, 267, 26])
+    assert.equal(isDamagedDatabase(Object.assign(Error(), { errcode })), [267, 26].includes(errcode));
+  project('source');
+  const backup = b.create('manual');
+  const target = mkdtempSync(join(dir, 'target-'));
+  const file = join(target, 'clockstitch.sqlite');
+  writeFileSync(file, 'original');
+  writeFileSync(file + '-wal', 'sidecar');
+  assert.throws(
+    () =>
+      recoverDatabase(
+        target,
+        join(b.folder, backup.file),
+        () => 'stop',
+        (from, to) => {
+          if (String(from).endsWith('-wal')) throw Error('locked');
+          renameSync(from, to);
+        },
+      ),
+    /unchanged/,
+  );
+  assert.equal(readFileSync(file, 'utf8'), 'original');
+  assert.equal(readFileSync(file + '-wal', 'utf8'), 'sidecar');
+});
+
+test('Header integrity, schema and row invariants are independently enforced', async (t) => {
+  const { b, project, state, clock } = fixture(t);
+  const { createHash } = await import('node:crypto');
+  project('one', true);
+  for (const sql of [
+    'CREATE TRIGGER inject AFTER INSERT ON sessions BEGIN SELECT 1; END',
+    'CREATE VIEW example AS SELECT * FROM projects',
+    'CREATE VIRTUAL TABLE example USING fts5(value)',
+    'UPDATE clockstitch_backup SET version=2',
+    'PRAGMA user_version=99',
+    "INSERT INTO preferences VALUES('connector',1)",
+    "INSERT INTO preferences VALUES('control',1)",
+    'UPDATE projects SET archived=1',
+    'UPDATE sessions SET projectId=987',
+    'INSERT INTO sessions(projectId,start,end) SELECT projectId,start-60000,start+1 FROM sessions',
+    'PRAGMA ignore_check_constraints=ON;UPDATE sessions SET end=start-1',
+  ]) {
+    const backup = b.create('manual');
+    const file = join(b.folder, backup.file);
+    const db = new DatabaseSync(file, { enableForeignKeyConstraints: false });
+    try {
+      db.exec(sql);
+      const d = Tracker.readData(db);
+      const checksum = createHash('sha256')
+        .update(
+          JSON.stringify([
+            1,
+            backup.created,
+            'manual',
+            d.projects,
+            d.entries,
+            d.settings.seconds,
+            d.settings.shortcuts,
+            d.settings.sundayStart,
+          ]),
+        )
+        .digest('hex');
+      db.prepare('UPDATE clockstitch_backup SET checksum=?').run(checksum);
+    } finally {
+      db.close();
+    }
+    assert.throws(() => readBackup(file), /intact/, sql);
+  }
+  const snapshot = b.create('manual');
+  const preview = b.select(snapshot.file, state());
+  assert.equal(preview.created, clock());
+  assert.throws(
+    () => b.restore(preview.token, 'true' as unknown as boolean, state()),
+    /Review|restore|choice|preview|request|running/i,
+  );
+});
+
+test('Snapshot and history remain coherent after another connection imports or restores', (t) => {
+  const { store, file, clock, project } = fixture(t);
+  project('Alpha');
+  const worker = new Tracker(file, clock);
+  try {
+    const day = clock() - 70 * 86400000;
+    const fetch = () => store.history(day, store.currentSince());
+    assert.equal(fetch().length, 0);
+    const sample = store.snapshot();
+    worker.append({
+      projects: [],
+      skipped: 0,
+      entries: [{ project: 'Alpha', start: day - 86400000, end: day + 15 * 86400000, note: 'long' }],
+    });
+    assert.equal(fetch()[0].note, 'long');
+    worker.replace(sample, clock(), false);
+    assert.equal(fetch().length, 0);
+  } finally {
+    worker.close();
+  }
+});
+test('Deterministic action sequences always yield a restorable manual snapshot', (t) => {
+  const { b, store, advance, project, clock } = fixture(t);
+  let seed = 42;
+  const next = () => (seed = (seed * 1664525 + 1013904223) >>> 0);
+  for (const n of ['Alpha', 'Beta', 'Gamma']) project(n);
+  for (let i = 0; i < 55; i++) {
+    const id = (next() % 3) + 1;
+    advance(i % 9 === 0 ? -5 : 100);
+    if (i % 11 === 0) {
+      const start = clock() - (200 - i) * 86400000;
+      const csv =
+        'Project,Start,End,Note\nCSV,' +
+        new Date(start).toISOString() +
+        ',' +
+        new Date(start + 60000).toISOString() +
+        ',Added';
+      store.append(planImport(csv, store.snapshot(), clock()));
+      assert.deepEqual(readBackup(join(b.folder, b.create('manual').file)).data, store.snapshot());
+    }
+    const row = store.snapshot().entries.find((e) => e.projectId === id);
+    const action: Action =
+      row?.end === null
+        ? { kind: 'stop', id }
+        : i % 5 === 0 && row
+          ? { kind: 'delete', id: row.id }
+          : i % 4 === 0
+            ? { kind: 'archive', id, archived: !store.snapshot().projects[id - 1].archived }
+            : i % 3 === 0 && row
+              ? { kind: 'save', ...row, note: String(clock()) }
+              : { kind: 'start', id, mode: 'parallel' };
+    try {
+      store.apply(action);
+    } catch (e) {
+      assert.match((e as Error).message, /Restore|system clock|future/);
+    }
+    assert.deepEqual(readBackup(join(b.folder, b.create('manual').file)).data, store.snapshot());
+  }
+});
+
+test('the app and connector use a dedicated Clockstitch profile or the explicit override', (t) => {
+  const { dir } = fixture(t);
+  const root = join(dir, 'Local');
+  const other = join(root, 'Other Time Tracker');
+  mkdirSync(join(other, 'Backups'), { recursive: true });
+  writeFileSync(join(other, 'other.sqlite'), 'unrelated');
+  const expected = join(root, 'Clockstitch Time Tracker');
+  assert.equal(profileDir(root), expected);
+  assert.equal(databasePath(expected), join(expected, 'clockstitch.sqlite'));
+  assert.equal(profileDir(root, dir), dir);
+  assert.equal(databasePath(profileDir(root, dir)), join(dir, 'clockstitch.sqlite'));
+  assert.equal(readFileSync(join(other, 'other.sqlite'), 'utf8'), 'unrelated');
+});
+
+test('backup discovery and interrupted backup cleanup only manage Clockstitch files', (t) => {
+  const { b, auto, project, state } = fixture(t);
+  project('Existing timer', true);
+  assert.ok(auto());
+  const current = b.status().items[0].file;
+  assert.match(current, /^Clockstitch-\d{13}-auto-[a-f0-9]{8}\.sqlite$/);
+  const other = current.replace(/^Clockstitch-/, 'Other-');
+  copyFileSync(join(b.folder, current), join(b.folder, other));
+  const partial = '.' + other + '.partial';
+  writeFileSync(join(b.folder, partial), 'unrelated');
+  b.clearInterrupted();
+  assert.deepEqual(
+    b.status().items.map((i) => i.file),
+    [current],
+  );
+  assert.equal(b.preview(join(b.folder, current), state()).projects, 1);
+  assert.equal(readFileSync(join(b.folder, partial), 'utf8'), 'unrelated');
+  assert.deepEqual(readFileSync(join(b.folder, other)), readFileSync(join(b.folder, current)));
 });

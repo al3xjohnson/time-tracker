@@ -14,6 +14,10 @@ const api: Bridge = {
   get: () => ipcRenderer.invoke('snapshot'),
   history: (day, revision) => ipcRenderer.invoke('history', day, revision),
   setup: () => ipcRenderer.invoke('setup'),
+  openDataFolder: () => ipcRenderer.invoke('open-data-folder'),
+  setLogin: (enabled) => ipcRenderer.invoke('login', enabled),
+  moveToApplications: () => ipcRenderer.invoke('move-to-applications'),
+  setTheme: (theme) => ipcRenderer.invoke('set-theme', theme),
   checkHelper: () => ipcRenderer.invoke('check-helper'),
   backup: (task) => ipcRenderer.invoke('backup', task),
   onBackup: (fn) => subscribe<BackupStatus>('backups', fn),
@@ -25,4 +29,4 @@ const api: Bridge = {
   quit: () => ipcRenderer.send('quit'),
   copy: (key) => ipcRenderer.invoke('copy', key),
 };
-contextBridge.exposeInMainWorld('tandem', api);
+contextBridge.exposeInMainWorld('clockstitch', api);

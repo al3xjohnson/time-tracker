@@ -12,6 +12,7 @@ export class TransferFiles {
   constructor(
     private store: Tracker,
     private backups: Backups,
+    private move = renameSync,
   ) {}
   write(file: string) {
     if (!/\.csv$/i.test(file)) throw Error('Choose a .csv file.');
@@ -19,7 +20,14 @@ export class TransferFiles {
     const tmp = file + '.' + randomUUID() + '.partial';
     try {
       writeFileSync(tmp, exportCSV(snapshot, Date.now()), { flag: 'wx', mode: 0o600, flush: true });
-      renameSync(tmp, file);
+      this.move(tmp, file);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES')
+        throw Error('Could not write the CSV file. Close it in other apps and check folder permissions.', {
+          cause: error,
+        });
+      throw error;
     } finally {
       rmSync(tmp, { force: true });
     }
@@ -29,7 +37,12 @@ export class TransferFiles {
     this.cancel();
     const stat = lstatSync(file);
     if (!stat.isFile() || stat.size > 64 * 1024 * 1024) throw Error('Choose a CSV file up to 64 MB.');
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file));
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file));
+    } catch {
+      throw Error('Save the CSV as UTF-8 and try again.');
+    }
     this.preview = planImport(text, this.store.snapshot(), Date.now());
     return counts(this.preview);
   }

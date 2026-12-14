@@ -14,15 +14,17 @@ if (
   (process.env.RUNNER_ENVIRONMENT !== 'github-hosted' && !process.argv.includes('--disposable-profile'))
 )
   throw Error('Use a disposable Windows profile with --disposable-profile.');
-const setup = resolve('release/Tandem-Setup.exe');
+const setup = resolve('release/Clockstitch-Setup.exe');
 if (process.env.RUNNER_ARCH) assert.equal(process.arch, process.env.RUNNER_ARCH.toLowerCase());
 const expected = (await readFile(setup + '.sha256', 'utf8')).split(' ')[0];
 assert.equal(await digest(setup), expected);
-const root = join(process.env.LOCALAPPDATA, 'Programs', 'Tandem Time Tracker');
-const exe = join(root, 'App', 'Tandem.exe'),
-  uninstall = join(root, 'App', 'Uninstall Tandem.exe');
-const home = join(process.env.APPDATA, 'Tandem Time Tracker');
-const registry = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TandemTimeTracker';
+const seed = process.env.CLOCKSTITCH_PREVIOUS_SETUP ? resolve(process.env.CLOCKSTITCH_PREVIOUS_SETUP) : setup;
+const name = 'Clockstitch Time Tracker';
+const root = join(process.env.LOCALAPPDATA, 'Programs', name);
+const exe = join(root, 'App', 'Clockstitch.exe'),
+  uninstall = join(root, 'App', 'Uninstall Clockstitch.exe');
+const home = join(process.env.LOCALAPPDATA, name);
+const registry = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ClockstitchTimeTracker';
 const shell = (script) =>
   execFileSync(
     'powershell.exe',
@@ -30,32 +32,44 @@ const shell = (script) =>
     { encoding: 'utf8', timeout: 30000 },
   ).trim();
 const shortcuts = ['DesktopDirectory', 'Programs'].map((n) =>
-  join(shell("[Environment]::GetFolderPath('" + n + "')"), 'Tandem.lnk'),
+  join(shell("[Environment]::GetFolderPath('" + n + "')"), 'Clockstitch.lnk'),
 );
 const keyExists = () => shell("Test-Path -LiteralPath '" + registry + "'") === 'True';
 assert.equal(keyExists(), false);
-for (const path of [home, root, ...shortcuts])
+for (const path of [...shortcuts, home, join(process.env.APPDATA, name), root])
   assert.ok(!existsSync(path), 'Refusing to touch existing ' + path);
 const run = (file, args) => execFileSync(file, args, { timeout: 120000, stdio: 'inherit' });
 const version = JSON.parse(await readFile('package.json', 'utf8')).version;
-async function verify() {
+async function verify(desktopShortcut = true) {
   assert.ok(existsSync(exe) && existsSync(uninstall));
   assert.ok(keyExists());
   const meta = JSON.parse(
     shell(
       "Get-ItemProperty -LiteralPath '" +
         registry +
-        "' | Select-Object DisplayVersion,UninstallString | ConvertTo-Json",
+        "' | Select-Object DisplayVersion,UninstallString,URLInfoAbout,EstimatedSize,Publisher | ConvertTo-Json",
     ),
   );
   assert.equal(meta.DisplayVersion, version);
+  assert.equal(meta.Publisher, 'Clockstitch');
+  assert.equal(meta.URLInfoAbout, 'https://github.com/clockstitch/clockstitch');
+  assert.ok(meta.EstimatedSize > 100000);
   assert.equal(meta.UninstallString, '"' + uninstall + '"');
-  for (const path of shortcuts) {
+  assert.equal(existsSync(shortcuts[0]), desktopShortcut);
+  for (const path of desktopShortcut ? shortcuts : shortcuts.slice(1)) {
     assert.ok(existsSync(path));
     const target = shell(
       "(New-Object -ComObject WScript.Shell).CreateShortcut('" + path.replaceAll("'", "''") + "').TargetPath",
     );
     assert.equal(target.toLowerCase(), exe.toLowerCase());
+    // Verify Setup itself, before opening the application can repair the link.
+    const appId = shell(
+      "$link=Get-Item -LiteralPath '" +
+        path.replaceAll("'", "''") +
+        "';" +
+        "(New-Object -ComObject Shell.Application).Namespace($link.DirectoryName).ParseName($link.Name).ExtendedProperty('System.AppUserModel.ID')",
+    );
+    assert.equal(appId, 'app.clockstitch.timetracker', path);
   }
   const bytes = await readFile(exe);
   assert.equal(bytes.readUInt16LE(bytes.readUInt32LE(60) + 4), process.arch === 'arm64' ? 0xaa64 : 0x8664);
@@ -73,7 +87,6 @@ async function remove() {
   assert.ok(!existsSync(exe) && !existsSync(uninstall) && !keyExists());
   for (const path of shortcuts) assert.ok(!existsSync(path));
 }
-const seed = process.env.TANDEM_PREVIOUS_SETUP ? resolve(process.env.TANDEM_PREVIOUS_SETUP) : setup;
 run(seed, ['/S']);
 if (seed === setup) await verify();
 console.log('Installed Windows build on', process.arch);
@@ -86,7 +99,7 @@ try {
   await click(main, 'Create project');
   await main.getByRole('button', { name: 'Stop Install test' }).waitFor();
   expectedState = await getState(main);
-  const copy = await main.evaluate(() => window.tandem.backup({ kind: 'create' }));
+  const copy = await main.evaluate(() => window.clockstitch.backup({ kind: 'create' }));
   assert.ok(copy.status.items.some((i) => i.kind === 'manual'));
 } finally {
   await app.close();
@@ -95,12 +108,17 @@ const copies = new Map();
 for (const file of await readdir(join(home, 'Backups')))
   copies.set(file, await digest(join(home, 'Backups', file)));
 async function verifyData() {
-  assert.ok(existsSync(join(home, 'tandem.sqlite')));
+  assert.ok(existsSync(join(home, 'clockstitch.sqlite')));
   for (const [name, hash] of copies) assert.equal(await digest(join(home, 'Backups', name)), hash);
 }
 async function reopen() {
   const { app, main } = await openDesktop(home, exe, { useProfile: true });
   try {
+    const appId = await app.evaluate(
+      ({ shell }, path) => shell.readShortcutLink(path).appUserModelId,
+      shortcuts[1],
+    );
+    assert.equal(appId, 'app.clockstitch.timetracker');
     const after = await getState(main);
     assert.deepEqual(after.projects, expectedState.projects);
     assert.deepEqual(after.entries, expectedState.entries);
@@ -109,11 +127,26 @@ async function reopen() {
   }
 }
 await verifyData();
+// Windows may still hold the newly inspected .lnk open. Only wait for a
+// sharing violation on this fixture move. Never retry Setup or verification.
+const savedLink = join(root, 'saved-desktop.lnk');
+for (let delay = 100; ; delay *= 2) {
+  try {
+    await rename(shortcuts[0], savedLink);
+    break;
+  } catch (error) {
+    if (error.code !== 'EBUSY' || delay > 1600) throw error;
+    console.log('Desktop shortcut still locked. Checking again in', delay, 'ms.');
+    await wait(delay);
+  }
+}
+// Repair must respect a user's choice to remove the desktop shortcut.
+assert.ok(existsSync(savedLink) && !existsSync(shortcuts[0]));
 // Exercise the real replacement/repair path, including replacing a missing resource.
 await rename(join(root, 'App', 'resources', 'NOTICES.txt'), join(root, 'saved-notices.txt'));
 run(setup, ['/S']);
 assert.ok(existsSync(join(root, 'App', 'resources', 'NOTICES.txt')));
-await verify();
+await verify(false);
 await verifyData();
 await reopen();
 console.log('Repair restored missing resources and preserved the timer and backups.');

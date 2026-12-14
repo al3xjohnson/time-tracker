@@ -1,7 +1,7 @@
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
 import { z } from 'zod';
-import { projectFields, type Data, type Project, type Entry } from './model';
+import { projectFields, projectKey, type Data, type Project, type Entry } from './model';
 
 type NewProject = Omit<Project, 'id'>;
 type Session = Pick<Entry, 'start' | 'note'> & { project: string; end: number };
@@ -12,7 +12,7 @@ const safeCell = (text: string) => (dangerous.test(text) ? "'" + text : text);
 const readCell = (text: string) =>
   text.startsWith("'") && dangerous.test(text.slice(1)) ? text.slice(1) : text;
 // Match SQLite NOCASE for existing project names.
-const key = (name: string) => name.replace(/[A-Z]/g, (c) => c.toLowerCase());
+const key = projectKey;
 const iso = (n: number) => new Date(n).toISOString();
 export function exportCSV(data: Data, now: number) {
   const projects = new Map(data.projects.map((p) => [p.id, p]));
@@ -51,7 +51,9 @@ export function planImport(text: string, data: Data, now: number): ImportPlan {
     headers.some((h) => !fields.some((f) => f.toLowerCase() === h)) ||
     headers.includes('start') !== headers.includes('end')
   )
-    throw Error('Use a Project column and, for time entries, both Start and End. See the Tandem CSV format.');
+    throw Error(
+      'Use a Project column and, for time entries, both Start and End. See the Clockstitch CSV format.',
+    );
   const plan: ImportPlan = { projects: [], entries: [], skipped: 0 };
   const names = new Map(data.projects.map((p) => [key(p.name), p.name]));
   const byId = new Map(data.projects.map((p) => [p.id, key(p.name)]));
@@ -75,10 +77,13 @@ export function planImport(text: string, data: Data, now: number): ImportPlan {
     if (!name.success) throw bad();
     const k = key(name.data);
     if (!names.has(k)) {
+      const nextIndex = data.projects.length + plan.projects.length;
+      const colorRaw = cell('color'),
+        iconRaw = cell('icon');
       const options = z.object(projectFields).safeParse({
         name: name.data,
-        color: Number(cell('color')),
-        icon: Number(cell('icon')),
+        color: colorRaw ? Number(colorRaw) : nextIndex % 7,
+        icon: iconRaw ? Number(iconRaw) : nextIndex % 8,
         pinned: cell('pinned') === '1',
       });
       if (!options.success || !/^[01]?$/.test(cell('pinned')) || !/^[01]?$/.test(cell('archived')))
@@ -94,9 +99,13 @@ export function planImport(text: string, data: Data, now: number): ImportPlan {
       throw bad();
     const start = Date.parse(from),
       end = Date.parse(to);
-    if (!(start >= 0 && start <= end && end <= now)) throw bad();
+    // The exported Running flag distinguishes timer snapshots (which can be
+    // instantaneous) from hand-entered intervals requiring a positive duration.
+    const flag = cell('running');
+    if (!/^[01]?$/.test(flag) || !(start >= 0 && start <= end && end <= now) || (start === end && !flag))
+      throw bad();
     const live = active.get(k);
-    if (cell('running') === '1' && live?.start === start && live.note === note) {
+    if (flag === '1' && live?.start === start && live.note === note) {
       plan.skipped++;
       continue;
     }
@@ -117,7 +126,9 @@ export function planImport(text: string, data: Data, now: number): ImportPlan {
         continue;
       }
       if (prev && item.start < prev.end)
-        throw Error('Overlapping sessions in ' + names.get(name) + '. Check running timers and CSV dates.');
+        throw Error(
+          'Overlapping time entries in ' + names.get(name) + '. Check running timers and CSV dates.',
+        );
       if (item.imported)
         plan.entries.push({ project: names.get(name)!, start: item.start, end: item.end, note: item.note });
       prev = item;

@@ -1,55 +1,52 @@
-# Tandem · Desktop time tracker
+# Clockstitch desktop design
 
-**Use the project list as home, the tray for quick changes, and the timeline to review a day.** Each solves a different part of the same job. If only one view ships first, choose the list. A project stays in the same spot after you start it, so three clicks can start three projects without interrupting the first two.
+Clockstitch brings the project list, mini timer and timeline together. Start work in **Timers**, make a quick change from the tray or menu bar, then review the day in **Time entries**. [Browse all dark-mode screenshots](screenshots/README.md).
 
-[Open the interactive prototype](Tandem.html) in a modern desktop browser. The three concepts share one sample week. The arrows below the window switch designs. Changes to projects and time entries last until reload.
+## Clockstitch artwork
 
-## Project list
+The [app icon](assets/mark.svg) has 12 hour marks and four shorter minute marks between each pair. The [Mac menu bar icon](assets/trayTemplate.svg) uses a monochrome version so macOS can tint it. Run `npm run build` to generate the Windows and Mac icon files in `build/`.
 
-![Five projects with two timers running and three Start buttons](previews/project-list.png)
+Use the [organization avatar](assets/github-avatar.png) at 900 × 900 pixels and the [repository social preview](assets/github-social.png) at 1280 × 640 pixels. The avatar fills the square so GitHub can crop it.
 
-Click **Start** beside Eudoxus. Coverling and Mat Draft keep running. The clock on each row shows the project's accumulated time today. The smaller line tells you when the current session started. Click **Stop** to finish only that project. **Stop all** asks for confirmation.
+## Timers
 
-Keep the main window predictable. Pin the three projects you use most. Leave notes optional and let the project name open its settings. In the timer view, the number keys **1–9** toggle the corresponding visible rows.
+![Two active timers and two projects ready to start](screenshots/timers.png)
 
-## Quick tray
+Pin frequent projects and start a timer beside its name. When another project is active, [choose whether to switch or keep both](screenshots/switch.png). Stop one project directly or confirm **Stop all**. In a [small window](screenshots/narrow.png), the layout keeps names and controls visible and lets the list scroll.
 
-![Compact Windows tray panel with an active timer count](previews/quick-tray.png)
+## Mini timer
 
-The Windows tray icon carries the active count. One click opens the short list and another starts or stops a project. Use the chevron to put it away and the Tandem icon to reopen it. The tradeoff is space for long names, notes and edits.
+<img src="screenshots/quick.png" width="404" alt="Mini timer with two active projects and Start and Stop actions">
 
-Switch **Settings → Desktop preview → macOS**, then open **Timers** in Quick tray or **Mini timer** in Project list. The panel moves under the menu bar. Keep names, order and controls identical on both platforms.
+Click the Windows tray or Mac menu bar icon. Click a project name to edit it, use the arrows to open the full window, or hide the panel with the chevron or Escape. Running timers continue when the panel closes. [See all six states](screenshots/README.md#mini-tracker).
 
-![Mac menu bar with three projects running](previews/mac-menu.png)
+## Time entries
 
-## Day view
+![Timeline showing overlapping timers in separate rows](screenshots/day.png)
 
-![One lane per project with live intervals meeting the current time marker](previews/day-view.png)
+**List** holds the session history. **Timeline** shows when projects overlapped. Click a block to edit its duration. If short sessions are too close together, a [numbered control](screenshots/grouped.png) lets you choose one.
 
-The striped blocks are running. A vertical line marks the current time. When two blocks line up, both projects were active. Click a block to correct the project, times or note. Use **Add time** for a missed session. A duplicate interval for the same project is rejected.
+[Add time](screenshots/add-time.png) starts with the project and hours. Add a start time, date or note if needed. To fix a past entry, [change its duration](screenshots/edit-time.png) or [adjust the exact times](screenshots/adjust-time.png).
 
-In a combined product, place this view in **History** alongside the session list. It earns its space during review, while routine starts can stay one click away.
+## Projects and reports
 
-## Reports
+[Manage active projects](screenshots/projects.png) or [restore archived projects](screenshots/archived.png). Archiving preserves past entries.
 
-![Elapsed time and project totals with the difference explained](previews/report.png)
+![A week's elapsed time and project totals](screenshots/reports.png)
 
-If three projects run from 9 to 10, show **1 hour elapsed** and **3 project hours**. The first counts time when at least one timer was running. The second adds every project's sessions. Keep both numbers visible and label them explicitly. No automatic allocation or billing rule is assumed.
+Use the arrows to move one day or a whole week. Select the date range to [choose a week](screenshots/week-picker.png). If three projects run from 9 to 10, the report shows one hour elapsed and three project hours. This keeps overlapping work visible without making billing assumptions.
 
-**Projects** supports creating, renaming, coloring, pinning, archiving and restoring projects. Archiving keeps past time. **History** supports correcting and deleting entries. **Reports** covers the sample day or week. Leave invoicing, team management, background activity capture and automatic app detection out of the first release.
+## Settings and local access
 
-## Grok Bot and local access
+Choose the theme and first day of the week in [Settings](screenshots/settings.png). [Manage local backups](screenshots/backups.png) or connect a client under [Integrations](screenshots/connector.png).
 
-![Grok Bot permission preview with a request to stop one timer](previews/grok.png)
+![A local request to create a new project](screenshots/permission.png)
 
-The connector screen is a simulation. In **Grok Bot**, switch on **Local MCP server**, try **What’s running?**, then enable **Request timer changes** and try a start or stop. Denying a request leaves all timers unchanged. Approving it changes the sample data shared by all three views.
+The app and connector share the same local data. Review each request to change a timer, create a project or transfer CSV data. [Connection instructions and privacy](docs/guide.md#connect-grok-bot) cover both local MCP clients and Grok Bot. The illustrated request uses sample data.
 
-For the desktop build, keep one local store on each machine and route the window, tray and connector through the same timer operations. No cross-machine sync is assumed. Before committing to the connector design, test the following two paths separately.
+## Original concepts
 
-1. **Local clients.** Offer an opt-in local MCP server over standard input and output. Start with project names, running timers and daily or weekly totals. Leave session notes and editing history outside the tool set. Expose separate start and stop operations by project ID so repeating a command cannot toggle a timer in the wrong direction. See the [MCP transport guide](https://ts.sdk.modelcontextprotocol.io/server).
-2. **Grok Bot.** Its [MCP command transport](https://docs.grok.com/grok-bot/mcp) runs on the bot’s cloud computer. A local path entered there would refer to that computer. The proposed alternative is a small desktop command that calls the same local timer operations. Grok Bot documents [separate approval for commands on your Mac or Windows PC](https://docs.grok.com/grok-bot/approvals-security-and-privacy). Start with **Ask every time**. Verify a read, an approved start, a denied stop and an offline machine on Windows first, then macOS. Results returned to Grok Bot would leave the device. No public endpoint is needed for this proposed test.
-
-If installation through Grok Bot’s custom connector screen is essential, evaluate [Remote HTTPS](https://docs.grok.com/grok-bot/computer-and-apps) as a separate deployment decision. The prototype exposes no server and grants no permissions.
+The [archived design export](docs/design/Clockstitch.html) preserves the three earlier concepts and can load external scripts. The installed app uses bundled assets. See [desktop test coverage](TESTING.md) for what has been verified.
 
 ## Product references
 
@@ -57,9 +54,7 @@ If installation through Grok Bot’s custom connector screen is essential, evalu
 | --- | --- |
 | [Toggl Track](https://support.toggl.com/en-us/article/favorites-lmebfy/) | Put frequently repeated work one click away. Use project names as the saved targets. |
 | [Clockify for Windows](https://clockify.me/help/apps/windows-desktop-app) | Keep a mini timer nearby. Let people fix individual entries afterward. |
-| [OfficeTime](https://officetime.net/help/using-multiple-timers/) | Support concurrent timers. Make them the default here and keep all controls in one window. |
+| [OfficeTime](https://officetime.net/help/using-multiple-timers/) | Support concurrent timers. Ask before running multiple timers and keep all controls in one window. |
 | [Timery](https://timeryapp.com/) | Make saved timers available on a compact desktop surface. |
 | [WorkingHours](https://workinghoursapp.com/help) | Start with a simple project or task and add detail when needed. |
 | [Timing](https://timingapp.com/help/time-entries) and [its MCP integration](https://timingapp.com/help/mcp) | Use visual review and explicit access to a local tracker. Keep automatic activity collection out of scope. |
-
-**Validation boundary.** The offline browser prototype was exercised in Chromium and WebKit on macOS. The desktop surfaces are mockups. Windows, native tray integration, persistence across restarts, sleep recovery and a live Grok Bot connection remain untested.
