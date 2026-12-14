@@ -22,6 +22,8 @@ Use only a desktop registration you trust. Never enter a personal password, a we
 
 ### Choose calendars and optional projects
 
+See how [calendar selections and optional defaults](images/calendar-projects.png) appear in [meeting review](images/meeting-review.png).
+
 1. After sign-in, select the calendars to sync and choose **Save calendars**. Only the primary calendar starts checked. Closing the picker before saving leaves the new account paused.
 2. Each calendar starts with **No default project**. You can leave it that way, select a project or clear it later. A default only suggests a project during review. It never starts a timer or logs time.
 3. Use **Add account** beside either provider for another sign-in. You can reuse an application registration or choose a different one. Each account has its own sign-in, selections and sync status.
