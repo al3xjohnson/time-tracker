@@ -2,11 +2,16 @@ import { execFileSync } from 'node:child_process';
 import { cp, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { bundleApp } from '../bundle.mjs';
 import { wizardArtwork } from './artwork.mjs';
 import { updateChecksums } from './checksums.mjs';
 
+const args = new Set(process.argv.slice(2));
+const bundle = args.has('--bundle');
+const skipChecksums = args.has('--no-checksums');
 const out = resolve('release'),
   cache = resolve('.cache/installers');
+await mkdir(out, { recursive: true });
 await mkdir(cache, { recursive: true });
 const stage = await mkdtemp(join(cache, 'windows-'));
 const local = (name) =>
@@ -79,6 +84,7 @@ try {
   await copyFile('build/mark.ico', join(stage, 'mark.ico'));
   const paths = new Set();
   for (const arch of ['x64', 'arm64']) {
+    if (bundle) await bundleApp('win32', arch, out);
     const app = join(stage, arch);
     await cp(join(out, 'Clockstitch-win32-' + arch), app, { recursive: true });
     const entries = await enumerate(app);
@@ -119,7 +125,8 @@ try {
   run(process.execPath, [signer, setup]);
   if (!custom) await copyFile(cert, join(stage, 'test-public.pem'));
   await rename(setup, join(out, 'Clockstitch-Setup.exe'));
-  await updateChecksums(out);
+  await writeFile(join(cache, 'latest-windows-stage'), stage + '\n');
+  if (!skipChecksums) await updateChecksums(out);
   console.log(
     'Created release/Clockstitch-Setup.exe',
     custom ? 'with the configured signer.' : 'with a local test signature.',

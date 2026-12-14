@@ -1,4 +1,4 @@
-import { openDesktop, click, clean, tempHome, getState } from './desktop-fixture.mjs';
+import { openDesktop, click, clean, tempHome, getState, captureFailure } from './desktop-fixture.mjs';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -42,6 +42,9 @@ try {
   await second.main.getByRole('button', { name: 'Start Recovery' }).waitFor();
   assert.ok((await getState(second.main)).entries[0].end);
   console.log('Forced app exit recovered the running timer, newer project and existing backup.');
+} catch (err) {
+  await captureFailure('desktop-crash', app, err);
+  throw err;
 } finally {
   await clean(home, app);
 }

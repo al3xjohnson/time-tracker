@@ -1,5 +1,5 @@
 import { _electron as electron } from 'playwright';
-import { desktopWindows } from './desktop-fixture.mjs';
+import { desktopWindows, captureFailure } from './desktop-fixture.mjs';
 import { mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -880,6 +880,9 @@ try {
   await exited;
   app = undefined;
   assert.deepEqual(errors, []);
+} catch (err) {
+  await captureFailure('desktop', app, err);
+  throw err;
 } finally {
   await client?.close();
   await app?.close();
