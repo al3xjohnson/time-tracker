@@ -1,7 +1,13 @@
 // Real main process and renderer in a disposable app copy. Only the signing
 // key, OS side effects and download transport are replaced. No runtime bypass.
 import axe from 'axe-core';
-import { checkDateField, checkProjectColors, checkSwitches, checkUndo } from './accessibility.mjs';
+import {
+  captureAuditFailure,
+  checkDateField,
+  checkProjectColors,
+  checkSwitches,
+  checkUndo,
+} from './accessibility.mjs';
 import { join } from 'node:path';
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
@@ -94,6 +100,9 @@ try {
     });
     if (issues.length) {
       console.log(name, JSON.stringify(issues));
+      // The final assertion runs after navigation to about:blank. Capture
+      // the first failing view now, and keep auditing the remaining views.
+      if (!violations.length) await captureAuditFailure(app, JSON.stringify(issues, null, 2), name);
       violations.push(name);
     }
   };
@@ -573,7 +582,14 @@ try {
       return [{ id: 1001, projectId: 1, start: week, end: week + 7 * 86400000, note: '' }];
     });
   });
-  await go('Time entries');
+  // Clicking the background page through Playwright can leave the mini
+  // timer focused on Edit Studio while we send Enter to Previous day.
+  await click(mini, 'Time entries');
+  await p.getByRole('heading', { name: 'Time entries' }).waitFor();
+  const panel = await app.browserWindow(mini);
+  const miniVisible = await panel.evaluate((w) => w.isVisible());
+  await panel.dispose();
+  assert.equal(miniVisible, false, 'Mini timer must hide before history navigation');
   const previousDay = p.getByTitle('Previous day');
   for (let n = 0; n < 16; n++) {
     await previousDay.press('Enter');
@@ -664,6 +680,9 @@ try {
   console.log(
     'Navigation, controls, focus, stopped draft, signed update, rejected IPC sender and axe checks passed.',
   );
+} catch (error) {
+  await captureAuditFailure(app, error);
+  throw error;
 } finally {
   await clean(home, app);
 }

@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { click, getState } from './desktop-fixture.mjs';
+import { captureFailure, click, getState } from './desktop-fixture.mjs';
+
+export function captureAuditFailure(app, error, view) {
+  const suffix = view ? '-' + view.toLowerCase().replace(/[^a-z0-9]+/g, '-') : '';
+  return captureFailure('desktop-audit' + suffix, app, error);
+}
 
 export async function checkProjectColors(page) {
   await page.emulateMedia({ forcedColors: 'active' });
