@@ -8,6 +8,13 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Types must match the Node major bundled with Electron (24).
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      # typescript-eslint supports typescript <6.1.0; remove once it supports 7.
+      - dependency-name: typescript
+        versions: ['>=6.1.0']
   - package-ecosystem: pip
     directory: /scripts/installers
     schedule:
