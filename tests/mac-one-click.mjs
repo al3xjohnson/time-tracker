@@ -1,8 +1,8 @@
 // End-to-end update between two private test bundles. All changes to the key,
 // profile and relaunch observer live in a disposable copy of the build.
-import { mkdir, mkdtemp, readFile, writeFile, cp, symlink, rename, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, writeFile, cp, symlink, rename, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { resolve, join } from 'node:path';
+import { dirname, resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync, sign, createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -34,6 +34,13 @@ async function activate() {
 }
 
 function observe(app, fs, root, next, activateScript) {
+  const reject = !next && process.argv.includes('--reject-relaunch');
+  let attempted = false;
+  if (reject)
+    app.relaunch = () => {
+      attempted = true;
+      throw Error('Simulated relaunch failure');
+    };
   app.setPath('temp', root);
   process.env.CLOCKSTITCH_DATA_DIR = root + '/profile';
   process.env.CLOCKSTITCH_NO_UPDATE_CHECK = '1';
@@ -50,6 +57,17 @@ function observe(app, fs, root, next, activateScript) {
     if (!next) win.on('close', (event) => event.preventDefault());
     win.webContents.once('did-finish-load', async () => {
       try {
+        if (reject) {
+          const [status, backup] = await win.webContents.executeJavaScript(`(async () => {
+            await window.clockstitch.updates('check');
+            const status = await window.clockstitch.updates('install');
+            return [status, await window.clockstitch.backup({kind:'list'})];
+          })()`);
+          if (!attempted || status.stage !== 'error' || !backup.status || backup.error)
+            throw Error('Clockstitch did not recover after relaunch failed');
+          app.exit(0);
+          return;
+        }
         const state = await win.webContents.executeJavaScript(
           next ? 'window.clockstitch.get()' : activateScript,
         );
@@ -126,11 +144,22 @@ try {
     proof: signed(JSON.stringify([payload, issued, expires])),
   });
   await writeFile('manifest.json', manifest);
-  execFileSync(join(installed, 'Contents/MacOS/Clockstitch'), [], {
-    stdio: 'inherit',
-    timeout: 60000,
-    killSignal: 'SIGKILL',
-  });
+  const launch = (args) =>
+    execFileSync(join(installed, 'Contents/MacOS/Clockstitch'), args, {
+      stdio: 'inherit',
+      timeout: 60000,
+      killSignal: 'SIGKILL',
+    });
+  launch(['--reject-relaunch']);
+  assert.ok(
+    !(await readdir(dirname(installed))).some((name) => name.startsWith('.clockstitch-update-')),
+    'Abandoned staged app',
+  );
+  assert.ok(
+    !(await readdir(root)).some((name) => name.startsWith('clockstitch-update-')),
+    'Abandoned download',
+  );
+  launch([]);
   const before = JSON.parse(await readFile('before.json', 'utf8'));
   assert.equal(before.version, meta.version);
   assert.equal(before.state.entries[0].end, null);

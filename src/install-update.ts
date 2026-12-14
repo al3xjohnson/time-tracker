@@ -4,7 +4,7 @@ import { access, lstat, mkdtemp, rm, rmdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve, win32 } from 'node:path';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
-import { InstallError } from './updates';
+import { InstallError, ManualInstallError } from './updates';
 
 const runTool = async (tool: string, args: string[]) =>
   (await promisify(execFile)(tool, args, { timeout: 120000 })).stdout.trim();
@@ -20,7 +20,7 @@ export function windowsUpdate(file: string, executable: string, localAppData: st
     'Clockstitch.exe',
   );
   if (!localAppData || installed.toLowerCase() !== executable.toLowerCase())
-    throw new InstallError(
+    throw new ManualInstallError(
       'Run the installed copy of Clockstitch to update. For a portable copy, open releases in Settings.',
     );
   return { execPath: file, args: ['/S', '/CLOCKSTITCHUPDATE'] };
@@ -33,18 +33,25 @@ export async function macUpdate(
   executable: string,
   version: string,
   relaunch: Relaunch,
-  run = runTool,
+  { run = runTool, remove = rm }: { run?: typeof runTool; remove?: typeof rm } = {},
 ) {
   const app = resolve(executable, '../../..');
   const helper = join(app, 'Contents/Helpers/ClockstitchUpdate');
   if (basename(app) !== 'Clockstitch.app' || !(await lstat(app)).isDirectory())
-    throw new InstallError('Open Clockstitch from Applications to install updates.');
-  await access(helper, constants.X_OK);
-  const staging = await mkdtemp(join(dirname(app), '.clockstitch-update-')).catch(() => {
-    throw new InstallError(
-      'Clockstitch cannot write to its installation folder. Move it to a writable Applications folder or open releases in Settings.',
+    throw new ManualInstallError('Open Clockstitch from Applications to install updates.');
+  await access(helper, constants.X_OK).catch(() => {
+    throw new ManualInstallError(
+      'The update helper is unavailable. Open releases in Settings to reinstall Clockstitch.',
     );
   });
+  const staging = await mkdtemp(join(dirname(app), '.clockstitch-update-')).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (!['EROFS', 'EACCES', 'EPERM'].includes(error.code ?? '')) throw error;
+      throw new ManualInstallError(
+        'Clockstitch cannot write to its installation folder. Move it to a writable Applications folder or open releases in Settings.',
+      );
+    },
+  );
   try {
     const next = join(staging, 'Clockstitch.app');
     const volume = await mkdtemp(join(tmpdir(), 'clockstitch-volume-'));
@@ -70,7 +77,7 @@ export async function macUpdate(
     await access(join(next, 'Contents/MacOS/Clockstitch'), constants.X_OK);
     await relaunch({ execPath: helper, args: [basename(staging)] });
   } catch (error) {
-    await rm(staging, { recursive: true, force: true });
+    await remove(staging, { recursive: true, force: true });
     throw error;
   }
 }

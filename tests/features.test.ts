@@ -10,7 +10,7 @@ import { Service } from '../src/service';
 import { Backups, readBackup } from '../src/backups';
 import { TransferFiles } from '../src/transfer-files';
 import { exportCSV, planImport } from '../src/transfers';
-import { Updates } from '../src/updates';
+import { InstallError, ManualInstallError, Updates } from '../src/updates';
 import type { Action, UpdateStatus } from '../src/model';
 
 const create = { kind: 'create', color: 2, icon: 3, pinned: true, start: false, name: 'Alpha' } as const;
@@ -201,6 +201,7 @@ test('updates require a newer signed manifest, correct installer and explicit in
       tamper = false,
       installed = 0;
     const events: UpdateStatus[] = [];
+    let installError: Error | undefined;
     const updates: Updates = new Updates({
       temp,
       current: '0.5.0',
@@ -214,6 +215,7 @@ test('updates require a newer signed manifest, correct installer and explicit in
         assert.equal((await updates.run('install')).stage, 'installing');
         assert.equal((await updates.run('check')).stage, 'installing');
         assert.equal(readFileSync(path, 'utf8'), file);
+        if (installError) throw installError;
         installed++;
       },
       download: async (url, _limit, consume) => {
@@ -257,9 +259,26 @@ test('updates require a newer signed manifest, correct installer and explicit in
     assert.equal(installed, 0);
     tamper = true;
     assert.equal((await updates.run('install')).stage, 'error');
+    assert.equal(
+      updates.status().manualDownload,
+      undefined,
+      'Checksum errors must not suggest a manual install',
+    );
     assert.equal(readdirSync(temp).length, 0);
     tamper = false;
+    for (installError of [
+      new InstallError('Pending request'),
+      new Error('Transient failure'),
+      new ManualInstallError('Read-only installation'),
+    ]) {
+      const status = await updates.run('install');
+      assert.equal(status.stage, 'error');
+      assert.equal(!!status.manualDownload, installError instanceof ManualInstallError);
+      assert.equal(readdirSync(temp).length, 0);
+    }
+    installError = undefined;
     assert.equal((await updates.run('install')).stage, 'restarting');
+    assert.equal(updates.status().manualDownload, undefined);
     assert.equal((await updates.run('install')).stage, 'restarting');
     assert.equal(installed, 1);
     assert.deepEqual(

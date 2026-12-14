@@ -4,7 +4,7 @@ import { join, win32 } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { windowsUpdate, macUpdate } from '../src/install-update';
-import { Updates } from '../src/updates';
+import { ManualInstallError, Updates } from '../src/updates';
 
 test('only the installed Windows executable schedules silent Setup and restart', () => {
   const local = 'C:\\Users\\Test User\\AppData\\Local';
@@ -15,7 +15,7 @@ test('only the installed Windows executable schedules silent Setup and restart',
     args: ['/S', '/CLOCKSTITCHUPDATE'],
   });
   assert.throws(() => windowsUpdate(file, 'D:\\Portable\\Clockstitch.exe', local), /installed copy/);
-  assert.throws(() => windowsUpdate(file, exe, ''), /installed copy/);
+  assert.throws(() => windowsUpdate(file, exe, ''), ManualInstallError);
 });
 
 test('a failed replacement is visible on restart with access to manual recovery', () => {
@@ -79,7 +79,7 @@ test('Mac stages a verified bundle beside the app and detaches on copy failure',
           assert.equal(fault, 'shutdown');
           throw Error('shutdown canceled');
         },
-        run,
+        { run },
       ),
       /copy failed|signature failed|does not match|shutdown canceled/,
     );
@@ -97,7 +97,7 @@ test('Mac stages a verified bundle beside the app and detaches on copy failure',
       assert.equal(args.length, 1);
       staged = args[0];
     },
-    run,
+    { run },
   );
   assert.match(staged, /^\.clockstitch-update-[a-zA-Z0-9]{6}$/);
   assert.deepEqual(await readdir(join(root, staged)), ['Clockstitch.app']);
@@ -107,7 +107,7 @@ test('Mac stages a verified bundle beside the app and detaches on copy failure',
       join(root, 'another.app', 'Contents', 'MacOS', 'Clockstitch'),
       '0.5.1',
       () => assert.fail(),
-      run,
+      { run },
     ),
     /from Applications/,
   );

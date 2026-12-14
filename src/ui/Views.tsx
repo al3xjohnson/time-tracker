@@ -587,7 +587,7 @@ export function Settings({ ui }: { ui: UI }) {
           }
         >
           <div className="update-actions">
-            {update.manualDownload && update.latest && (
+            {update.manualDownload && (
               <button className="outline" onClick={() => void api.updates('releases')}>
                 Open releases
                 <ArrowUpRight />

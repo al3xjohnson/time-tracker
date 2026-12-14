@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowUpRight, CircleArrowUp, Download, TriangleAlert } from 'lucide-react';
+import { CircleArrowUp, Download, TriangleAlert } from 'lucide-react';
 import {
   dayStart,
   weekStart,
@@ -123,22 +123,14 @@ function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean })
         </strong>{' '}
         <span>{error ?? 'Timers keep running while the app restarts.'}</span>
       </div>
-      <div className="update-actions">
-        <button
-          className="primary"
-          disabled={busy || stage === 'checking'}
-          onClick={() => void api.updates(latest ? 'install' : 'check')}
-        >
-          {!busy && latest && <Download />}
-          {label}
-        </button>
-        {!latest && update.manualDownload && (
-          <button className="outline" onClick={() => void api.updates('releases')}>
-            Open releases
-            <ArrowUpRight />
-          </button>
-        )}
-      </div>
+      <button
+        className="primary"
+        disabled={busy || stage === 'checking'}
+        onClick={() => void api.updates(latest ? 'install' : 'check')}
+      >
+        {!busy && latest && <Download />}
+        {label}
+      </button>
       {progress !== undefined && <progress aria-label="Download progress" value={progress} max={100} />}
     </section>
   );

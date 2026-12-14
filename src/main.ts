@@ -32,6 +32,7 @@ import {
   existsSync,
 } from 'node:fs';
 import { execFile } from 'node:child_process';
+import { promises as originalFs } from 'node:original-fs';
 import { promisify } from 'node:util';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -39,7 +40,7 @@ import { Tracker } from './store';
 import { Service } from './service';
 import { LocalBridge } from './bridge';
 import { BackupClient } from './backup-client';
-import { InstallError, Updates, releases } from './updates';
+import { InstallError, ManualInstallError, Updates, releases } from './updates';
 import { macUpdate, windowsUpdate } from './install-update';
 import { publicKeys } from './update-key.json';
 import { isDamagedDatabase, recoverDatabase } from './recovery';
@@ -728,9 +729,11 @@ function enableUpdates() {
         }
       };
       if (!app.isPackaged)
-        throw new InstallError('Only installed copies of Clockstitch can restart to update.');
-      if (mac) await macUpdate(file, process.execPath, version, restart);
-      else await restart(windowsUpdate(file, process.execPath, process.env.LOCALAPPDATA ?? ''));
+        throw new ManualInstallError('Only installed copies of Clockstitch can restart to update.');
+      if (mac) {
+        // Remove the staged app.asar as a file, not Electron's virtual directory.
+        await macUpdate(file, process.execPath, version, restart, { remove: originalFs.rm });
+      } else await restart(windowsUpdate(file, process.execPath, process.env.LOCALAPPDATA ?? ''));
     },
   });
   ipcMain.handle('updates', async (e, op) => {

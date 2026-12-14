@@ -231,6 +231,7 @@ try {
   const currentVersion = p.locator('main .setting').first().locator('.current-version');
   await currentVersion.waitFor();
   assert.equal(await currentVersion.innerText(), installed);
+  assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
   assert.ok(await currentVersion.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight));
   await p.getByRole('switch', { name: 'Number shortcuts' }).click();
   await p.getByRole('switch', { name: 'Show seconds' }).click();
@@ -295,12 +296,19 @@ try {
     assert.ok(
       await offer.evaluate((el) => {
         const text = el.querySelector('[role=status]').getBoundingClientRect();
-        const actions = el.querySelector('.update-actions').getBoundingClientRect();
-        return text.right <= actions.left && actions.right <= innerWidth && el.scrollWidth <= el.clientWidth;
+        const button = el.querySelector('button');
+        const actions = button.getBoundingClientRect();
+        return (
+          text.right <= actions.left &&
+          actions.right <= innerWidth &&
+          button.scrollWidth <= button.clientWidth &&
+          el.scrollWidth <= el.clientWidth
+        );
       }),
     );
   }
-  await go('Open releases');
+  assert.equal(await offer.getByRole('button', { name: 'Open releases' }).count(), 0);
+  await updateRow.getByRole('button', { name: 'Open releases' }).press('Enter');
   await p.setViewportSize(size);
   assert.ok((await calls()).includes('release page https://github.com/clockstitch/clockstitch/releases'));
   await app.evaluate(() => {
@@ -308,6 +316,7 @@ try {
   });
   await go('Check for updates');
   await offer.getByText('Clockstitch 99.9.9 is ready.').waitFor();
+  assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
   assert.equal(
     await currentVersion.innerText(),
     installed,
@@ -362,6 +371,7 @@ try {
   );
   await app.evaluate(() => globalThis.finishUpdate());
   await offer.getByText(/Only installed copies/).waitFor();
+  assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
   assert.equal((await calls()).filter((c) => c.startsWith('https')).length, 2);
   assert.ok(
     !(await calls()).some((c) => c.startsWith('Install Clockstitch') || /opened Clockstitch/.test(c)),
@@ -377,7 +387,9 @@ try {
   await offer.getByText(/expired.*GitHub Releases/).waitFor();
   assert.equal(await offer.getByRole('button', { name: /Install update|Retry update/ }).count(), 0);
   assert.equal(await p.locator('main').evaluate((el) => el.inert), false);
-  await offer.getByRole('button', { name: 'Open releases' }).press('Enter');
+  assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
+  await go('Settings');
+  await updateRow.getByRole('button', { name: 'Open releases' }).press('Enter');
   assert.equal(
     (await calls()).filter((c) => c === 'release page https://github.com/clockstitch/clockstitch/releases')
       .length,
@@ -388,6 +400,7 @@ try {
     dialog.showMessageBox = async () => ({ response: 1 });
     globalThis.fetch = globalThis.validFetch;
   });
+  await go('Timers');
   await offer.getByRole('button', { name: 'Check for updates' }).press('Enter');
   await offer.getByRole('button', { name: 'Install update' }).waitFor();
   await go('Timers');
