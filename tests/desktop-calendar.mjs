@@ -62,6 +62,32 @@ try {
   await go('Time entries');
   await page.getByRole('button', { name: 'Time entries', description: 'Review 4 meetings' }).waitFor();
   await page.getByText('4 meetings ready for time entry').waitFor();
+  // A later status puts the newest meeting first, even while another
+  // meeting's snooze reminder is visible.
+  const status = await page.evaluate(
+    async () => (await window.clockstitch.calendar({ op: 'status' })).status,
+  );
+  const [first, second, ...others] = status.pending;
+  await app.evaluate(
+    ({ BrowserWindow }, payload) => {
+      const main = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('#main'));
+      main.webContents.send('calendar-status', payload);
+    },
+    {
+      ...status,
+      prompt: { kind: 'after', key: second.key },
+      pending: [{ ...second, title: 'Earlier title' }, first, ...others],
+    },
+  );
+  const reminder = page.locator('.meeting-link[role="status"]');
+  await reminder.getByText(/Earlier title/).waitFor();
+  await page.evaluate(
+    (settings) => window.clockstitch.calendar({ op: 'settings', ...settings }),
+    status.settings,
+  );
+  await reminder.getByText(/Design feedback/).waitFor();
+  await go('Review');
+  await page.locator('.meeting-form h2').filter({ hasText: 'Design feedback' }).waitFor();
   await go('Timeline');
   await go('Meeting review 4');
   await page.evaluate(axe.source);

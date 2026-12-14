@@ -133,7 +133,7 @@ test('Invitations respect DST, recurrence exceptions, cancellation and attendee 
 test('Pending meetings never log automatically, daily review and snooze survive restarts', async (t) => {
   const { run, service, clock, publications, restart, calendar, source } = setup(t);
   const task = { op: 'import' };
-  assert.equal((await run(task)).status?.prompt, 'after');
+  assert.deepEqual((await run(task)).status?.prompt, { kind: 'after', key: a.key });
   assert.equal((await run(task)).status?.prompt, undefined);
   assert.equal((await run({ op: 'status' })).status!.upcoming, 1);
   assert.ok((await run({ op: 'skip', ...ref(b) })).error);
@@ -146,7 +146,7 @@ test('Pending meetings never log automatically, daily review and snooze survive 
   assert.equal(publications.at(-1)?.prompt, undefined);
   clock.now += minute;
   reopened.tick();
-  assert.equal(publications.at(-1)?.prompt, 'after');
+  assert.deepEqual(publications.at(-1)?.prompt, { kind: 'after', key: a.key });
   await run({ op: 'settings', daily: true, after: false, time: '15:00' });
   clock.now = noon + 60 * minute;
   reopened.tick();
@@ -154,7 +154,7 @@ test('Pending meetings never log automatically, daily review and snooze survive 
   assert.equal(publications.at(-1)?.prompt, undefined);
   clock.now = noon + 180 * minute;
   reopened.tick();
-  assert.equal(publications.at(-1)?.prompt, 'daily');
+  assert.deepEqual(publications.at(-1)?.prompt, { kind: 'daily' });
   restart().tick();
   assert.equal(publications.at(-1)?.prompt, undefined);
   assert.equal(service.snapshot().entries.length, 0);
@@ -661,7 +661,9 @@ test('An inaccessible calendar does not block the others and new calendars start
       return Response.json({ items: [...googleList.items, { id: other, summary: 'Shared' }] });
     seen.push(path);
     if (path.includes('/shared/') && mode !== 'ok')
-      return new Response(null, { status: mode === 'lost' ? 403 : 503 });
+      return mode === 'lost'
+        ? Response.json({ error: { errors: [{ reason: 'forbidden' }] } }, { status: 403 })
+        : new Response(null, { status: 503 });
     const work = !path.includes('/shared/');
     return Response.json({
       items: [{ ...google, summary: work ? mode : 'private', iCalUID: work ? 'work' : 'shared' }],
@@ -770,4 +772,141 @@ test('Replaced credential blobs fail closed before an account can use another ac
   assert.equal(sync.status?.accounts[1].error, undefined);
   assert.ok((await run({ op: 'addAccount', accountId })).error);
   assert.equal(attempt, 2);
+});
+
+const exportCalendar = (events: string[]) =>
+  [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    ...events.map((event) => 'BEGIN:VEVENT\n' + event + '\nEND:VEVENT'),
+    'END:VCALENDAR',
+  ].join('\r\n');
+
+test('Whole exports exclude historical single meetings before counting the entry limit', () => {
+  const now = Date.parse('2026-12-14T12:00:00Z');
+  const events = Array.from(
+    { length: 5001 },
+    (_, i) => 'UID:old-' + i + '\nDTSTART:20230101T100000Z\nDURATION:PT30M',
+  );
+  events.push(
+    'UID:boundary\nDTSTART:20261114T120000Z\nDURATION:PT30M',
+    'UID:before\nDTSTART:20261114T115959Z\nDURATION:PT30M',
+  );
+  const batch = parseInvites(exportCalendar(events), now);
+  assert.deepEqual(
+    batch.events.map((m) => m.key),
+    [occurrence('boundary')],
+  );
+  assert.throws(
+    () =>
+      parseInvites(
+        exportCalendar(['UID:huge\nDTSTART:20261214T120000Z\nDURATION:PT1M\nRRULE:FREQ=MINUTELY;COUNT=5001']),
+        now,
+      ),
+    /Too many meetings/,
+  );
+});
+
+test('Historical weekly occurrences across many series do not consume the expansion budget', () => {
+  const series = Array.from(
+    { length: 200 },
+    (_, i) => 'UID:team-' + i + '\nDTSTART:20210104T120000Z\nDURATION:PT30M\nRRULE:FREQ=WEEKLY;COUNT=313',
+  );
+  series.push(
+    'UID:expired\nDTSTART:20100101T120000Z\nDURATION:PT1M\nRRULE:FREQ=MINUTELY;UNTIL=20110101T120000Z',
+  );
+  const now = Date.parse('2026-12-14T12:00:00Z');
+  const events = parseInvites(exportCalendar(series), now).events;
+  assert.equal(events.length, 200 * 7);
+  assert.ok(events.every((e) => e.start >= now - 30 * 86400000));
+  const extra = parseInvites(
+    exportCalendar([
+      'UID:extra\nDTSTART:20240101T120000Z\nDURATION:PT30M\nRRULE:FREQ=YEARLY;UNTIL=20250101T120000Z\nRDATE:20261214T120000Z',
+    ]),
+    now,
+  );
+  assert.deepEqual(
+    extra.events.map((e) => e.start),
+    [now],
+  );
+});
+
+test('A spring-forward gap only skips the nonexistent local occurrence', () => {
+  const batch = parseInvites(
+    exportCalendar([
+      'UID:daily\nDTSTART;TZID=America/New_York:20260307T023000\nDURATION:PT15M\nRRULE:FREQ=DAILY;COUNT=3',
+      'UID:unrelated\nDTSTART:20260308T120000Z\nDURATION:PT30M',
+    ]),
+    Date.parse('2026-03-08T12:00Z'),
+  );
+  assert.deepEqual(
+    batch.events.map((m) => new Date(m.start).toISOString()),
+    ['2026-03-07T07:30:00.000Z', '2026-03-09T06:30:00.000Z', '2026-03-08T12:00:00.000Z'],
+  );
+});
+
+test('A snoozed reminder identifies the older meeting across later publications', async (t) => {
+  const { run, clock, calendar, publications, source } = setup(t);
+  const newer = meeting('new', 'Newer', noon, noon + 10 * minute);
+  source.batch = { events: [a, newer], remove: [], replaceSeries: [] };
+  await run({ op: 'import' });
+  await run({ op: 'later', ...ref(a) });
+  clock.now = newer.end;
+  calendar.tick();
+  assert.deepEqual(publications.at(-1)?.prompt, { kind: 'after', key: newer.key });
+  clock.now = noon + 15 * minute;
+  calendar.tick();
+  assert.deepEqual(publications.at(-1)?.prompt, { kind: 'after', key: a.key });
+  const normal = (await run({ op: 'import' })).status!;
+  assert.equal(normal.prompt, undefined);
+  assert.deepEqual(
+    normal.pending.map((m) => m.key),
+    [newer.key, a.key],
+  );
+});
+
+test('Throttling and policy 403s retain pending meetings until a confirmed loss of access', async (t) => {
+  const { run, clock, calendar } = setup(t);
+  clock.now = Date.parse('2026-12-14T15:35Z');
+  let failure: Response | undefined;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/token')) return Response.json({ access_token: 'access' });
+    if (path.endsWith('/calendarList')) return Response.json(googleList);
+    if (path.endsWith('/calendars'))
+      return Response.json({ value: [{ id: 'office', name: 'Office', isDefaultCalendar: true }] });
+    if (failure) return failure;
+    return Response.json(path.endsWith('/events') ? { items: [google] } : { value: [outlook] });
+  });
+  const forbidden = (error: unknown) => Response.json({ error }, { status: 403 });
+  for (const provider of ['google', 'outlook']) {
+    const account = (await run({ op: 'connect', provider, clientId: 'test-app' })).status!.accounts[0];
+    const sync = { op: 'sync', accountId: account.id };
+    await run(choose(account));
+    assert.equal(calendar.status().pending.length, 1);
+    const temporary =
+      provider === 'google'
+        ? ['rateLimitExceeded', 'userRateLimitExceeded', 'quotaExceeded'].map((reason) =>
+            forbidden({ errors: [{ reason }] }),
+          )
+        : [forbidden({ code: 'insufficient_claims' }), forbidden({ code: 'UnknownError' })];
+    for (const response of [...temporary, new Response('not JSON', { status: 403 }), forbidden({})]) {
+      failure = response;
+      const status = (await run(sync)).status!;
+      assert.ok(status.accounts[0].error);
+      assert.equal(status.pending.length, 1);
+    }
+    failure = forbidden(
+      provider === 'google'
+        ? { errors: [{ reason: 'insufficientPermissions' }] }
+        : { code: 'ErrorAccessDenied' },
+    );
+    assert.equal((await run(sync)).status?.pending.length, 0);
+    failure = undefined;
+    assert.equal((await run(sync)).status?.pending.length, 1);
+    failure = new Response(null, { status: 404 });
+    assert.equal((await run(sync)).status?.pending.length, 0);
+    failure = undefined;
+    await run({ op: 'disconnect', accountId: account.id });
+  }
 });

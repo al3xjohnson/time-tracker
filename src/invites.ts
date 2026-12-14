@@ -4,6 +4,7 @@ import type { ImportBatch } from './meetings';
 
 type Time = InstanceType<typeof ICAL.Time>;
 type Component = InstanceType<typeof ICAL.Component>;
+const day = 86400000;
 function stamp(time: Time, event: Component, property = 'dtstart') {
   if (time.zone !== ICAL.Timezone.localTimezone) return time.toUnixTime() * 1000;
   const zone = event.getFirstProperty(property)?.getParameter('tzid');
@@ -21,11 +22,16 @@ function stamp(time: Time, event: Component, property = 'dtstart') {
     second: '2-digit',
   });
   const target = Date.UTC(time.year, time.month - 1, time.day, time.hour, time.minute, time.second);
-  let guess = target;
+  let guess = target,
+    previous: number | undefined;
   for (let i = 0; i < 3; i++) {
     const p = Object.fromEntries(fmt.formatToParts(guess).map((x) => [x.type, Number(x.value)]));
     const difference = target - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
     if (!difference) return guess;
+    // Inside a spring-forward gap the two offsets alternate. Only this
+    // local occurrence is invalid. Unknown time zones still fail above.
+    if (guess + difference === previous) return undefined;
+    previous = guess;
     guess += difference;
   }
   throw Error('Invalid local time');
@@ -40,11 +46,17 @@ export function parseInvites(text: string, now: number, email = ''): ImportBatch
     replaceSeries: string[] = [];
   // Process overrides last, including isolated occurrence cancellations.
   components.sort((a, b) => Number(a.hasProperty('recurrence-id')) - Number(b.hasProperty('recurrence-id')));
+  const earliest = now - 30 * day;
+  const latest = now + 366 * day;
+  // A floating TZID can be up to a day out until stamp resolves its offset.
+  // Avoid Intl conversions for dates that are unambiguously historical.
+  const historical = (date: Time) => date.toUnixTime() * 1000 < earliest - day;
   let iterations = 0;
   for (const component of components) {
     const e = new ICAL.Event(component, { exceptions: [] });
     if (!e.uid) throw Error('Missing event identifier');
     const original = e.recurrenceId ? stamp(e.recurrenceId, component, 'recurrence-id') : undefined;
+    if (e.recurrenceId && original === undefined) continue;
     if (original === undefined) replaceSeries.push(digest(e.uid));
     else {
       const key = occurrence(e.uid, original);
@@ -68,25 +80,35 @@ export function parseInvites(text: string, now: number, email = ''): ImportBatch
       e.startDate.isDate
     )
       continue;
-    function add(start: Time, end: Time, instance?: number) {
-      const from = stamp(start, component);
+    function add(from: number | undefined, end: Time, instance?: number) {
+      if (from === undefined || from < earliest || from < 0) return;
       const to = stamp(end, component, component.hasProperty('dtend') ? 'dtend' : 'dtstart');
-      if (to <= from || from < 0) return;
+      if (to === undefined || to <= from) return;
       const item = meeting(e.uid, e.summary, from, to, instance);
       entries.set(item.key, item);
       if (entries.size > 5000) throw Error('Too many meetings');
     }
-    if (!e.isRecurring()) add(e.startDate, e.endDate, original);
-    else {
-      const it = e.iterator();
-      for (let date = it.next(); date; date = it.next()) {
-        if (++iterations > 50000) throw Error('Too many occurrences');
-        const from = stamp(date, component);
-        if (from > now + 366 * 86400000) break;
-        if (from < now - 30 * 86400000) continue;
-        const { startDate, endDate } = e.getOccurrenceDetails(date);
-        add(startDate, endDate, from);
-      }
+    if (!e.isRecurring()) {
+      add(stamp(e.startDate, component), e.endDate, original);
+      continue;
+    }
+    // An explicit RDATE can extend beyond the last rule's UNTIL.
+    if (
+      !component.hasProperty('rdate') &&
+      component.getAllProperties('rrule').every((property) => {
+        const rule = property.getFirstValue();
+        return rule instanceof ICAL.Recur && rule.until && historical(rule.until);
+      })
+    )
+      continue;
+    const it = e.iterator();
+    for (let date = it.next(); date; date = it.next()) {
+      if (historical(date)) continue;
+      const from = stamp(date, component);
+      if (from === undefined || from < earliest) continue;
+      if (from > latest) break;
+      if (++iterations > 50000) throw Error('Too many occurrences');
+      add(from, e.getOccurrenceDetails(date).endDate, from);
     }
   }
   return { events: [...entries.values()], remove, replaceSeries };

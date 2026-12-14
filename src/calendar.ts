@@ -154,16 +154,12 @@ export class Calendar {
           Number(get.get(e.key)?.prompted ?? 0) < Math.max(e.end, e.later ?? 0),
       );
       if (daily || after.length) {
-        status.prompt = daily ? 'daily' : 'after';
+        status.prompt = daily ? { kind: 'daily' } : { kind: 'after', key: after[0].key };
         if (daily) this.saveSettings(today);
         const mark = this.db.prepare(
           'INSERT INTO decisions(key,prompted) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET prompted=excluded.prompted,later=NULL',
         );
         for (const e of after) mark.run(e.key, now);
-        if (!daily) {
-          const prompted = new Set(after);
-          status.pending.sort((a, b) => Number(prompted.has(b)) - Number(prompted.has(a)));
-        }
       }
     }
     this.io.publish(status);

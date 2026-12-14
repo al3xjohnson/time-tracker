@@ -39,7 +39,7 @@ export type CalendarStatus = {
   pending: Suggestion[];
   upcoming: number;
   files: number;
-  prompt?: 'after' | 'daily';
+  prompt?: { kind: 'after'; key: string } | { kind: 'daily' };
 };
 const provider = z.enum(providers);
 const occurrence = { key: meetingKey, start: z.int().nonnegative(), end: z.int().positive() };

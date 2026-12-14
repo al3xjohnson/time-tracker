@@ -209,6 +209,27 @@ const outlookList = z.object({
   ),
 });
 export class AccessLost extends Error {}
+// A 403 can also mean quota exhaustion or a conditional-access challenge.
+// Keep cached meetings unless the provider explicitly reports loss of access.
+const googleDenied = z.object({
+  error: z.object({
+    errors: z
+      .array(z.object({ reason: z.enum(['forbidden', 'insufficientPermissions', 'notFound']) }))
+      .min(1),
+  }),
+});
+const graphDenied = z.object({
+  error: z.object({
+    code: z.enum([
+      'ErrorAccessDenied',
+      'AccessDenied',
+      'accessDenied',
+      'ErrorItemNotFound',
+      'itemNotFound',
+      'Request_ResourceNotFound',
+    ]),
+  }),
+});
 async function readPage(url: URL, next: URL, access: string) {
   // Never forward bearer credentials to another pagination path, host or redirect.
   if (next.origin !== url.origin || next.pathname !== url.pathname || next.username || next.password)
@@ -218,7 +239,11 @@ async function readPage(url: URL, next: URL, access: string) {
     redirect: 'error',
     signal: AbortSignal.timeout(20000),
   });
-  if (response.status === 403 || response.status === 404) throw new AccessLost();
+  if (response.status === 404) throw new AccessLost();
+  if (response.status === 403) {
+    const denied = url.hostname === 'graph.microsoft.com' ? graphDenied : googleDenied;
+    if (denied.safeParse(await response.json().catch(() => null)).success) throw new AccessLost();
+  }
   if (!response.ok) throw fail();
   return response.json();
 }

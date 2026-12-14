@@ -150,8 +150,15 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     const off = api.onCalendar((status) => {
       current = false;
       setCalendar(status);
-      if (status.prompt) setPrompt(status.prompt);
-      if (!status.pending.length) setPrompt(undefined);
+      setPrompt((previous) => {
+        if (!status.pending.length) return undefined;
+        if (status.prompt) return status.prompt;
+        if (previous?.kind === 'after') {
+          const meeting = status.pending.find((e) => e.key === previous.key);
+          if (!meeting || (meeting.later && meeting.later > Date.now())) return undefined;
+        }
+        return previous;
+      });
     });
     void api.calendar({ op: 'status' }).then((r) => {
       if (current) setCalendar(r.status);

@@ -56,18 +56,19 @@ export function MeetingPrompt({
   dismiss,
 }: {
   ui: UI;
-  prompt: 'after' | 'daily';
+  prompt: NonNullable<UI['prompt']>;
   dismiss: () => void;
 }) {
   const { pending } = ui.calendar!;
-  const e = pending[0];
+  const e = prompt.kind === 'after' ? pending.find((item) => item.key === prompt.key) : undefined;
+  if (prompt.kind === 'after' && !e) return null;
   return (
     <div className="meeting-link" role="status">
       <Bell />
       <div className="stack expand">
-        <strong>{prompt === 'after' ? 'Bill for this meeting?' : 'End-of-day review'}</strong>
+        <strong>{e ? 'Bill for this meeting?' : 'End-of-day review'}</strong>
         <small className="cut">
-          {prompt === 'after' ? e.title + ' · ' + span(e.end - e.start) : pending.length + ' awaiting review'}
+          {e ? e.title + ' · ' + span(e.end - e.start) : pending.length + ' awaiting review'}
         </small>
       </div>
       <button className="primary" onClick={() => ui.go('meetings')}>
@@ -205,8 +206,8 @@ export function CalendarSettings({ ui }: { ui: UI }) {
             ) : modal === 'ics' ? (
               <>
                 <p>
-                  Choose a local .ics file up to 8 MB. Recurring meetings include the past 30 days and next
-                  year. Reimport the file to refresh them.
+                  Choose a local .ics file up to 8 MB. Meetings can go back 30 days. Recurring meetings expand
+                  through the next year. Reimport the file to refresh them.
                 </p>
                 <label>
                   Your calendar email (optional)
@@ -245,7 +246,7 @@ const when = (e: Suggestion) =>
   (dayStart(e.start) !== dayStart(e.end) ? dateLabel(e.end, true) + ' ' : '') +
   clock(e.end);
 export function MeetingReview({ ui }: { ui: UI }) {
-  const [selection, select] = useState('');
+  const [selection, select] = useState(ui.prompt?.kind === 'after' ? ui.prompt.key : '');
   const [message, setMessage] = useState('');
   const c = ui.calendar;
   const now = Date.now();

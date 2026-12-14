@@ -674,7 +674,7 @@ function createCalendar(store: Tracker) {
       if (mini && !mini.isDestroyed()) mini.webContents.send('meeting-count', meetingCount);
       main.webContents.send('calendar-status', status);
       if (status.prompt && Notification.isSupported()) {
-        const daily = status.prompt === 'daily';
+        const daily = status.prompt.kind === 'daily';
         const notification = new Notification({
           title: daily ? 'End-of-day review' : 'Bill for this meeting?',
           body: daily
