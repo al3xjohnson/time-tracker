@@ -2,6 +2,12 @@
 
 Clockstitch brings the project list, mini timer and timeline together. Start work in **Timers**, make a quick change from the tray or menu bar, then review the day in **Time entries**. [Browse all dark-mode screenshots](screenshots/README.md).
 
+## Clockstitch artwork
+
+The [app icon](assets/mark.svg) has 12 hour marks and four shorter minute marks between each pair. The [Mac menu bar icon](assets/trayTemplate.svg) uses a monochrome version so macOS can tint it. Run `npm run build` to generate the Windows and Mac icon files in `build/`.
+
+Use the [organization avatar](assets/github-avatar.png) at 900 × 900 pixels and the [repository social preview](assets/github-social.png) at 1280 × 640 pixels. The avatar fills the square so GitHub can crop it.
+
 ## Timers
 
 ![Two active timers and two projects ready to start](screenshots/timers.png)

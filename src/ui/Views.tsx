@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import {
   Fragment,
   useLayoutEffect,
@@ -267,7 +268,9 @@ export function Day({ ui }: { ui: UI }) {
     if (!el) return;
     const measure = () => setAxisWidth(el.clientWidth);
     measure();
-    const observer = new ResizeObserver(measure);
+    // The grid already has its new width. Commit the matching labels and
+    // entry groups before paint so a narrow frame cannot show the old ticks.
+    const observer = new ResizeObserver(() => flushSync(measure));
     observer.observe(el);
     return () => observer.disconnect();
   }, [ui.historyStatus]);
