@@ -30,18 +30,19 @@ Check the [workflow runs](https://github.com/clockstitch/clockstitch/actions/wor
 
 ## Publish a tested update
 
-Use a new numeric version greater than 0.4.0 and commit the package files. The withdrawn Tandem tag must never be reused. A push runs CI. To make that version available to users, run the following from the trusted publishing checkout at the successful main commit, using GitHub CLI with release access. Replace `RUN_ID` with the Actions run number from the end of its URL. Use the run within one day while the installer artifacts are available.
+Keep upcoming changes under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md). When bumping the version, move those changes into exactly one heading matching the package version, for example `## 0.5.0`. Run `npm test` to check the section. Both publisher modes read the notes from the tested commit and stop on a missing, empty or duplicate section. The script adds the installation instructions, signing warning, screenshots and CI link.
+
+Use a new numeric version greater than 0.4.0 and commit the package files. The withdrawn 0.4.0 tag must never be reused. A push runs CI. To make that version available to users, run the following from the trusted publishing checkout at the successful main commit, using GitHub CLI with release access. Replace `RUN_ID` with the Actions run number from the end of its URL. Use the run within one day while the installer artifacts are available.
 
 ```sh
 npm run release:publish -- RUN_ID --publish
 ```
 
-The publisher checks the run and commit, downloads the two CI artifacts into a new folder under `release/`, verifies their SHA-256 checksums, and signs the update manifest. It tags the tested commit and attaches only the installers, checksums and manifest to the main repository's release. Use `--prepare` in place of `--publish` for a local rehearsal.
+The publisher checks the run and commit, downloads the two CI artifacts into a new folder under `release/`, verifies their SHA-256 checksums, and signs the update manifest. It tags the tested commit and attaches only the installers, checksums and manifest to the main repository's release. Use `--prepare` in place of `--publish` for a local rehearsal. Review `release-notes.md` in the printed directory before publishing. This preview stays local. The same Markdown supplies the GitHub release description.
 
 Keep the publisher's Ed25519 key at `.publisher/updates-private.pem` outside version control and save a secure offline copy. Only the public keys from `src/update-key.json` ship with the app. Losing the private key prevents existing installations from verifying new updates. The update signature is independent of Windows publisher trust and Apple notarization.
 
-
-The release includes Clockstitch installers and manifests plus byte-identical aliases under the original Tandem filenames. Version 0.4.0 uses those exact paths. Clockstitch uses its own feed. Keep the stable `tandem-update.json` discovery URL and both sets of checksums. Use the Clockstitch asset names for new download links when the first release is public.
+The release includes Clockstitch installers and manifests plus byte-identical aliases under the original filenames. Version 0.4.0 uses those exact paths. Clockstitch uses its own feed. Keep the stable `tandem-update.json` discovery URL and both sets of checksums. Use the Clockstitch asset names for new download links when the first release is public.
 
 ## Signing and key rotation
 

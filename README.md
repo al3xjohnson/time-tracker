@@ -8,18 +8,15 @@ Track several projects at once on Windows or Mac. Start beside a project name an
 [![Windows and macOS](https://img.shields.io/badge/Windows%20%7C%20macOS-454ada)](#download)
 [![MIT license](https://img.shields.io/badge/license-MIT-087959)](LICENSE)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/timers-dark.png">
-  <img src="screenshots/timers.png" alt="Four project timers with two running, 3 hours 42 minutes elapsed and 4 hours 3 minutes of project time">
-</picture>
+[![Four project timers with two running](screenshots/timers.png)](screenshots/README.md)
 
-[Download](#download) · [Highlights](#highlights) · [Tour](#feature-tour) · [Shortcuts](#keyboard-shortcuts) · [Data and integrations](docs/guide.md) · [FAQ](#faq) · [Development](#development)
+[Download](#download) · [Highlights](#highlights) · [Tour](#feature-tour) · [Screenshots](screenshots/README.md) · [Release notes](CHANGELOG.md) · [Shortcuts](#keyboard-shortcuts) · [Data and integrations](docs/guide.md) · [FAQ](#faq) · [Development](#development)
 
 ## Download
 
-**The first Clockstitch release is in preparation.** The earlier Tandem test build was withdrawn. [GitHub Releases](https://github.com/clockstitch/clockstitch/releases) will list the installers when they are available. Upgrading an existing copy? [Read the upgrade notes](docs/guide.md#upgrading-from-tandem).
+**The first Clockstitch release is in preparation.** [GitHub Releases](https://github.com/clockstitch/clockstitch/releases) will list the installers when they are available. Upgrading an existing copy? [Read the upgrade notes](docs/guide.md#upgrading-from-040).
 
-Choose one file. SQLite, the desktop runtime, backups and the local connector are included. No account or server is required. The screenshots show the current source.
+Choose one file. SQLite, the desktop runtime, backups and the local connector are included. No account or server is required. The screenshots show version 0.5.0 with example data.
 
 | System | Installer | Install |
 | --- | --- | --- |
@@ -51,7 +48,7 @@ Choose **New project**, name it and click **Create project**. Use **Start** besi
 
 ### 2. Track from the mini timer
 
-Click Clockstitch in the Windows system tray or Mac menu bar. Click a project name to edit it. The chevron hides the panel while timers keep running.
+Click Clockstitch in the Windows system tray or Mac menu bar. Click a project name to edit it. The chevron hides the panel while timers keep running. [See all six mini timer states](screenshots/README.md#mini-tracker).
 
 <img src="screenshots/quick.png" width="404" alt="Compact project list with Start and Stop controls">
 

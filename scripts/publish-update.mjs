@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, createPrivateKey, sign, verify } from 'node:crypto';
 import { copyFileSync, createReadStream, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { releaseChanges } from './release-notes.mjs';
 
 // Keep the optional signing passphrase out of git and gh subprocesses.
 const passphrase = process.env.CLOCKSTITCH_PUBLISH_PASSPHRASE ?? process.env.TANDEM_PUBLISH_PASSPHRASE;
@@ -40,6 +41,7 @@ function checkTarget() {
     throw Error('Version already tagged. Increase the version and run CI again.');
 }
 checkTarget();
+const changes = releaseChanges(run('git', 'show', head + ':CHANGELOG.md'), version);
 const key = createPrivateKey({
   key: readFileSync(resolve('.publisher', 'updates-private.pem')),
   passphrase,
@@ -90,20 +92,24 @@ for (const [source, alias] of [
   }
 }
 console.log(payload);
+const docs = 'https://github.com/' + repo + '/blob/' + head + '/';
+const notes = [
+  changes,
+  '### Installation',
+  'Download **Clockstitch-Setup.exe** for Windows x64 or ARM64. On Intel and Apple silicon Macs, open **Clockstitch.dmg** and drag Clockstitch into Applications.',
+  'SQLite, local backups and the connector are included. Quit the app before upgrading. The extra files with legacy names are identical copies for older update clients.',
+  '**Test build.** Windows uses a self-signed certificate. The Mac build is ad hoc signed without Apple notarization. Your operating system may warn or block installation.',
+  '[Instructions](' +
+    docs +
+    'README.md) · [Screenshots](' +
+    docs +
+    'screenshots/README.md) · [Installer and performance tests](' +
+    build.html_url +
+    ')',
+].join('\n\n');
+writeFileSync(join(dir, 'release-notes.md'), notes + '\n', { flag: 'wx' });
 if (flag === '--publish') {
   checkTarget();
-  const notes = [
-    'Download **Clockstitch-Setup.exe** for Windows x64 or ARM64. On Intel and Apple silicon Macs, open **Clockstitch.dmg** and drag Clockstitch into Applications.',
-    'SQLite, local backups and the local connector are included. Quit Clockstitch or Tandem before upgrading. The Tandem filenames are identical downloads for older clients. Your profile stays on this computer.',
-    '**Test release.** Windows uses a self-signed test certificate. The Mac build is ad hoc signed and has no Apple notarization. Your operating system may warn or block installation.',
-    '[Instructions](https://github.com/' +
-      repo +
-      '/blob/' +
-      head +
-      '/README.md) · [Installer and performance tests](' +
-      build.html_url +
-      ')',
-  ].join('\n\n');
   console.log(
     gh(
       'release',

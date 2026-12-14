@@ -1,10 +1,10 @@
 # Data and integrations
 
-[Back to Clockstitch](../README.md)
+[Back to Clockstitch](../README.md) · [Release notes](../CHANGELOG.md) · [Screenshots](../screenshots/README.md)
 
-## Upgrading from Tandem
+## Upgrading from 0.4.0
 
-Quit Tandem and its connector before opening Clockstitch. On Windows, run the new installer under the same account. On Mac, drag Clockstitch.app into Applications. After checking your projects in Clockstitch, you can remove the old Tandem.app bundle. Do not delete your data folder. Check the open-at-login setting and replace old shortcuts.
+Quit the previous app and its connector before opening Clockstitch. On Windows, run the new installer under the same account. On Mac, drag Clockstitch.app into Applications. After checking your projects in Clockstitch, you can remove the old Tandem.app bundle. Do not delete your data folder. Check the open-at-login setting and replace old shortcuts.
 
 Existing profiles stay in the original `Tandem Time Tracker` folder with `tandem.sqlite`, including Windows Roaming profiles. Clockstitch reads backups with either name. If you use MCP or Grok Bot, replace old commands with a fresh copy from **Settings → Integrations**. Local access still requires your permission.
 
@@ -13,7 +13,7 @@ Existing profiles stay in the original `Tandem Time Tracker` folder with `tandem
 Open **Settings → Manage backups**. Clockstitch saves your work immediately in SQLite. It checks for changes at launch, every 30 seconds while running and when you quit. While a timer is active, it also makes an hourly backup. Backups require no account, network or background service. Each computer has its own history.
 
 - **Back up now** saves a separate, verified SQLite file even while timers are running. It includes projects, archived projects, pinned choices, time entries, notes, and the settings for seconds, week start and number shortcuts.
-- **Open folder** opens the `Backups` folder beside `clockstitch.sqlite`. Clockstitch keeps the 10 newest automatic files plus the latest one from each of the most recent 30 days with backups. Manual, **Before import** and **Before restore** copies stay until you confirm deletion. Automatic copies are managed by retention.
+- **Open folder** opens the `Backups` folder beside the local database. Clockstitch keeps the 10 newest automatic files plus the latest one from each of the most recent 30 days with backups. Manual, **Before import** and **Before restore** copies stay until you confirm deletion. Automatic copies are managed by retention.
 - **Restore** previews a saved file. **Restore from file** opens a copy you moved elsewhere, including a backup from your other computer. Restoring replaces the local history. It does not merge two histories.
 
 Check the date, project and time entry counts, and running timers before choosing **Restore backup**. A timer that was running in the backup ends at the backup time by default. Choose **Keep running** only if you want all the elapsed time since then counted. Restoring turns off local connector access. You can enable it again in **Settings → Integrations**.

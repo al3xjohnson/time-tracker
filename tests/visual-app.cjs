@@ -42,7 +42,68 @@ const status = {
   })),
   warning: '',
 };
-ipcMain.handle('snapshot', () => state);
+// The documentation gallery uses the same renderer with additional sample states.
+const gallery = process.argv.includes('--gallery');
+function exampleState(state, now, variant) {
+  const data = structuredClone(state);
+  const notes = [
+    'Reviewing the new homepage',
+    'Customer interviews',
+    'Sprint planning',
+    'Typography and color',
+    'Weekly check-in',
+  ];
+  data.entries.forEach((entry, i) => (entry.note = notes[i]));
+  data.projects.push({ id: 5, name: 'Brand refresh', color: 4, icon: 4, pinned: false, archived: true });
+  if (variant === 'week') {
+    for (const [i, mins] of [350, 214, 300, 260, 195].entries()) {
+      const start = now - (i + 1) * 86400000 - 300 * 60000;
+      data.entries.push({
+        id: 6 + i,
+        projectId: (i % 4) + 1,
+        start,
+        end: start + mins * 60000,
+        note: 'Design review',
+      });
+    }
+  }
+  if (variant === 'empty') {
+    data.projects = [];
+    data.entries = [];
+  }
+  if (variant === 'idle') for (const e of data.entries) e.end ??= now - 5 * 60000;
+  if (variant === 'single') data.entries[1].end = now - 5 * 60000;
+  if (variant === 'connected' || variant === 'request')
+    data.settings.connector = data.settings.control = true;
+  if (variant === 'request')
+    data.pending = {
+      id: 'sample',
+      source: 'Local MCP',
+      expires: now + 41000,
+      op: 'create',
+      name: 'Website redesign',
+    };
+  if (variant === 'crowded') {
+    data.entries.push({
+      id: 6,
+      projectId: 4,
+      start: now - 240 * 60000,
+      end: now - 238 * 60000,
+      note: 'Daily review',
+    });
+    data.entries.push({
+      id: 7,
+      projectId: 4,
+      start: now - 237 * 60000,
+      end: now - 235 * 60000,
+      note: 'Follow-up',
+    });
+  }
+  return data;
+}
+ipcMain.handle('snapshot', (event) =>
+  gallery ? exampleState(state, now, new URL(event.sender.getURL()).searchParams.get('scene')) : state,
+);
 ipcMain.handle('updates', () => ({ current: require('../package.json').version, stage: 'idle' }));
 // Reproduce the ordering seen on Windows. Hold the first acknowledgement
 // until the renderer sends its next action against the committed revision.
@@ -58,14 +119,18 @@ ipcMain.handle('act', async (event, revision, action) => {
   else acknowledge();
   return {};
 });
-ipcMain.handle('setup', () => ({ path: 'Local storage', theme: 'system' }));
+ipcMain.handle('setup', () =>
+  gallery
+    ? { path: 'Local storage', theme: 'dark', installed: true, login: false }
+    : { path: 'Local storage', theme: 'system' },
+);
 ipcMain.handle('backup', (_, task) =>
   task.kind === 'preview'
     ? {
         preview: {
           created: status.items[0].created,
           revision: 0,
-          projects: 4,
+          projects: gallery ? 5 : 4,
           sessions: 5,
           running: ['Studio', 'Research'],
           token: 'example',
@@ -76,6 +141,7 @@ ipcMain.handle('backup', (_, task) =>
 let window;
 app.whenReady().then(() => {
   window = new BrowserWindow({
+    show: !gallery,
     width: 1024,
     height: 710,
     frame: false,

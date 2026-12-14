@@ -25,7 +25,8 @@ export async function bundleApp(platform, arch, out) {
     appVersion: meta.version,
     icon: resolve('build/mark.' + (mac ? 'icns' : 'ico')),
     ignore: [
-      /^\/(clockstitch(\.cmd)?|connector\.cjs|mark\.icns)$/,
+      // Exclude both generations of wrappers when rebuilding in an existing checkout.
+      /^\/((?:clockstitch|tandem)(\.cmd)?|connector\.cjs|mark\.icns)$/,
       mac ? /^\/tray-\d+\.(?:ico|png)$/ : /^\/trayTemplate(?:@2x)?\.png$/,
     ],
     extraResource: [
