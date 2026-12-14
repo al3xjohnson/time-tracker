@@ -17,7 +17,7 @@ Track several projects at once on Windows or Mac. Clockstitch keeps your time en
 
 ### Desktop and accessibility
 
-- Choose System, Light or Dark in Settings. The main window and mini timer share one logo and consistent Start and Stop colors.
+- Choose System, Light or Dark in Settings. The app, mini timer and installers use the Clockstitch dial with 12 hour marks and 48 minute marks. Start and Stop colors match across windows.
 - Restore window position and size, launch hidden at login when enabled, and review running timers after a long lock or sleep.
 - Use clearer keyboard focus, zoom commands, improved contrast and local time formats. The project list adapts to narrow windows.
 - The mini timer loads on first use. When seconds are hidden, the clock refreshes as minute totals change. Windows Setup offers an optional desktop shortcut and remembers when you remove it.
