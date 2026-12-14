@@ -38,7 +38,7 @@ Leave platform protections on. There’s no need to install a certificate.
 - **Two useful totals.** Three projects running from 9 to 10 give one hour elapsed and three project hours.
 - **Offline storage.** Changes go straight to local SQLite. Clockstitch verifies backups and saves a safety copy before a restore or CSV import.
 - **Fast with a long history.** A [packaged Mac benchmark](TESTING.md#measuring-responsiveness) measured 3.7 ms at the 95th percentile from timer click to updated button with 100,000 entries on version 0.3.0. Results depend on the machine.
-- **Optional Grok Bot and MCP access.** Read timer totals without sharing notes. Each request to create a project, change a timer or transfer CSV needs approval. [Connect a client](docs/guide.md#connect-grok-bot).
+- **Optional assistant access.** [Connect one or more assistants](docs/guide.md#connect-an-assistant) and choose what each can do. Allow routine changes, review each request or keep access read-only. [Setup guides](docs/guide.md#connect-an-assistant) include an illustrated [Windows walkthrough](docs/grok-bot-windows.md).
 
 ## Feature tour
 

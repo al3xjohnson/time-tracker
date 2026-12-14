@@ -149,6 +149,21 @@ try {
   await go('Settings');
   await go('Integrations');
   await show('connector');
+  await go('Recent activity');
+  await show('assistant-activity');
+  await load('setup');
+  await go('Settings');
+  await go('Integrations');
+  await go('Set up Work assistant');
+  await show('assistant-setup');
+  for (const scene of ['choose', 'grok', 'skill']) {
+    await load(scene);
+    await go('Settings');
+    await go('Integrations');
+    if (scene === 'choose') await p.getByLabel('Assistant', { exact: true }).selectOption('grok');
+    else await go('Set up Grok Bot');
+    await show('assistant-' + scene);
+  }
   await load('request');
   await p.locator('dialog').waitFor();
   await take('permission');

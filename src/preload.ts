@@ -27,6 +27,6 @@ const api: Bridge = {
   show: (view) => ipcRenderer.send('show', view),
   hide: () => ipcRenderer.send('hide'),
   quit: () => ipcRenderer.send('quit'),
-  copy: (key) => ipcRenderer.invoke('copy', key),
+  copy: (key, client) => ipcRenderer.invoke('copy', key, client),
 };
 contextBridge.exposeInMainWorld('clockstitch', api);

@@ -1,4 +1,5 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { Connections, type Change } from './connections';
 import type { ImportPlan } from './transfers';
 import {
   type Action,
@@ -21,6 +22,7 @@ const initial: Settings = {
 };
 export class Tracker {
   private db: DatabaseSync;
+  readonly connections: Connections;
   private statements = new Map<string, StatementSync>();
   private maxSpan?: { version: unknown; span: number };
   constructor(
@@ -53,6 +55,7 @@ export class Tracker {
       CREATE INDEX IF NOT EXISTS by_project_end ON sessions(projectId,end);
       CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY,value INTEGER NOT NULL);
       `);
+      this.connections = new Connections(this.db);
       if (schemaVersion === 0) this.db.exec('PRAGMA user_version=1');
     } catch (e) {
       this.db.close();
@@ -150,7 +153,9 @@ export class Tracker {
     // Rebuild rows under our own schema. Never install schema, triggers or access grants from a backup.
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      this.db.exec('DELETE FROM sessions; DELETE FROM projects; DELETE FROM preferences;');
+      this.db.exec(
+        'DELETE FROM sessions; DELETE FROM projects; DELETE FROM preferences; DELETE FROM clients; DELETE FROM activity; DELETE FROM time_requests;',
+      );
       const project = this.db.prepare(
         'INSERT INTO projects(id,name,color,icon,pinned,archived) VALUES(?,?,?,?,?,?)',
       );
@@ -175,7 +180,17 @@ export class Tracker {
     this.commit(input);
     return this.snapshot();
   }
-  commit(input: Action): Entry[] | undefined {
+  entry(id: number) {
+    return this.stmt('SELECT * FROM sessions WHERE id=?').get(id) as Entry | undefined;
+  }
+  entriesBetween(from: number, until: number) {
+    return this.stmt('SELECT * FROM sessions WHERE start<? AND (end IS NULL OR end>?)').all(
+      until,
+      from,
+    ) as Entry[];
+  }
+  commit(input: Action, change?: Change): Entry[] | undefined {
+    let projectId: number | undefined, entry: Entry | undefined;
     const a = schema.parse(input),
       t = this.clock();
     const changed: Entry[] = [];
@@ -228,7 +243,8 @@ export class Tracker {
             a.icon,
             +a.pinned,
           );
-          if (a.start) start(Number(row.lastInsertRowid), a.mode);
+          projectId = Number(row.lastInsertRowid);
+          if (a.start) start(projectId, a.mode);
           break;
         }
         case 'update':
@@ -260,6 +276,7 @@ export class Tracker {
           end();
           break;
         case 'delete': {
+          if (change) entry = this.entry(a.id);
           if (!run('DELETE FROM sessions WHERE id=? AND end IS NOT NULL', a.id).changes)
             throw Error('Stop the timer before deleting this time entry.');
           break;
@@ -299,27 +316,38 @@ export class Tracker {
             )
           )
             throw Error('This project already has a time entry during that time.');
-          if (a.id)
-            run(
-              'UPDATE sessions SET projectId=?,start=?,end=?,note=? WHERE id=?',
-              a.projectId,
-              a.start,
-              finish,
-              a.note,
-              a.id,
-            );
-          else
-            run(
-              'INSERT INTO sessions(projectId,start,end,note) VALUES(?,?,?,?)',
-              a.projectId,
-              a.start,
-              finish,
-              a.note,
-            );
+          const saved = a.id
+            ? run(
+                'UPDATE sessions SET projectId=?,start=?,end=?,note=? WHERE id=?',
+                a.projectId,
+                a.start,
+                finish,
+                a.note,
+                a.id,
+              )
+            : run(
+                'INSERT INTO sessions(projectId,start,end,note) VALUES(?,?,?,?)',
+                a.projectId,
+                a.start,
+                finish,
+                a.note,
+              );
+          if (change) entry = this.entry(a.id ?? Number(saved.lastInsertRowid));
           if (this.maxSpan && finish !== null)
             this.maxSpan.span = Math.max(this.maxSpan.span, finish - a.start);
           break;
         }
+        case 'connect':
+        case 'disconnect':
+        case 'permission':
+          if (!get("SELECT key FROM preferences WHERE key='connector' AND value=1"))
+            throw Error('Enable local access first.');
+          this.connections.manage(a);
+          break;
+        case 'undoAutomatic':
+          this.connections.undo(a.id, a.overlap);
+          this.maxSpan = undefined;
+          break;
         case 'settings':
           if (
             a.key === 'control' &&
@@ -328,10 +356,16 @@ export class Tracker {
           )
             throw Error('Enable local access first.');
           run('INSERT OR REPLACE INTO preferences(key,value) VALUES(?,?)', a.key, +a.value);
-          if (a.key === 'connector' && !a.value) run("DELETE FROM preferences WHERE key='control'");
+          if (a.key === 'connector' && !a.value)
+            this.db.exec("DELETE FROM preferences WHERE key='control'; DELETE FROM clients;");
           break;
         case 'answer':
           throw Error('There is no active request.');
+      }
+      if (change) {
+        entry ??= changed.at(-1);
+        if (!projectId && !entry) throw Error('Nothing changed.');
+        this.connections.record(change, t, projectId ?? entry!.projectId, entry);
       }
       this.db.exec('COMMIT');
     } catch (e) {

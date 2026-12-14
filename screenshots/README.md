@@ -48,9 +48,19 @@ These 36 captures use the desktop renderer with example projects and a fixed clo
 
 [![Local backups](backups.png)](backups.png)
 
-### Integrations · Grok Bot & MCP
+### Integrations
 
-[![Integrations · Grok Bot & MCP](connector.png)](connector.png)
+[![Choose an assistant](assistant-choose.png)](assistant-choose.png)
+
+[![Connect Grok Bot](assistant-grok.png)](assistant-grok.png)
+
+[![Save a private skill](assistant-skill.png)](assistant-skill.png)
+
+[![Copy setup instructions](assistant-setup.png)](assistant-setup.png)
+
+[![Manage assistants](connector.png)](connector.png)
+
+[![Review assistant activity](assistant-activity.png)](assistant-activity.png)
 
 ## Mini tracker
 
