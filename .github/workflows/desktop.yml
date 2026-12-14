@@ -43,10 +43,14 @@ jobs:
         run: |
           version=1.7.12
           archive="actionlint_${version}_linux_amd64.tar.gz"
-          curl -fsSL --retry 3 --retry-all-errors "https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}" -o "/tmp/${archive}"
+          curl -fsSL --retry 3 --retry-all-errors \
+            --user-agent 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36' \
+            "https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}" -o "/tmp/${archive}"
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/${archive}" | sha256sum -c -
           tar -xzf "/tmp/${archive}" -C /tmp actionlint
           /tmp/actionlint
+      - name: Check workflows with zizmor
+        run: bash scripts/security-scan.sh zizmor
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24.6.0'
@@ -66,13 +70,18 @@ jobs:
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100" |
             node scripts/installer-plan.mjs >> "$GITHUB_OUTPUT"
-      - run: npm ci --ignore-scripts
+      - name: Scan dependencies with OSV
+        if: inputs.release_tree != '' || steps.version.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
+        run: bash scripts/security-scan.sh osv
+      - run: npm ci --ignore-scripts --include=dev
+      - name: Verify npm signatures
+        run: npm audit signatures --include=dev
       - run: npm run lint
       - run: npm run format:check
       - run: npm run check
       - name: Test direct upgrades
         run: npm run test:upgrades
-      - run: npm audit --audit-level=high
+      - run: npm audit --include=dev --audit-level=high
       - name: Check UTC, midnight DST and half-hour clock changes
         run: |
           for zone in UTC America/Santiago America/Havana Atlantic/Azores Australia/Lord_Howe; do
@@ -107,7 +116,9 @@ jobs:
           RELEASE_BUMP: ${{ inputs.bump }}
           RELEASE_TREE: ${{ inputs.release_tree }}
         run: node scripts/stage-release.mjs
-      - run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts --include=dev
+      - name: Verify npm signatures
+        run: npm audit signatures --include=dev
       - name: Resolve Electron version
         id: electron
         shell: bash
@@ -162,7 +173,9 @@ jobs:
           RELEASE_BUMP: ${{ inputs.bump }}
           RELEASE_TREE: ${{ inputs.release_tree }}
         run: node scripts/stage-release.mjs
-      - run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts --include=dev
+      - name: Verify npm signatures
+        run: npm audit signatures --include=dev
       - run: npm run test:coverage
       - name: Resolve Electron version
         id: electron
@@ -247,7 +260,9 @@ jobs:
         with:
           name: setup
           path: release
-      - run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts --include=dev
+      - name: Verify npm signatures
+        run: npm audit signatures --include=dev
       - run: npm run test:coverage
       - name: Run Setup, check shortcuts, replace, uninstall and reinstall
         id: install
@@ -319,7 +334,9 @@ jobs:
         with:
           name: disk-image
           path: release
-      - run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts --include=dev
+      - name: Verify npm signatures
+        run: npm audit signatures --include=dev
       - name: Run unit tests on Intel Mac
         if: matrix.os != 'macos-15'
         run: npm run test:coverage

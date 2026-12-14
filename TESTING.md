@@ -106,6 +106,17 @@ Fetch all release tags with `git fetch origin --tags`, then run `npm run test:up
 
 Add new schema changes at the end of `src/migrations.ts`. Keep each step synchronous and inside the runner's transaction. Preserve earlier steps and teach the backup reader how to handle any new portable format. Add regression tests for the old and new shapes. The unit suite also exercises denied backup writes, failed validation, interruption between steps, rollback, restart and rejection of newer schemas.
 
+## Security checks
+
+After `npm ci --ignore-scripts --include=dev`, run `npm audit signatures --include=dev` to check registry signatures and available provenance attestations. CI checks each runner's installation before using the packages. Keep development dependencies in scope because the desktop build bundles packages from that group.
+
+On Linux x64 or Apple silicon, run the [pinned scanners](scripts/security-scan.sh) from the repository root. The script checks each download against its SHA-256 digest before running it. When updating a scanner, review its release and refresh both platform hashes.
+
+- `bash scripts/security-scan.sh zizmor` checks workflows and Dependabot configuration offline after download. Medium and high findings in the auditor profile fail the desktop quality job.
+- `bash scripts/security-scan.sh osv` checks `package-lock.json` and `scripts/installers/requirements.txt` against OSV. The [OSV workflow](.github/workflows/osv.yml) runs nightly at 08:37 UTC, on demand and on PRs changing those files, the scanner or its workflow. Review the job log for affected versions and rerun after updating the dependency.
+
+Dependabot security updates are enabled in repository settings. The seven-day cooldown in [dependabot.yml](.github/dependabot.yml) applies to routine version updates. Follow the [maintainer review process](CONTRIBUTING.md#commit-attribution) for both kinds of PR.
+
 ## CI and native installation
 
 [Clockstitch desktop](.github/workflows/desktop.yml) runs quality checks, direct upgrade tests, unit tests across time zones and Windows and Mac screenshot comparisons on pull requests, pushes to `main` and manual runs. A new push cancels an older run on the same PR or on `main`. Manual runs are separate.

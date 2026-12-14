@@ -6,6 +6,7 @@ import {
   isNewVersion,
   nextVersion,
   requireAttestationJob,
+  requireSecurityChecks,
 } from '../scripts/release-policy.mjs';
 
 test('only the completed desktop push for the tested main commit can publish', () => {
@@ -87,4 +88,24 @@ test('require successful attestation for the reusable desktop workflow', () => {
   for (const conclusion of ['skipped', 'failure', 'cancelled', null])
     assert.throws(() => requireAttestationJob([{ ...attestation, conclusion }], true));
   assert.throws(() => requireAttestationJob([{ ...attestation, name: 'other / attest' }], true));
+});
+
+test('publishing requires every security check to pass in the matching quality job', () => {
+  const steps = ['Check workflows with zizmor', 'Scan dependencies with OSV', 'Verify npm signatures'].map(
+    (name) => ({ name, conclusion: 'success' }),
+  );
+  for (const hosted of [true, false]) {
+    const job = { name: hosted ? 'desktop / quality' : 'quality', conclusion: 'success', steps };
+    requireSecurityChecks([job], hosted);
+    assert.throws(() => requireSecurityChecks([job], !hosted), /security check/);
+    assert.throws(() => requireSecurityChecks([{ ...job, conclusion: 'failure' }], hosted), /security check/);
+    for (const step of steps) {
+      const others = steps.filter((item) => item !== step);
+      assert.throws(() => requireSecurityChecks([{ ...job, steps: others }], hosted), /security check/);
+      for (const conclusion of ['skipped', 'cancelled', 'failure', null]) {
+        const partial = { ...job, steps: [...others, { ...step, conclusion }] };
+        assert.throws(() => requireSecurityChecks([partial], hosted), /security check/);
+      }
+    }
+  }
 });
