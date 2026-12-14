@@ -76,12 +76,14 @@ test(
     const connection = randomBytes(32).toString('hex');
     saveProfile(dir, connection);
     const profile = profileId(connection);
-    const status = () => cli('--profile', profile, 'status');
+    // Check missing and malformed descriptors without relaunching Node.
+    const status = () => request(dir, { op: 'status' }, undefined, connection);
     await assert.rejects(status(), /Open Clockstitch/);
     writeFileSync(descriptor, JSON.stringify({ address: 'invalid', token }));
     await assert.rejects(status(), /Open Clockstitch/);
     writeFileSync(descriptor, JSON.stringify({ address, token }));
-    await assert.rejects(status(), /Open Clockstitch/);
+    const cliStatus = () => cli('--profile', profile, 'status');
+    await assert.rejects(cliStatus(), /Open Clockstitch/);
     server.listen(address);
     await once(server, 'listening');
     const connections = t.mock.fn();
@@ -91,7 +93,7 @@ test(
       request(dir, { op: 'projects' }, AbortSignal.abort(), connection),
       /closed the connection/,
     );
-    assert.deepEqual(JSON.parse((await status()).stdout), { running: [] });
+    assert.deepEqual(JSON.parse((await cliStatus()).stdout), { running: [] });
     assert.equal(connections.mock.callCount(), 1);
     assert.deepEqual(requests.pop(), {
       token,
