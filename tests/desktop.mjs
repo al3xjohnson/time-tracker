@@ -1,5 +1,6 @@
 import {
   launchElectron,
+  tempHome,
   backgroundTests,
   desktopWindows,
   captureFailure,
@@ -16,7 +17,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import assert from 'node:assert/strict';
 
-const home = await mkdtemp(join(tmpdir(), 'clockstitch-desktop-'));
+const home = await tempHome();
 const drive = await mkdtemp(join(tmpdir(), 'clockstitch-drive-'));
 const env = { ...process.env, CLOCKSTITCH_DATA_DIR: home, CLOCKSTITCH_NO_UPDATE_CHECK: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
