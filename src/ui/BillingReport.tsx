@@ -8,8 +8,10 @@ import { api, clock, dateLabel, duration, span, style, Tile, type UI } from './s
 import { usage, budgetTime } from '../budget';
 import { minute } from '../duration';
 import { MeterBar, money, moneyList, useReport, periodName } from './Billing';
+import { WeekChart } from './WeekChart';
 import {
   type ChartOptions,
+  type ChartSelection,
   CurrencyPicker,
   HourBars,
   HoursKey,
@@ -136,12 +138,14 @@ function ProjectLine({
   maxHours,
   showMoney,
   decide,
+  openDay,
 }: {
   ui: UI;
   item: ReportRow;
   maxHours: number;
   showMoney: boolean;
   decide: Decide;
+  openDay: (day: number) => void;
 }) {
   const { project: p, extra } = item;
   const hidden = !showMoney;
@@ -226,13 +230,7 @@ function ProjectLine({
             <summary>Daily breakdown</summary>
             {item.days.map((d) => (
               <div key={d.day} className="spread">
-                <button
-                  className="tlink"
-                  onClick={() => {
-                    ui.setDate(d.day);
-                    ui.setPeriod('day');
-                  }}
-                >
+                <button className="tlink" onClick={() => openDay(d.day)}>
                   {dateLabel(d.day, true)}
                 </button>
                 <small>
@@ -292,10 +290,11 @@ export function ReportExport({ ui }: { ui: UI }) {
   );
 }
 
-export function BillingReportView({ ui }: { ui: UI }) {
+export function BillingReportView({ ui, openDay }: { ui: UI; openDay: (day: number) => void }) {
   const { report, failed, retry } = useReport(ui, ui.period);
   const container = useRef<HTMLDivElement>(null);
   const [charts, setCharts] = useState<ChartOptions>({});
+  const [weekly, setWeekly] = useState<ChartSelection>({});
   const [sort, setSort] = useState<{ metric: Metric; descending: boolean; currency?: string }>({
     metric: 'tracked',
     descending: true,
@@ -436,6 +435,17 @@ export function BillingReportView({ ui }: { ui: UI }) {
           </div>
         )}
       </div>
+      {ui.period === 'week' && (
+        <WeekChart
+          ui={ui}
+          days={report.week.map((d) =>
+            d.day === dayStart(ui.now) ? { ...d, tracked: d.tracked + extra.total } : d,
+          )}
+          open={openDay}
+          options={weekly}
+          change={(updates) => setWeekly({ ...weekly, ...updates })}
+        />
+      )}
       {monthly && (
         <ReportCharts
           projects={byId}
@@ -545,6 +555,7 @@ export function BillingReportView({ ui }: { ui: UI }) {
           maxHours={maxHours}
           showMoney={showMoney}
           decide={decide}
+          openDay={openDay}
         />
       ))}
       {!projects.length && <div className="blank">No time tracked in this period</div>}

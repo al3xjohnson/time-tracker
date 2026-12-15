@@ -327,6 +327,12 @@ try {
     const week = page.getByTitle('Choose week');
     assert.equal(await week.getAttribute('aria-description'), expected.full);
     assert.equal(await week.textContent(), expected.compact);
+    const chart = page.getByRole('region', { name: 'Compare days' });
+    const bars = chart.locator('.trend-plot button');
+    await bars.first().waitFor();
+    assert.equal(await bars.count(), 7);
+    assert.ok((await bars.first().getAttribute('title')).startsWith(expected.full.split(' – ')[0]));
+    assert.equal(await chart.getByRole('group', { name: 'Weekly metric' }).count(), 0);
   };
   await page.getByTitle('Choose week').click();
   await page.getByLabel('Jump to month').fill('2024-12');
@@ -349,6 +355,19 @@ try {
   await click('This week');
   await page.locator('.reporthead').waitFor();
   assert.ok(await page.getByTitle('Next week').isDisabled());
+  const weekBars = page.locator('.week-chart .trend-plot button');
+  const todayBar = weekBars.and(page.locator('[aria-current=date]'));
+  await todayBar.waitFor();
+  assert.ok(
+    await weekBars.evaluateAll((nodes) => {
+      const index = nodes.findIndex((node) => node.hasAttribute('aria-current'));
+      return nodes.every((node, i) => node.disabled === i > index);
+    }),
+  );
+  await todayBar.click();
+  await page.getByRole('button', { name: 'Day', exact: true, pressed: true }).waitFor();
+  assert.equal(await page.locator('.week-chart').count(), 0);
+  await click('Week');
   await click('Settings');
   const sunday = (checked) => page.getByRole('switch', { name: 'Start weeks on Sunday', checked });
   await sunday(false).click();

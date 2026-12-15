@@ -91,6 +91,39 @@ export function CurrencyPicker({
   );
 }
 
+export function chartScale(max: number, currency: string | undefined, intervals: number) {
+  const unit = currency
+    ? 10 ** currencyDigits(currency)
+    : !max || max >= hour
+      ? hour
+      : max >= minute
+        ? minute
+        : 1000;
+  // Equal intervals, rounded up so the labels stay short.
+  const target = max / unit / intervals || 1;
+  const minimum = currency ? 1 / unit : unit === hour ? 0.5 : 1;
+  const magnitude = Math.max(minimum, 10 ** Math.floor(Math.log10(target)) / 2);
+  const step = Math.ceil(target / magnitude) * magnitude;
+  const top = intervals * step * unit;
+  const currencyOptions = currency
+    ? ({ style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: 0 } as const)
+    : {};
+  const compact = new Intl.NumberFormat(undefined, {
+    ...currencyOptions,
+    notation: 'compact',
+    maximumFractionDigits: currency && step < 1 ? currencyDigits(currency) : 1,
+  });
+  // The axis and legend already identify currencies such as CHF. Keep point labels short.
+  const pointLabel = new Intl.NumberFormat(undefined, {
+    ...(currency && compact.format(0).includes(currency) ? {} : currencyOptions),
+    notation: max / unit >= 10000 ? 'compact' : 'standard',
+    maximumFractionDigits: max / unit < 10 ? 2 : max / unit >= 10000 ? 1 : 0,
+  });
+  const axis = (n: number) =>
+    compact.format(n) + (currency ? '' : unit === hour ? 'h' : unit === minute ? 'm' : 's');
+  return { unit, step, top, pointLabel, axis };
+}
+
 function TrendPlot({
   trend,
   selected,
@@ -107,28 +140,7 @@ function TrendPlot({
   const id = useId();
   const values = trend.map((t) => (currency ? (t.earnings[currency] ?? 0) : Math.max(t.tracked, t.billable)));
   const max = Math.max(...values);
-  const inMinutes = max > 0 && max < hour;
-  const unit = currency ? 10 ** currencyDigits(currency) : inMinutes ? minute : hour;
-  // Three equal intervals, rounded up so the labels stay short.
-  const target = Math.max(1, max / unit / 3);
-  const magnitude = 10 ** Math.floor(Math.log10(target));
-  const step = Math.ceil(target / magnitude) * magnitude;
-  const top = 3 * step * unit;
-  const currencyOptions = currency
-    ? ({ style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: 0 } as const)
-    : {};
-  const compact = new Intl.NumberFormat(undefined, {
-    ...currencyOptions,
-    notation: 'compact',
-    maximumFractionDigits: 1,
-  });
-  // The axis and legend already identify currencies such as CHF. Keep point labels short.
-  const pointLabel = new Intl.NumberFormat(undefined, {
-    ...(currency && compact.format(0).includes(currency) ? {} : currencyOptions),
-    notation: max / unit >= 10000 ? 'compact' : 'standard',
-    maximumFractionDigits: max / unit < 10 ? 2 : max / unit >= 10000 ? 1 : 0,
-  });
-  const axis = (n: number) => compact.format(n) + (currency ? '' : inMinutes ? 'm' : 'h');
+  const { unit, step, top, pointLabel, axis } = chartScale(max, currency, 3);
   const path = values
     .map((v, i) => (i ? 'L' : 'M') + (50 + i * 100) + ' ' + (180 - (180 * v) / top))
     .join(' ');
@@ -290,7 +302,11 @@ function ProjectRanking({
   );
 }
 
-const metrics = { tracked: 'Tracked hours', billable: 'Billable hours', earnings: 'Estimated earnings' };
+export const metrics = {
+  tracked: 'Tracked hours',
+  billable: 'Billable hours',
+  earnings: 'Estimated earnings',
+};
 function budgetStatus(row: ReportRow, now: number) {
   if (!row.meter) return <small>No budget</small>;
   const { remaining } = usage(row.meter, now);
@@ -421,11 +437,60 @@ function ProjectMix({
   );
 }
 
-export type ChartOptions = {
+export type ChartSelection = { metric?: Metric; currency?: string };
+
+export function ChartControls({
+  label,
+  combined = false,
+  codes,
+  currency,
+  active,
+  change,
+}: {
+  label: string;
+  combined?: boolean;
+  codes: string[];
+  currency: string;
+  active: Metric;
+  change: (updates: ChartSelection) => void;
+}) {
+  const measures: [Metric, string][] = combined
+    ? [['tracked', 'Hours']]
+    : [
+        ['tracked', 'Tracked'],
+        ['billable', 'Billable'],
+      ];
+  if (codes.length) measures.push(['earnings', 'Earnings']);
+  if (measures.length < 2) return null;
+  return (
+    <div className="row chart-controls">
+      {active === 'earnings' && (
+        <CurrencyPicker
+          codes={codes}
+          selected={currency}
+          label="Chart currency"
+          change={(currency) => change({ currency })}
+        />
+      )}
+      <div className="seg" role="group" aria-label={label}>
+        {measures.map(([key, name]) => (
+          <button
+            key={key}
+            aria-pressed={active === key}
+            className={active === key ? 'picked' : ''}
+            onClick={() => change({ metric: key })}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export type ChartOptions = ChartSelection & {
   view?: View;
   hours?: boolean;
-  metric?: Metric;
-  currency?: string;
   budget?: number;
 };
 
@@ -467,17 +532,6 @@ export function ReportCharts({
     ['mix', 'Project mix', ChartPie],
     ['pace', 'Budget pace', Gauge],
   ] as const;
-  const measures =
-    view === 'trend'
-      ? ([
-          ['tracked', 'Hours'],
-          ['earnings', 'Earnings'],
-        ] as const)
-      : ([
-          ['tracked', 'Tracked'],
-          ['billable', 'Billable'],
-          ['earnings', 'Earnings'],
-        ] as const);
   return (
     <div className="report-charts">
       <div className="chart-navigation">
@@ -490,38 +544,16 @@ export function ReportCharts({
           ))}
         </div>
         {view !== 'pace' && (
-          <div className="row chart-controls">
-            {earnings && (
-              <CurrencyPicker
-                codes={codes}
-                selected={currency}
-                label="Chart currency"
-                change={(currency) => change({ currency })}
-              />
-            )}
-            {(view === 'mix' || codes.length > 0) && (
-              <div
-                className="seg"
-                role="group"
-                aria-label={view === 'trend' ? 'Trend metric' : 'Project share by'}
-              >
-                {measures.map(([key, label]) =>
-                  key !== 'earnings' || codes.length ? (
-                    <button
-                      key={key}
-                      aria-pressed={active === key}
-                      className={active === key ? 'picked' : ''}
-                      onClick={() =>
-                        change(view === 'trend' ? { hours: key !== 'earnings' } : { metric: key })
-                      }
-                    >
-                      {label}
-                    </button>
-                  ) : null,
-                )}
-              </div>
-            )}
-          </div>
+          <ChartControls
+            label={view === 'trend' ? 'Trend metric' : 'Project share by'}
+            combined={view === 'trend'}
+            codes={codes}
+            currency={currency}
+            active={active}
+            change={(update) =>
+              change(view === 'trend' && update.metric ? { hours: update.metric !== 'earnings' } : update)
+            }
+          />
         )}
       </div>
       {view === 'trend' ? (

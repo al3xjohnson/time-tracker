@@ -138,7 +138,8 @@
       padding: 0;
     }
   }
-  .billing-report {
+  .billing-report,
+  .week-chart {
     container: report / inline-size;
     --tracked: light-dark(#555ae0, #a4adff);
     --billable: light-dark(#078974, #49d5b0);
@@ -839,6 +840,128 @@
         display: -webkit-box;
         -webkit-box-orient: vertical;
         -webkit-line-clamp: 2;
+      }
+    }
+  }
+  .week-chart {
+    --bar: var(--tracked);
+    &.week-billable {
+      --bar: var(--billable);
+    }
+    &.week-earnings {
+      --bar: var(--good);
+    }
+    .week-heading {
+      display: flex;
+      align-items: center;
+      gap: 6px 14px;
+      flex-wrap: wrap;
+      h2 {
+        font-size: 18px;
+      }
+      .chart-controls {
+        flex-wrap: wrap;
+        justify-content: end;
+        margin-block: 0;
+      }
+      .chart-key i {
+        background: var(--bar);
+      }
+    }
+    .week-plot {
+      height: clamp(190px, 22cqi, 246px);
+      margin-block: 5px 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    .trend-plot {
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      background: linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 100% 25%;
+      border-bottom: 1px solid var(--line);
+      .week-bar {
+        width: min(42px, 47%);
+        height: var(--size);
+        background: var(--bar);
+        border-radius: 5px 5px 0 0;
+      }
+      .week-value {
+        position: absolute;
+        bottom: var(--size);
+        padding-block-end: 4px;
+        font-size: 12px;
+        color: var(--ink);
+        > :last-child {
+          display: none;
+        }
+      }
+      button[aria-current] .trend-label {
+        font-weight: 860;
+        color: var(--brand);
+      }
+      button:not(:disabled):is(:hover, :focus-visible) {
+        background: color-mix(in srgb, var(--bar) 7%, transparent);
+        .week-value {
+          font-weight: 850;
+        }
+      }
+    }
+    @container report (505px <= width < 650px) {
+      .trend-plot .week-value {
+        font-size: 11px;
+        > :first-child {
+          display: none;
+        }
+        > :last-child {
+          display: inline;
+        }
+      }
+    }
+    @container report (width < 505px) {
+      .week-heading .chart-controls {
+        width: 100%;
+        justify-content: start;
+      }
+      .trend.week-plot {
+        grid-template-columns: minmax(0, 1fr);
+        height: auto;
+        padding: 0;
+        margin-block: 10px;
+      }
+      .trend-axis {
+        display: none;
+      }
+      .week-plot .trend-plot {
+        grid-template-columns: 1fr;
+        border: 0;
+        background: none;
+        button {
+          display: grid;
+          grid-template-columns: 60px minmax(0, 1fr) 88px;
+          align-items: center;
+          min-height: 29px;
+        }
+        .trend-label,
+        .week-value {
+          position: static;
+          padding: 3px;
+        }
+        .trend-label {
+          text-align: left;
+        }
+        .week-value {
+          text-align: right;
+        }
+        .week-bar {
+          width: var(--size);
+          height: 12px;
+          border-radius: 0 4px 4px 0;
+        }
+      }
+    }
+    @media (forced-colors: active) {
+      .trend-plot .week-bar,
+      .week-heading .chart-key i {
+        forced-color-adjust: none;
+        background: Highlight;
       }
     }
   }

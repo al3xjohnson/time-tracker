@@ -54,6 +54,8 @@ For example, 19 hours plus three six-minute calls gives 19h 18m tracked. Roundin
 
 Choose **Day**, **Week** or **Month** in **Reports**, then pick a date. When a project has billing or a budget, Reports opens on **Month** by default. Under **Hours compared**, select **Tracked**, **Billable** or **Estimated** to sort projects. Select the same heading again to reverse the order. Open a project row to see its budget period, eligible time and review decisions. In a weekly or monthly report, expand **Daily breakdown** and select a date to see its day report. Open **How totals are calculated** to check how overlap, rounding and budgets affect the totals.
 
+On **Week**, the **By day** chart shows tracked project hours, including overlapping timers. For billable projects, switch to **Billable** to see the effect of rounding, caps and review decisions. Choose **Earnings** when the week has priced work and amounts are visible. Select a day on the chart to compare its projects. Select **Week** to return to the same week.
+
 On **Month**, use the three views to explore the same report.
 
 - **6-month trend** compares estimated earnings or tracked and billable hours. Choose a month on the graph to update the totals and project list. Choose a project in the ranking to open its details.

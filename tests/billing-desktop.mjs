@@ -117,7 +117,7 @@ try {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       for (const node of document.querySelectorAll(
-        'main,dialog[open],.billing-report,.report-toolbar,.report-export,.export-status,.chart-navigation,.chart-views,.trend-panel,.trend,.project-ranking,.share-row,.pace-list,.pace-detail,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
+        'main,dialog[open],.billing-report,.report-toolbar,.report-export,.export-status,.chart-navigation,.chart-views,.trend-panel,.trend,.week-chart,.week-heading,.week-value,.project-ranking,.share-row,.pace-list,.pace-detail,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
       )) {
         if (node.scrollWidth > node.clientWidth + 1)
           throw Error(node.className + ' overflow ' + node.scrollWidth + ' > ' + node.clientWidth);
@@ -941,7 +941,48 @@ try {
     swissRows.map((r) => r['Estimated amount']),
     ['31578.66'],
   );
+  // Pick the week containing the fixture rather than assuming it's this week.
+  await go('Day');
+  await chooseDay.fill(weekDay);
+  await go('Week');
+  const weekChart = p.getByRole('region', { name: 'Compare days' });
+  const bars = weekChart.locator('.trend-plot button');
+  await weekChart.waitFor();
+  assert.equal(await bars.count(), 7);
+  const bar = bars.nth((new Date(base).getDay() + 6) % 7);
+  assert.match(await bar.getAttribute('title'), /tracked/);
+  await go('Billable');
+  assert.match(await bar.getAttribute('title'), /billable/);
+  await go('Earnings');
+  await chartCode.selectOption('CHF');
+  assert.match(await bar.getAttribute('title'), /CHF.*31,578\.66/);
+  assert.ok((await bar.locator('.week-bar').boundingBox()).height > 0);
+  await chartCode.selectOption('EUR');
+  assert.match(await bar.getAttribute('title'), /85\.00 EUR/);
+  assert.doesNotMatch(await weekChart.innerText(), /31,578/);
+  await snap('week-small-window');
+  await audit('Weekly earnings');
+  await p.setViewportSize({ width: 404, height: 610 });
+  await snap('week-zoomed');
+  await audit('Zoomed weekly earnings');
+  assert.ok((await bars.nth(1).boundingBox()).y > (await bars.first().boundingBox()).y);
+  await bar.press('Enter');
+  await p.locator('.billing-totals').waitFor();
+  assert.equal(await chooseDay.inputValue(), weekDay);
+  assert.ok(
+    await p
+      .getByRole('button', { name: 'Day', exact: true, pressed: true })
+      .evaluate((el) => el === document.activeElement),
+  );
+  assert.match(await p.locator('.stat.earnings').innerText(), /85\.00 EUR/);
+  assert.equal(await weekChart.count(), 0);
+  assert.ok(await p.locator('.billing-project .hour-bars').first().isVisible());
+  await go('Week');
+  await weekChart.waitFor();
+  assert.equal(await chartCode.inputValue(), 'EUR');
+  await go('Month');
   await p.setViewportSize({ width: 1056, height: 754 });
+  await selectedMonth.waitFor();
   assert.equal(await chartCode.inputValue(), 'CHF');
   await chartCode.selectOption('EUR');
   assert.match(await selectedMonth.getAttribute('title'), /85\.00 EUR/);
@@ -1038,6 +1079,12 @@ try {
     await go(period);
     await p.locator('.billing-totals').waitFor();
     await p.getByRole('button', { name: 'Export hours CSV' }).waitFor();
+    if (period === 'Week') {
+      assert.equal(await chartCode.count(), 0);
+      assert.equal(await weekChart.getByRole('button', { name: 'Earnings' }).count(), 0);
+      await weekChart.getByRole('button', { name: 'Tracked', pressed: true }).waitFor();
+      await go('Billable');
+    }
     await noAmounts();
   }
   await go('Show amounts');

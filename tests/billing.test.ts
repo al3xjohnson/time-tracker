@@ -121,6 +121,80 @@ test('project days, individual calls, manual exceptions and weekly rollup', () =
   assert.deepEqual(week.totals.earnings, { USD: 17500 });
 });
 
+test('weekly bars agree with daily reports across midnight, overrides, holds, caps and local week starts', () => {
+  const tomorrow = addDays(day, 1);
+  const stamped = tomorrow + 4 * hour;
+  const data = fixture(
+    [
+      entry(tomorrow - 5 * minute, 10),
+      entry(tomorrow + hour, 31, 2),
+      entry(day, 5, 3, 2),
+      entry(day + hour, 6, 4, 2),
+      { ...entry(day + 2 * hour, 15, 5, 2), billableMinutes: 0 },
+      { ...entry(stamped - 4 * minute, 1, 6, 2), end: null },
+    ],
+    { budget: { ...allowance, minutes: 45, overage: 'cap' } },
+  );
+  data.projects.push(project(2));
+  data.billing!.policies.push(
+    policy(
+      {
+        ...terms,
+        currency: 'EUR',
+        rounding: { ...rule, scope: 'day' },
+        budget: { ...allowance, minutes: 15 },
+      },
+      2,
+    ),
+  );
+  for (const sunday of [false, true]) {
+    data.settings.sundayStart = sunday;
+    const { week, totals } = report(data, { day, period: 'week' }, stamped);
+    assert.equal(week.length, 7);
+    assert.equal(week[0].day, sunday ? earlier : day);
+    assert.deepEqual(week[Number(sunday)], {
+      day,
+      tracked: 31 * minute,
+      billable: hour,
+      earnings: { USD: 5000, EUR: 2500 },
+    });
+    assert.deepEqual(week[Number(sunday) + 1], {
+      day: tomorrow,
+      tracked: 40 * minute,
+      billable: 15 * minute,
+      earnings: { USD: 2500 },
+    });
+    assert.deepEqual(totals.earnings, { USD: 7500, EUR: 2500 });
+    assert.equal(totals.pending, 15 * minute);
+    assert.equal(totals.capped, 45 * minute);
+    for (const [index, point] of week.entries()) {
+      assert.equal(point.day, addDays(week[0].day, index));
+      const { tracked, billable, earnings } = report(data, { day: point.day, period: 'day' }, stamped).totals;
+      assert.deepEqual(point, { day: point.day, tracked, billable, earnings });
+    }
+  }
+  assert.deepEqual(report(data, month, stamped).week, []);
+});
+
+test('a weekly bar spans the full local day even through daylight saving changes', () => {
+  for (const sunday of [
+    new Date(2026, 2, 8),
+    new Date(2026, 3, 5),
+    new Date(2026, 9, 4),
+    new Date(2026, 10, 1),
+  ]) {
+    const start = dayStart(sunday.getTime());
+    const end = addDays(start, 1);
+    const data = fixture([{ ...entry(start, 1), end }], { budget: null, rounding: exact });
+    data.settings.sundayStart = true;
+    const { week } = report(data, { day: start, period: 'week' }, end);
+    assert.equal(week[0].day, start);
+    assert.equal(week[0].tracked, end - start);
+    assert.equal(week[1].day, end);
+    assert.equal(week[1].tracked, 0);
+  }
+});
+
 test('four concurrent projects reconcile to 65h 07m tracked, 60h 30m billable and USD 6,975', () => {
   const data = fixture(
     [entry(earlier, 1032), entry(earlier, 1960, 2, 2), entry(earlier, 555, 3, 3), entry(day, 360, 4, 4)],

@@ -21,6 +21,7 @@ function blank() {
   };
 }
 export type Totals = ReturnType<typeof blank>;
+type ChartTotals = Pick<Totals, 'tracked' | 'billable' | 'earnings'>;
 export type ProjectSummary = Totals & {
   projectId: number;
   rates: { rate: number | null; currency: string }[];
@@ -40,16 +41,21 @@ export type BillingReport = {
   elapsed: number;
   totals: Totals;
   projects: ProjectSummary[];
-  trend: { month: number; earnings: Money; tracked: number; billable: number }[];
+  trend: (ChartTotals & { month: number })[];
+  week: (ChartTotals & { day: number })[];
   budgets: BudgetPace[];
   projection?: Money;
   missingFutureRate?: boolean;
   entries: Record<number, Charge>;
 };
-function add(t: Totals, r: Charge) {
+function addChartTotals(t: ChartTotals, r: Charge) {
   t.tracked += r.tracked;
-  if (r.method === 'running') t.running += r.tracked;
   t.billable += billableHoursMs(r);
+  if (r.amount !== null) credit(t.earnings, r.currency, r.amount);
+}
+function add(t: Totals, r: Charge) {
+  addChartTotals(t, r);
+  if (r.method === 'running') t.running += r.tracked;
   t.eligible += r.eligible;
   if (r.status === 'capped') t.capped += r.over;
   if (r.status === 'exclude') t.excluded += r.over;
@@ -61,7 +67,6 @@ function add(t: Totals, r: Charge) {
     }
   }
   if (r.amount === null) t.unpriced += r.eligible;
-  else credit(t.earnings, r.currency, r.amount);
 }
 
 // Through today, use actual completed work. For the remaining calendar
@@ -129,6 +134,17 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
   const { counts, elapsed } = summary(data.entries, from, until, now);
   const totals = blank();
   const byProject = new Map<number, ProjectSummary>();
+  // Use local midnights, including days with no entries and 23/25-hour days.
+  const week =
+    query.period === 'week'
+      ? Array.from({ length: 7 }, (_, i) => ({
+          day: addDays(from, i),
+          tracked: 0,
+          billable: 0,
+          earnings: {} as Money,
+        }))
+      : [];
+  const byDay = new Map(week.map((d) => [d.day, d]));
   const trend =
     query.period === 'month'
       ? Array.from({ length: 6 }, (_, i) => ({
@@ -141,12 +157,8 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
   const entries: Record<number, Charge> = {};
   const asOf = Math.max(from, Math.min(until - 1, now));
   for (const r of rows) {
-    if (trend.length && r.day >= trend[0].month) {
-      const month = trend.findLast((t) => t.month <= r.day)!;
-      month.tracked += r.tracked;
-      month.billable += billableHoursMs(r);
-      if (r.amount !== null) credit(month.earnings, r.currency, r.amount);
-    }
+    const point = trend.length ? trend.findLast((t) => t.month <= r.day) : byDay.get(r.day);
+    if (point) addChartTotals(point, r);
     if (r.day < from) continue;
     if (
       query.period === 'day' &&
@@ -210,6 +222,7 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
     totals,
     projects,
     trend,
+    week,
     budgets,
     ...projected,
     entries,
