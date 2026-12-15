@@ -282,19 +282,9 @@ export function BudgetWarning({ p, ui }: { p: Project; ui: UI }) {
               : 'You’re ' + budgetTime(-remaining) + ' over budget.'
             : 'You’ve reached the budget.'}
       </span>
-      <div className="row">
-        <button className="ghost" onClick={() => dismiss(id)}>
-          Keep running
-        </button>
-        <button
-          className="outline"
-          onClick={() => {
-            if (live(ui.state, p)?.id === active.id) void ui.act({ kind: 'stop', id: p.id });
-          }}
-        >
-          Stop timer
-        </button>
-      </div>
+      <button className="ghost" onClick={() => dismiss(id)}>
+        Keep running
+      </button>
     </div>
   );
 }
@@ -333,7 +323,11 @@ export function EntryCharge({
 }) {
   if (daily) {
     const { charge, primary, name, detailId, open, toggle } = daily;
-    const label = !primary ? 'Included' : charge.groupSize === 1 ? 'By day' : charge.groupSize + ' entries';
+    const label = !primary
+      ? 'Included in daily total'
+      : charge.groupSize === 1
+        ? 'By day'
+        : charge.groupSize + ' entries';
     return (
       <button
         type="button"
@@ -459,7 +453,7 @@ export function BillableField({
     amount >= 0 &&
     amount <= 60_000_000 * minute;
   return (
-    <div className="entry-billing stack">
+    <div className={manual ? 'entry-billing stack manual' : 'entry-billing stack'}>
       <div className="spread">
         <strong>Billable time</strong>
         {manual ? (

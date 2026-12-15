@@ -141,14 +141,17 @@ try {
   await go('Reports');
   await go('Day');
   await p.getByLabel('Choose day', { exact: true }).fill(day);
-  await p.locator('.reporthead').filter({ hasText: '02:05:00' }).waitFor();
+  await p.locator('.reporthead').filter({ hasText: '2h 05m' }).waitFor();
+  assert.equal(await p.locator('.reporthead .stat').count(), 1);
+  const note = '1h 45m elapsed · 20 min added by overlapping timers';
+  assert.equal(await p.locator('.overlap-note').innerText(), note);
   await checkTime('daily');
   assert.equal(await p.locator('details.time-project[open]').count(), 0);
   const plainRows = p.locator('.time-project > summary');
   await plainRows.filter({ hasText: 'Studio' }).press('Enter');
   const entries = p.locator('.report-entries');
   await entries.waitFor();
-  assert.deepEqual(await entries.locator('.mono').allTextContents(), ['00:15:00', '01:30:00']);
+  assert.deepEqual(await entries.locator('.mono').allTextContents(), ['0h 15m', '1h 30m']);
   assert.deepEqual(await entries.locator('.entry-note').allTextContents(), [
     'Private planning',
     'Private planning',
@@ -156,7 +159,7 @@ try {
   await plainRows.filter({ hasText: 'Research' }).press('Space');
   await p.locator('.time-project[open]').filter({ hasText: 'Research' }).locator('.report-entries').waitFor();
   assert.equal(await p.locator('.time-project[open]').count(), 1);
-  assert.equal(await entries.locator('.mono').innerText(), '00:20:00');
+  assert.equal(await entries.locator('.mono').innerText(), '0h 20m');
   assert.equal(await button('Show chart').count(), 0);
   assert.equal(await button('Hide chart').count(), 0);
   await checkTime('daily-expanded', true);
@@ -171,11 +174,10 @@ try {
   assert.match(await p.locator('.report-day').innerText(), /1h 45m/);
   await checkTime('weekly-hidden', true);
   await go('Month');
-  const calculated = (period = 'Month') =>
-    p
-      .locator('.billing-totals')
-      .filter({ hasText: period === 'Month' ? '2h 05m' : '02:05:00' })
-      .waitFor();
+  const calculated = async () => {
+    await p.locator('.billing-totals').filter({ hasText: '2h 05m' }).waitFor();
+    assert.equal(await p.locator('.overlap-note').innerText(), note);
+  };
   const previousMonth = async () => {
     await go('Month');
     await p.getByLabel('Choose month', { exact: true }).fill(day.slice(0, 7));
@@ -220,6 +222,8 @@ try {
   await previousMonth();
   await button('Review overages').waitFor();
   await checkTime('tracked-budget', true);
+  assert.match(await p.locator('.review-note').innerText(), /45 min awaiting review/);
+  assert.equal(await p.locator('.no-allowance').innerText(), '—');
   assert.equal(await button('Budget pace').count(), 0);
   await p.locator('#overages-1').click();
   await p.locator('.pace-total').filter({ hasText: 'tracked' }).waitFor();
@@ -238,6 +242,8 @@ try {
   await checkTime('tracked-review');
   await button('Mark reviewed').first().click();
   await button('Reopen review').waitFor();
+  assert.match(await p.locator('.review-note').innerText(), /15 min awaiting review/);
+  assert.match(await p.locator('#overages-1 .balance').innerText(), /45 min over/);
   for (const [width, height] of [
     [680, 520],
     [404, 610],
@@ -301,7 +307,7 @@ try {
   await p.getByLabel('Choose day', { exact: true }).fill(day);
   for (const period of ['Day', 'Week', 'Month']) {
     await go(period);
-    await calculated(period);
+    await calculated();
     const file = join(home, 'time-' + period + '.csv');
     await app.evaluate(({ dialog }, file) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
@@ -359,14 +365,20 @@ try {
   await p.locator('#overages-2').click();
   const overnight = entries.locator('li').filter({ hasText: 'Overnight' });
   const quick = entries.locator('li').filter({ hasText: 'Quick check' });
-  assert.match(await overnight.innerText(), /Earlier.*00:05:00/s);
-  assert.match(await quick.innerText(), /00:00:02/);
+  assert.match(await overnight.innerText(), /Earlier.*0h 05m/s);
+  assert.match(await quick.innerText(), /\b2s\b/);
   const [from, to] = (await quick.locator('.entry-range').innerText()).split(' – ');
   assert.ok(to && from !== to);
   await p.getByTitle('Previous day').click();
   await p.locator('#overages-2').click();
-  assert.match(await overnight.innerText(), /Next day.*00:05:00/s);
+  assert.match(await overnight.innerText(), /Next day.*0h 05m/s);
   assert.equal(await quick.count(), 0);
+  await go('Time entries');
+  await p.getByLabel('Choose day', { exact: true }).fill(day);
+  const shortEntry = p.locator('.project.entry').filter({ hasText: 'Quick check' });
+  await shortEntry.waitFor();
+  assert.equal(await shortEntry.locator('.entry-time').innerText(), '2s');
+  assert.equal(await shortEntry.locator('.range').innerText(), from + ' – ' + to);
   assert.deepEqual(errors, []);
   await saveWindowCoverage(app);
   console.log(

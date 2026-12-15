@@ -15,6 +15,9 @@
 
 ### Changed
 
+- See one tracked total in Timers, Timeline and Reports. A note explains any overlapping time. **View today’s report** opens Day directly.
+- Select a slice in **Project mix** to expand that project in the list. The list now shows percentages alongside the hours and budgets.
+- Choose **View history** beside the effective date to browse past, current and scheduled billing or budget settings.
 - When a longer duration would end in the future or overlap another entry on that project, the editor previews an earlier start or offers the longest duration that fits.
 - Choose an assistant and its permissions before enabling access. Older setups without a named connection need fresh instructions from **Settings → Integrations**. (#26)
 - Clockstitch downloads updates in the background. Choose **Restart to update** when you’re ready. Timers keep counting. (#25)

@@ -182,7 +182,9 @@ try {
   await click(await showMini(), 'Stop Studio');
   await mini.getByRole('button', { name: 'Start Studio' }).waitFor();
   await click(mini, 'Open Clockstitch');
-  await go('View report');
+  await go('View today’s report');
+  await p.getByRole('button', { name: 'Day', exact: true, pressed: true }).waitFor();
+  assert.ok(await p.getByTitle('Next day', { exact: true }).isDisabled());
   await audit('Reports');
   await go('Week');
   await p.getByTitle('Choose week').click();

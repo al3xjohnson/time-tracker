@@ -755,21 +755,23 @@
   .blank h2 {
     color: var(--ink);
   }
-  .reporthead {
-    padding: 18px 0 22px;
+  .time-totals {
+    min-width: 0;
+    .row {
+      flex-wrap: wrap;
+    }
   }
-  .reporthead .row {
-    gap: 44px;
+  .overlap-note {
+    display: block;
+    margin-top: 5px;
+    color: var(--dim);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.45;
+    font-size: 12px;
   }
-  .reporthead .stat {
-    flex-direction: column-reverse;
-    gap: 5px;
-  }
-  .reporthead strong {
-    font-size: 32px;
-  }
-  .reporthead small {
-    font-size: 13px;
+  .mono.entry-time {
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
   }
   .note {
     padding: 13px 15px;
@@ -778,9 +780,6 @@
     color: var(--dim);
     font-size: 13px;
     line-height: 1.55;
-  }
-  .reporthead + .note {
-    margin-bottom: 16px;
   }
   .split {
     display: flex;
@@ -1176,13 +1175,9 @@
     width: 1px;
     background: var(--edge);
   }
-  .toc .loc {
-    font-weight: 680;
-    color: var(--dim);
-  }
   .toc .total-label {
     margin-left: auto;
-    margin-right: calc(clamp(16px, 3cqw, 36px) + 11px);
+    margin-right: calc(clamp(16px, 3cqw, 36px) + 91px);
     font-weight: 700;
   }
   .timerow {
@@ -1982,9 +1977,6 @@ select {
   .toast {
     pointer-events: none;
   }
-  .reporthead strong {
-    font-size: 29px;
-  }
   .sr-only {
     position: absolute;
     width: 1px;
@@ -2089,7 +2081,7 @@ select {
       font-size: 19px;
     }
     .toc:not(.timed) .total-label {
-      margin-right: 29px;
+      margin-right: 109px;
     }
     .setting:has(.appearance) {
       flex-wrap: wrap;
@@ -2393,14 +2385,12 @@ select {
     .setting .stack {
       flex-basis: 60%;
     }
-    .reporthead strong {
-      font-size: 21px;
-    }
     .day .gantt {
       --label: 112px;
       --side: 82px;
     }
-    .entry:has(.name) {
+    /* Ledger and project rows define their own narrow columns. */
+    .entry:has(.name):where(:not(.ledger-row, .project-columns)) {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto auto auto;
       gap: 6px 9px;

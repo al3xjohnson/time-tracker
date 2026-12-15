@@ -44,9 +44,7 @@ export function Timers({ ui }: { ui: UI }) {
       </span>
     ) : last && last > start ? (
       'Stopped at ' + clock(last)
-    ) : (
-      'No time today'
-    );
+    ) : undefined;
     const total = data.totals.get(p.id) ?? 0;
     return (
       <Fragment key={p.id}>
@@ -122,7 +120,7 @@ export function Timers({ ui }: { ui: UI }) {
               New project
             </button>
             <div className="loc">
-              Elapsed today <b>{span(data.elapsed)}</b>
+              Tracked today <b>{span(data.total)}</b>
             </div>
           </div>
         </main>
@@ -183,7 +181,7 @@ export function Timers({ ui }: { ui: UI }) {
     <>
       <Heading title={pages.timers[0]} sub={dateLabel(start)}>
         <NewProject ui={ui} />
-        {withBudgets && <AddTime ui={ui} />}
+        <AddTime ui={ui} />
       </Heading>
       {ui.budgets?.failed && (
         <p role="alert">Budget usage is temporarily unavailable. Timers are still tracking.</p>
@@ -198,14 +196,19 @@ export function Timers({ ui }: { ui: UI }) {
         <Running ui={ui} />
         {withBudgets && <small className="budget-heading">Hour budget</small>}
         <small className="total-label">Time today</small>
-        {!withBudgets && <AddTime ui={ui} link />}
       </div>
       {rows}
       <div className="daily">
         <div className="sumbar">
           <Stats data={data} />
-          <button className="tlink" onClick={() => ui.go('reports')}>
-            View report
+          <button
+            className="tlink"
+            onClick={() => {
+              ui.setPeriod('day');
+              ui.go('reports');
+            }}
+          >
+            View today’s report
             <ArrowUpRight />
           </button>
         </div>

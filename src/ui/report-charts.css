@@ -209,6 +209,96 @@
       font-weight: 710;
     }
   }
+  .project-table {
+    min-width: 0;
+    container: report / inline-size;
+  }
+  .report-projects.with-mix {
+    display: grid;
+    grid-template-columns: clamp(174px, 21cqi, 238px) minmax(0, 1fr);
+    gap: clamp(14px, 2cqi, 28px);
+    align-items: start;
+    &:has(.chart-empty) {
+      display: block;
+    }
+    .chart-empty {
+      margin: 12px 0;
+      font-size: 13px;
+      color: var(--dim);
+    }
+  }
+  .billing-report .project-mix {
+    display: grid;
+    justify-items: center;
+    position: sticky;
+    top: 12px;
+    &:has(.share-ring) {
+      padding-top: 32px;
+    }
+    .share-ring {
+      display: grid;
+      place-items: center;
+      justify-self: center;
+      width: min(100%, 245px);
+      aspect-ratio: 1;
+      position: relative;
+      svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        transform: rotate(-90deg);
+      }
+      circle {
+        fill: none;
+        stroke-width: 14;
+      }
+      circle.project {
+        cursor: pointer;
+        stroke: var(--tone);
+      }
+      circle.project:hover {
+        stroke-width: 15.5;
+      }
+    }
+    .share-center {
+      width: 65%;
+      pointer-events: none;
+      grid-template-columns: minmax(0, 1fr);
+      overflow-wrap: anywhere;
+      display: grid;
+      text-align: center;
+      gap: 4px;
+      font-size: 12px;
+      color: var(--dim);
+      font-weight: 680;
+      strong {
+        font: 610 clamp(15px, 1.95cqi, 22px)/1.25 var(--display);
+        letter-spacing: -0.05em;
+        color: var(--ink);
+      }
+    }
+  }
+  @container report (width < 820px) {
+    .report-projects.with-mix {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 5px;
+    }
+    .billing-report .project-mix {
+      position: static;
+      &:has(.share-ring) {
+        padding-top: 6px;
+      }
+      .share-ring {
+        width: 170px;
+      }
+    }
+  }
+  @media (height < 670px) {
+    .billing-report .project-mix .share-ring {
+      max-width: 165px;
+    }
+  }
   .report-charts {
     margin-top: 15px;
     .chart-navigation {
@@ -245,6 +335,19 @@
         }
         &:hover {
           color: var(--brand);
+        }
+      }
+      .graph-style-select {
+        display: none;
+      }
+      @container report (width < 820px) {
+        .graph-style {
+          display: none;
+        }
+        .graph-style-select {
+          display: block;
+          min-height: 32px;
+          width: auto;
         }
       }
       .graph-style button svg {
@@ -296,8 +399,7 @@
       text-align: center;
       padding: 36px 14px;
     }
-    .trend-overview,
-    .project-mix {
+    .trend-overview {
       display: grid;
       gap: clamp(16px, 3cqi, 34px);
       margin: 17px 0 18px;
@@ -305,6 +407,9 @@
     }
     .trend-overview {
       --trend-color: var(--ink);
+      .trend-panel:only-child {
+        grid-column: 1 / -1;
+      }
       grid-template-columns: minmax(0, 1.8fr) minmax(344px, 1fr);
       .compare-trace.tracked {
         stroke: var(--tracked);
@@ -542,8 +647,7 @@
       border-left: 1px solid var(--line);
       min-width: 0;
     }
-    .rank-row,
-    .share-row {
+    .rank-row {
       display: grid;
       width: 100%;
       text-align: left;
@@ -695,101 +799,8 @@
         }
       }
     }
-    .project-mix {
-      grid-template-columns: 32% minmax(0, 1fr);
-      align-items: center;
-    }
-    .share-ring {
-      display: grid;
-      place-items: center;
-      justify-self: center;
-      width: min(100%, 245px);
-      aspect-ratio: 1;
-      position: relative;
-      svg {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 100%;
-        transform: rotate(-90deg);
-      }
-      circle {
-        fill: none;
-        stroke-width: 14;
-      }
-      circle.project {
-        cursor: pointer;
-        stroke: var(--tone);
-      }
-      circle.project:hover {
-        stroke-width: 15.5;
-      }
-    }
-    .share-center {
-      width: 67%;
-      display: grid;
-      text-align: center;
-      gap: 4px;
-      font-size: 12px;
-      color: var(--dim);
-      font-weight: 680;
-      strong {
-        font: 610 clamp(16px, 2.4cqi, 23px)/1.25 var(--display);
-        letter-spacing: -0.05em;
-        color: var(--ink);
-      }
-    }
-    .share-list {
-      min-width: 0;
-      max-height: 320px;
-      overflow: auto;
-      padding-inline: 3px;
-      padding-block: 3px;
-    }
-    .share-row {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(96px, 0.58fr) minmax(90px, 0.6fr) 56px;
-      gap: 12px;
-      align-items: center;
-      min-height: 51px;
-      padding-inline: 10px;
-      > span:first-child {
-        display: flex;
-        gap: 8px;
-        align-items: center;
-        min-width: 0;
-      }
-      > :nth-child(n + 3) {
-        text-align: right;
-      }
-      > span i {
-        background: var(--tone);
-        flex: none;
-        border-radius: 50%;
-        width: 11px;
-        height: 11px;
-      }
-      > span svg {
-        color: var(--brand);
-        width: 15px;
-      }
-      &[aria-pressed='true'] {
-        background: var(--wash);
-      }
-    }
-    .share-head {
-      color: var(--dim);
-      font-weight: 720;
-      font-size: 12px;
-      min-height: 32px;
-      border-bottom: 1px solid var(--line);
-      position: sticky;
-      top: 0;
-      background: var(--paper);
-    }
     @container report (width < 855px) {
-      .trend-overview,
-      .project-mix {
+      .trend-overview {
         gap: 16px;
         margin-block: 12px;
       }
@@ -814,19 +825,6 @@
       }
       .trend {
         height: 214px;
-      }
-      .project-mix {
-        grid-template-columns: 28% minmax(0, 1fr);
-      }
-      .share-row {
-        grid-template-columns: minmax(0, 1fr) 83px 85px 47px;
-        gap: 7px;
-        padding-inline: 5px;
-        font-size: 12px;
-        min-height: 43px;
-      }
-      .share-head {
-        min-height: 30px;
       }
       .chart-views {
         gap: 9px;
@@ -882,17 +880,13 @@
         order: 1;
         flex-basis: 100%;
       }
-      .trend-overview,
-      .project-mix {
+      .trend-overview {
         grid-template-columns: minmax(0, 1fr);
         gap: 12px;
       }
       .project-ranking {
         border: 0;
         padding: 0;
-      }
-      .share-ring {
-        width: 175px;
       }
     }
     @container report (width < 490px) {
@@ -906,19 +900,6 @@
         padding-inline: 1px;
         gap: 2px;
       }
-      .share-row {
-        grid-template-columns: minmax(0, 1fr) 88px 50px;
-        gap: 3px 6px;
-        padding: 7px 4px;
-      }
-      .share-row small {
-        grid-column: 1;
-        grid-row: 2;
-        padding-left: 19px;
-      }
-      .share-head > span:nth-child(2) {
-        display: none;
-      }
     }
     @container report (width < 440px) {
       .chart-navigation {
@@ -929,17 +910,10 @@
           flex: auto;
           padding-inline: 4px;
         }
-        .graph-style button {
-          padding-inline: 6px;
-          gap: 4px;
-        }
         .report-currency + .chart-controls {
           width: auto;
           flex: 1;
         }
-      }
-      .monthly-heading .graph-style svg {
-        display: none;
       }
       .chart-views button {
         font-size: 11.5px;
@@ -957,12 +931,6 @@
       }
       .trend-plot button {
         font-size: 11px;
-      }
-      .share-row .cut {
-        white-space: normal;
-        display: -webkit-box;
-        -webkit-box-orient: vertical;
-        -webkit-line-clamp: 2;
       }
     }
   }
@@ -1224,7 +1192,7 @@
     .billing-report {
       margin-top: 12px;
     }
-    .billing-report .billing-totals {
+    .report-summary .billing-totals {
       padding-block: 11px;
       row-gap: 9px;
       .stat strong:has(span + span) {
@@ -1232,8 +1200,12 @@
         gap: 1px;
       }
     }
+    /* Leave room for the optional second line without clipping the dates. */
+    .billing-report:has(.overlap-note) {
+      --overlap-space: 23px;
+    }
     .billing-report:has(.earnings strong span + span) .trend {
-      height: clamp(142px, 100vh - 360px, 222px);
+      height: clamp(132px, 100vh - 360px - var(--overlap-space, 0px), 222px);
     }
     @container report (width < 555px) {
       .billing-report .trend {
@@ -1254,25 +1226,15 @@
       .chart-navigation.week-heading {
         padding-bottom: 0;
       }
-      .trend-overview,
-      .project-mix {
+      .trend-overview {
         margin: 10px 0 12px;
       }
       .trend {
-        height: clamp(158px, 100vh - 325px, 222px);
+        height: clamp(152px, 100vh - 325px - var(--overlap-space, 0px), 222px);
         padding-block: 24px 32px;
       }
       .project-ranking .rank-row {
         padding-block: 4px;
-      }
-      .share-row {
-        min-height: 37px;
-      }
-      .share-head {
-        min-height: 28px;
-      }
-      .share-ring {
-        max-width: 192px;
       }
     }
   }

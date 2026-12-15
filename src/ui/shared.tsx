@@ -1,5 +1,5 @@
 import { type CSSProperties, type ReactNode, useEffect, useState } from 'react';
-import type { BudgetUpdate } from '../budget';
+import { budgetTime, type BudgetUpdate } from '../budget';
 import type { Period } from '../billing';
 import {
   Layers,
@@ -238,13 +238,10 @@ export function NewProject({ ui }: { ui: UI }) {
     </button>
   );
 }
-export function AddTime({ ui, link = false }: { ui: UI; link?: boolean }) {
+export function AddTime({ ui }: { ui: UI }) {
   if (!ui.state.projects.some((p) => !p.archived)) return null;
   return (
-    <button
-      className={link ? 'loc tlink' : 'primary'}
-      onClick={() => ui.open({ kind: 'add', date: ui.date })}
-    >
+    <button className="primary" onClick={() => ui.open({ kind: 'add', date: ui.date })}>
       <Plus />
       Add time
     </button>
@@ -444,33 +441,46 @@ export function Running({ ui }: { ui: UI }) {
     </div>
   );
 }
+// Short completed entries must stay distinguishable from zero. Timers and
+// editable timestamps still use the precise clock format.
+export function entryTime(ms: number, seconds: boolean) {
+  if (ms < 60_000) return budgetTime(ms);
+  const remainder = Math.floor(ms / 1000) % 60;
+  return span(ms) + (seconds && remainder ? ' ' + remainder + 's' : '');
+}
+
 export function Stats({
-  data,
+  data: { total, elapsed },
   billable,
-  exact = false,
-  seconds = true,
+  report = false,
+  children,
 }: {
-  data: ReturnType<typeof summary>;
+  data: Pick<ReturnType<typeof summary>, 'total' | 'elapsed'>;
   billable?: number;
-  exact?: boolean;
-  seconds?: boolean;
+  report?: boolean;
+  children?: ReactNode;
 }) {
-  const format = exact ? (n: number) => duration(n, seconds) : span;
+  const extra = total - elapsed;
   return (
-    <div className="row">
-      <div className="stat">
-        <strong>{format(data.elapsed)}</strong>
-        <small>Elapsed</small>
-      </div>
-      <div className="stat">
-        <strong>{format(data.total)}</strong>
-        <small>Project hours</small>
-      </div>
-      {billable !== undefined && (
-        <div className="stat timeline-billing">
-          <strong>{format(billable)}</strong>
-          <small>Billable</small>
+    <div className={report ? 'report-summary' : 'time-totals'}>
+      <div className={report ? 'reporthead billing-totals' : 'row'}>
+        <div className="stat">
+          <strong title={duration(total)}>{span(total)}</strong>
+          <small>Tracked hours</small>
         </div>
+        {billable !== undefined && (
+          <div className="stat timeline-billing">
+            <strong>{span(billable)}</strong>
+            <small>Billable hours</small>
+          </div>
+        )}
+        {children}
+      </div>
+      {extra > 0 && (
+        <small className="overlap-note" title={duration(elapsed) + ' elapsed'}>
+          {span(total) !== span(elapsed) && <>{span(elapsed)} elapsed · </>}
+          {budgetTime(extra)} added by overlapping timers
+        </small>
       )}
     </div>
   );

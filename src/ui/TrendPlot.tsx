@@ -3,7 +3,7 @@ import type { ChartPoint } from '../billing-report';
 import { budgetTime } from '../budget';
 import { hour } from '../billing';
 import { money, moneyValue } from './Billing';
-import { duration, span, style } from './shared';
+import { span, style } from './shared';
 import { chartScale, trendPath, type GraphStyle, type Measure, type Series } from '../report-graphs';
 
 export type PlotPoint = ChartPoint & {
@@ -139,7 +139,6 @@ export function TrendPlot({
   points,
   weekly,
   selected,
-  seconds,
   graph,
   metric,
   currency,
@@ -151,7 +150,6 @@ export function TrendPlot({
   points: PlotPoint[];
   weekly: boolean;
   selected: number;
-  seconds: boolean;
   graph: GraphStyle;
   metric: Measure;
   currency?: string;
@@ -238,13 +236,7 @@ export function TrendPlot({
               ? 'No priced work in ' + currency
               : currency
                 ? money(value, currency) + ' estimated'
-                : (weekly
-                    ? metric === 'tracked'
-                      ? duration(value, seconds)
-                      : budgetTime(value)
-                    : span(value)) +
-                  ' ' +
-                  metric;
+                : span(value) + ' ' + metric;
           const hint = p.description + (disabled ? '' : ' · ' + detail);
           const empty = value === undefined;
           const exact = empty
@@ -261,7 +253,7 @@ export function TrendPlot({
                 ? exact
                 : pointLabel.format(value / unit)
               : value >= hour && exact.length > 5
-                ? duration(value, false)
+                ? exact.replace(' ', '')
                 : exact.replace(' min', 'm');
           const rise = (Math.max(values[i - 1] ?? 0, values[i + 1] ?? 0) - (value ?? 0)) / top;
           const wide = weekly && exact.length <= 7 ? exact : currency ? short : exact;

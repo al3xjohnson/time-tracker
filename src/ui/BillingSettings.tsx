@@ -1,5 +1,5 @@
-import { useId, useState, type ReactNode } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { useId, useRef, useState, type ReactNode } from 'react';
+import { ChevronRight, History } from 'lucide-react';
 import { dateKey, defaultAt, rounded, termsAt } from '../billing';
 import type { AlertDelivery } from '../budget';
 import { defaultThresholds, ThresholdPicker } from './ThresholdPicker';
@@ -36,21 +36,32 @@ function EffectiveDate({
   history,
   onDate,
   reset,
+  today,
 }: {
   date: string;
   history: { effective: string }[];
   onDate: (value: string) => void;
   reset?: () => void;
+  today: string;
 }) {
   const dates = history
     .map((row) => row.effective)
     .sort()
     .reverse();
   const next = dates.findLast((d) => d > date);
-  const existing = dates.includes(date);
+  const current = dates.find((d) => d <= today);
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const format = (day: string, full = false) =>
+    new Date(day + 'T12:00').toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: full || day.slice(0, 4) !== today.slice(0, 4) ? 'numeric' : undefined,
+    });
   return (
     <div className="billing-date stack">
-      <div className="billing-pair">
+      <div className="effective-control">
         <label>
           Effective from
           <input
@@ -59,35 +70,60 @@ function EffectiveDate({
             max="9999-12-31"
             required
             value={date}
-            onChange={(e) => onDate(e.target.value)}
+            onChange={(e) => {
+              setOpen(false);
+              onDate(e.target.value);
+            }}
           />
         </label>
-        {dates.length > 0 && (
-          <label>
-            Saved dates
-            <select value={existing ? date : ''} disabled={!!reset} onChange={(e) => onDate(e.target.value)}>
-              <option value="" disabled>
-                View history
-              </option>
-              {dates.map((d) => (
-                <option key={d}>{d}</option>
-              ))}
-            </select>
-          </label>
+        {!!dates.length && (
+          <button
+            type="button"
+            ref={trigger}
+            className="tlink"
+            aria-expanded={open}
+            aria-controls={id}
+            onClick={() => setOpen(!open)}
+          >
+            <History aria-hidden />
+            {open ? 'Hide history' : 'View history'}
+          </button>
         )}
       </div>
+      {!!dates.length && (
+        <div id={id} className="date-history" role="group" aria-label="Settings history" hidden={!open}>
+          {open && (
+            <>
+              {reset && <small>Reset edits to load a saved version.</small>}
+              {dates.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  disabled={!!reset}
+                  aria-pressed={d === date}
+                  onClick={() => {
+                    onDate(d);
+                    setOpen(false);
+                    trigger.current?.focus();
+                  }}
+                >
+                  <time dateTime={d}>{format(d, true)}</time>
+                  <small>{d > today ? 'Scheduled' : d === current ? 'Current' : 'Past'}</small>
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      )}
       <div className="spread">
         <small aria-live="polite">
           {!validDate(date) ? (
             'Choose a date from 1970 onward.'
           ) : (
             <>
-              {reset
-                ? existing
-                  ? 'Saving replaces this date’s settings.'
-                  : 'Your edits follow this date.'
-                : 'Earlier work keeps its settings.'}
-              {next && ' Next change on ' + next + '.'}
+              Applies starting {format(date)}.
+              {reset && dates.includes(date) && ' Saving replaces this date’s settings.'}
+              {next && ' Next change on ' + format(next) + '.'}
             </>
           )}
         </small>
@@ -265,6 +301,7 @@ function DefaultRounding({ ui, close }: { ui: UI; close: () => void }) {
       >
         <small>Applies to billable projects using the default. Tracked time stays exact.</small>
         <EffectiveDate
+          today={dateKey(ui.now)}
           date={date}
           history={data?.defaults ?? []}
           onDate={setDate}
@@ -674,6 +711,7 @@ export function BillingFields({
       {section !== 'details' && (
         <div className="billing-fields" key={section}>
           <EffectiveDate
+            today={dateKey(ui.now)}
             date={date}
             history={data?.policies.filter((row) => row.projectId === project?.id) ?? []}
             onDate={(day) => edit(custom === null ? draft : fields, day)}

@@ -87,7 +87,7 @@ export function ThresholdPicker({
           className="tlink"
           onClick={() => onChange(thresholds.length ? [] : defaultThresholds, null)}
         >
-          {thresholds.length ? 'Overages only' : 'Use defaults'}
+          {thresholds.length ? 'Alert only when over budget' : 'Use defaults'}
         </button>
         <button
           type="button"

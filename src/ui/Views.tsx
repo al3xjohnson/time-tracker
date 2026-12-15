@@ -37,6 +37,7 @@ import {
   Heading,
   style,
   span,
+  entryTime,
   duration,
   clock,
   dateLabel,
@@ -121,11 +122,7 @@ export function Projects({ ui }: { ui: UI }) {
           <div className={'project entry ' + columns} key={p.id} style={style(p.color)}>
             <div className="project-identity">
               <Name p={p} onClick={edit} />
-              <small>
-                {archived
-                  ? 'Archived'
-                  : duration(data.totals.get(p.id) ?? 0, state.settings.seconds) + ' today'}
-              </small>
+              <small>{archived ? 'Archived' : span(data.totals.get(p.id) ?? 0) + ' today'}</small>
             </div>
             {billingEnabled && <ProjectRate p={p} ui={ui} />}
             <ProjectBudget p={p} ui={ui} />
@@ -281,16 +278,20 @@ export function History({ ui }: { ui: UI }) {
         const row = report?.entries[e.id];
         const daily = !row && e.end !== null && e.end > e.start ? dailyCharges.get(e.projectId) : undefined;
         const detailId = 'rounding-' + date + '-' + e.id;
+        const length = Math.min(until, e.end ?? now) - Math.max(e.start, date);
+        const short = e.end !== null && length < 60_000;
         const edit = () => ui.open({ kind: 'session', date, entry: e });
         return (
           <div key={e.id} className={'project entry' + ledgerClass} style={style(p.color)}>
             <Name p={p} sub={e.note || (billing ? undefined : 'Time entry')} onClick={edit} />
             <span className="range">
-              {e.start < date ? 'Earlier' : clock(e.start)} –{' '}
-              {(e.end ?? now) >= until ? 'Next day' : e.end === null ? 'Now' : clock(e.end)}
+              {e.start < date ? 'Earlier' : clock(e.start, short)} –{' '}
+              {(e.end ?? now) >= until ? 'Next day' : e.end === null ? 'Now' : clock(e.end, short)}
             </span>
-            <span className={'mono ' + (e.end === null ? 'on' : '')}>
-              {duration(Math.min(until, e.end ?? now) - Math.max(e.start, date), state.settings.seconds)}
+            <span className={'mono ' + (e.end === null ? 'on' : 'entry-time')} title={duration(length)}>
+              {e.end === null
+                ? duration(length, state.settings.seconds)
+                : entryTime(length, state.settings.seconds)}
             </span>
             {billing && (
               <EntryCharge
@@ -416,7 +417,7 @@ export function Day({ ui }: { ui: UI }) {
                 {dayStart(e.start) !== date && dateLabel(e.start, true) + ' '}
                 {clock(e.start, state.settings.seconds)} · {e.note || 'Time entry'}
               </span>
-              {e.end === null ? 'Running' : duration(e.end - e.start, state.settings.seconds)}
+              {e.end === null ? 'Running' : entryTime(e.end - e.start, state.settings.seconds)}
             </button>
           ))}
         </Dialog>
@@ -438,7 +439,7 @@ export function Day({ ui }: { ui: UI }) {
                   p={p}
                   simple
                   onClick={() => ui.open({ kind: 'project', project: p })}
-                  sub={duration(data.totals.get(p.id) ?? 0, state.settings.seconds)}
+                  sub={span(data.totals.get(p.id) ?? 0)}
                 />
               </div>
               <div className="project lane" style={style(p.color)}>
@@ -562,19 +563,7 @@ export function Reports({ ui }: { ui: UI }) {
         ui.historyStatus !== 'loading' &&
         ui.historyStatus !== 'error' && (
           <>
-            <div className="sumbar reporthead">
-              <Stats data={d} exact seconds={state.settings.seconds} />
-            </div>
-            <div className="note">
-              {d.total > d.elapsed && (
-                <>
-                  Overlapping timers add{' '}
-                  <strong>{duration(d.total - d.elapsed, state.settings.seconds)}</strong> to project
-                  hours.{' '}
-                </>
-              )}
-              Elapsed time counts overlapping time only once.
-            </div>
+            <Stats data={d} report />
             {week ? (
               <ReportCharts
                 ui={ui}
@@ -610,7 +599,9 @@ export function Reports({ ui }: { ui: UI }) {
                       </small>
                     </span>
                     <ChevronRight aria-hidden />
-                    <span className="mono">{duration(d.totals.get(p.id)!, state.settings.seconds)}</span>
+                    <span className="mono entry-time" title={duration(d.totals.get(p.id)!)}>
+                      {span(d.totals.get(p.id)!)}
+                    </span>
                   </summary>
                 }
               >

@@ -117,7 +117,7 @@ try {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       for (const node of document.querySelectorAll(
-        'main,dialog[open],.billing-report,.report-toolbar,.report-export,.export-status,.chart-navigation,.chart-views,.chart-controls,.graph-style,.trend-panel,.trend,.week-chart,.week-heading,.plot-value,.project-ranking,.line-list,.line-row,.lines-total,.share-row,.chart-tools,.project-breakdown,.report-entries,.pace-body,.pace-detail,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
+        'main,dialog[open],.billing-report,.report-toolbar,.report-export,.export-status,.chart-navigation,.chart-views,.chart-controls,.graph-style,.trend-panel,.trend,.week-chart,.week-heading,.plot-value,.project-ranking,.line-list,.line-row,.lines-total,.project-share,.share-ring,.project-table,.compact-billing,.date-history,.chart-tools,.project-breakdown,.report-entries,.pace-body,.pace-detail,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.project-columns,.billing-line,.billing-fields,.billing-preview',
       )) {
         if (node.scrollWidth > node.clientWidth + 1)
           throw Error(node.className + ' overflow ' + node.scrollWidth + ' > ' + node.clientWidth);
@@ -275,7 +275,7 @@ try {
   assert.ok(await addAlert.isDisabled());
   await go('Cancel custom alert');
   assert.ok(await createProject.isEnabled());
-  await go('Overages only');
+  await go('Alert only when over budget');
   await verifyAlerts([]);
   await dialog.getByText(/Only the first overage/).waitFor();
   await go('Use defaults');
@@ -526,21 +526,34 @@ try {
     await go('Save');
     await close();
   };
-  const savedDates = dialog.getByLabel('Saved dates');
+  const savedDates = dialog.getByRole('button', { name: 'View history', exact: true });
+  const version = (day) =>
+    dialog.locator('.date-history button').filter({ has: p.locator('time[datetime="' + day + '"]') });
+  const chooseSaved = async (day) => {
+    await savedDates.click();
+    await version(day).click();
+    assert.equal(await dialog.getByLabel('Effective from').inputValue(), day);
+    assert.equal(await savedDates.getAttribute('aria-expanded'), 'false');
+    assert.ok(await savedDates.evaluate((el) => document.activeElement === el));
+  };
   const hourlyRate = dialog.getByLabel('Hourly rate', { exact: true });
   const scheduled = local(date(1));
   await editStudio();
   await dialog.getByLabel('Effective from').fill(scheduled);
   await hourlyRate.fill('125.12345');
   assert.ok(await dialog.getByRole('button', { name: 'Save', exact: true }).isDisabled());
+  await savedDates.click();
+  assert.ok(await version(effective).isDisabled());
+  await go('Hide history');
+  assert.equal(await hourlyRate.inputValue(), '125.12345');
   await hourlyRate.fill('125.50');
   await dialog.getByLabel('Currency').selectOption('EUR');
   await saveTerms();
   await editStudio();
-  await savedDates.selectOption(scheduled);
+  await chooseSaved(scheduled);
   assert.equal(await hourlyRate.inputValue(), '125.5');
   assert.equal(await dialog.getByLabel('Currency').inputValue(), 'EUR');
-  await savedDates.selectOption(effective);
+  await chooseSaved(effective);
   assert.equal(await hourlyRate.inputValue(), '100');
   assert.equal(await dialog.getByLabel('Currency').inputValue(), 'USD');
   // At high zoom the arrow needs its own space, even for the longest budget choice.
@@ -578,7 +591,7 @@ try {
   assert.equal(capped.capped, 30 * minute);
   assert.deepEqual(capped.earnings, { USD: 200000 });
   await editStudio();
-  await savedDates.selectOption(effective);
+  await chooseSaved(effective);
   await go('Budget');
   await dialog.getByLabel('Count toward limit').selectOption('tracked');
   await dialog.getByLabel('Budget hours').fill('19');
@@ -586,7 +599,10 @@ try {
   await saveTerms();
   await go('Reports');
   if (offset) await p.getByTitle('Previous month').click();
-  await p.getByText(/tracked over budget · Charges unchanged/).waitFor();
+  await p
+    .locator('.review-note')
+    .filter({ hasText: /awaiting review · Tracked time · Charges unchanged/ })
+    .waitFor();
   const tracked = (await report()).totals;
   assert.equal(tracked.flagged, 3 * minute);
   assert.deepEqual(tracked.earnings, { USD: 205000 });
@@ -609,7 +625,7 @@ try {
   await snap('day-report-entries');
   await audit('Daily report entries and tracked review');
   await editStudio();
-  await savedDates.selectOption(effective);
+  await chooseSaved(effective);
   await go('Budget');
   await dialog.getByLabel('Count toward limit').selectOption('billable');
   await dialog.getByLabel('Budget hours').fill('20');
@@ -700,13 +716,18 @@ try {
   await go('Stop Studio support');
   await p.getByRole('button', { name: 'Start Studio support', exact: true }).waitFor();
   await go('Start Studio support');
-  await go('Stop timer');
+  await alert.waitFor();
+  assert.equal(await alert.getByRole('button', { name: /Stop/ }).count(), 0);
+  await go('Stop Studio support');
   await alert.waitFor({ state: 'detached' });
   await p.getByRole('button', { name: 'Start Studio support', exact: true }).waitFor();
   assert.ok((await getState(p)).entries.every((e) => e.end !== null));
   await go('Projects');
   await p.getByText(/125\.00 USD/).waitFor();
   await snap('projects');
+  await p.setViewportSize({ width: 600, height: 710 });
+  await snap('projects-compact');
+  await p.setViewportSize({ width: 1040, height: 840 });
   for (const section of ['Billing', 'Budget']) {
     const shortcut = p.getByTitle('Edit ' + section.toLowerCase() + ' for Studio support');
     await shortcut.press('Enter');
@@ -869,7 +890,7 @@ try {
   assert.equal(await details.count(), 0);
   assert.equal(await callsByDay.count(), 2);
   assert.match(await callsByDay.first().innerText(), /0h 30m\s*2 entries/);
-  assert.match(await callsByDay.last().innerText(), /Included/);
+  assert.match(await callsByDay.last().innerText(), /Included in daily total/);
   assert.doesNotMatch(await callsByDay.last().innerText(), /0h 30m|0h 45m/);
   assert.match(await supportByDay.innerText(), /4h 00m\s*By day/);
   assert.match(
@@ -918,6 +939,15 @@ try {
   await supportByDay.click();
   await p.locator('main').evaluate((el) => (el.scrollTop = 0));
   await snap('entries-compact');
+  assert.ok(
+    await p.locator('.entry.ledger-row .entry-charge').evaluateAll((nodes) => {
+      const start = document
+        .querySelector('.groupname.ledger-row > span:last-child')
+        .getBoundingClientRect().left;
+      return nodes.length > 1 && nodes.every((el) => Math.abs(el.getBoundingClientRect().left - start) < 1);
+    }),
+    'Daily rounding and manual amounts line up below Billable',
+  );
   await timeOnly();
   const listItem = p.locator('.ledger-row.entry').first();
   assert.ok(
@@ -934,7 +964,7 @@ try {
   await go('Reset edits');
   assert.equal(await custom.count(), 0);
   assert.ok(await savedDates.isEnabled());
-  await savedDates.selectOption(effective);
+  await chooseSaved(effective);
   await go('Custom');
   await custom.fill('95');
   await go('Add');
@@ -949,9 +979,9 @@ try {
   );
   assert.deepEqual(policy.terms.budget.thresholds, [80, 85, 90, 95, 100]);
   await openBudget();
-  await savedDates.selectOption(effective);
+  await chooseSaved(effective);
   await verifyAlerts(five);
-  await savedDates.selectOption(scheduled);
+  await chooseSaved(scheduled);
   await verifyAlerts(defaults);
   await go('Cancel');
   await close();
@@ -989,6 +1019,12 @@ try {
   const chartCode = p.getByRole('combobox', { name: 'Chart currency' });
   await chartCode.selectOption('CHF');
   await p.setViewportSize(smallWindow);
+  const styleSelect = p.getByRole('combobox', { name: 'Graph style' });
+  assert.equal(await p.getByRole('group', { name: 'Graph style' }).count(), 0);
+  assert.equal(await styleSelect.inputValue(), 'lines');
+  await styleSelect.selectOption('bars');
+  await p.locator('.stacked-bar').first().waitFor();
+  await styleSelect.selectOption('lines');
   await snap('multi-currency-compact');
   const multiCurrencyTrend = await trendBox();
   assert.ok(multiCurrencyTrend.y + multiCurrencyTrend.height <= smallWindow.height);
@@ -1022,28 +1058,28 @@ try {
   await weekChart.waitFor();
   assert.equal(await bars.count(), 7);
   const bar = bars.nth((new Date(base).getDay() + 6) % 7);
-  await assertPicked('Bars');
+  assert.equal(await styleSelect.inputValue(), 'bars');
   await assertPicked('Earnings');
   await go('Tracked');
   assert.match(await bar.getAttribute('title'), /tracked/);
   const weeklyTracked = await titles();
-  await go('Lines');
+  await styleSelect.selectOption('lines');
   assert.equal(await p.locator('.project-trace').count(), 5);
   assert.deepEqual(await titles(), weeklyTracked);
   await go('Compare hours');
-  await assertPicked('Lines');
+  assert.equal(await styleSelect.inputValue(), 'lines');
   assert.equal(await p.locator('.compare-trace').count(), 2);
   assert.equal(await p.locator('.project-trace').count(), 0);
   const weeklyComparison = await titles();
-  await go('Bars');
+  await styleSelect.selectOption('bars');
   assert.deepEqual(await titles(), weeklyComparison);
   assert.equal(await p.locator('.trend-bars').count(), 7);
   await go('Billable');
   assert.match(await bar.getAttribute('title'), /billable/);
   const weeklyBillable = await titles();
-  await go('Lines');
+  await styleSelect.selectOption('lines');
   assert.deepEqual(await titles(), weeklyBillable);
-  await go('Bars');
+  await styleSelect.selectOption('bars');
   const weekProjects = weekChart.getByRole('group', { name: 'Project bars' });
   const retainerBar = weekProjects.locator('.rank-row').filter({ hasText: 'Retainer' });
   assert.match(await retainerBar.innerText(), /1h 00m/);
@@ -1065,7 +1101,7 @@ try {
   const bounds = await bars.evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().x));
   assert.ok(bounds.every((x, i) => i === 0 || x > bounds[i - 1]));
   const weekAmounts = await titles();
-  await go('Lines');
+  await styleSelect.selectOption('lines');
   assert.deepEqual(await titles(), weekAmounts);
   assert.deepEqual(
     await bars.evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().x)),
@@ -1083,11 +1119,17 @@ try {
   );
   assert.match(await p.locator('.stat.earnings').innerText(), /85\.00 EUR/);
   assert.equal(await weekChart.count(), 0);
-  assert.ok(await p.locator('.billing-project .hour-bars').first().isVisible());
+  assert.equal(await p.locator('.billing-project .hour-bars').first().isVisible(), false);
+  const compactProject = p.locator('.billing-project').first();
+  assert.equal(await compactProject.locator('.amount-cell.tracked').isVisible(), true);
+  assert.equal(await compactProject.locator('.amount-cell.billable').isVisible(), false);
+  await compactProject.locator('summary').first().click();
+  await compactProject.locator('.compact-billing').waitFor();
+  assert.match(await compactProject.locator('.compact-billing').innerText(), /billable[\s\S]*Estimated/);
   await go('Week');
   await weekChart.waitFor();
   assert.equal(await chartCode.inputValue(), 'EUR');
-  await assertPicked('Lines');
+  assert.equal(await styleSelect.inputValue(), 'lines');
   await go('Month');
   await p.setViewportSize({ width: 1056, height: 754 });
   await selectedMonth.waitFor();
@@ -1218,7 +1260,12 @@ try {
   await snap('hours-compared');
   await go('Sort by tracked hours');
   await go('Project mix');
-  const shareRows = p.locator('button.share-row');
+  const shareRows = p.locator('.project-table .billing-project > summary');
+  assert.equal(await shareRows.count(), reportData.projects.length);
+  assert.equal(await shareRows.locator('.project-share').count(), reportData.projects.length);
+  assert.equal(await p.locator('.share-list,.share-row').count(), 0);
+  const expandedProject = p.locator('.project-table .billing-project[open] > summary');
+  if (await expandedProject.count()) await expandedProject.click();
   await go('Earnings');
   await chartCode.selectOption('EUR');
   const ring = p.locator('.share-ring');
@@ -1227,13 +1274,18 @@ try {
   assert.match(await p.locator('.share-center').innerText(), /85\.00/);
   const rect = await ring.boundingBox();
   await p.mouse.click(rect.x + rect.width * 0.92, rect.y + rect.height * 0.5);
-  assert.equal(await shareRows.first().getAttribute('aria-pressed'), 'true');
+  await expandedProject.filter({ hasText: 'Euro account' }).waitFor();
+  await p.locator('.share-center').filter({ hasText: 'Euro account' }).waitFor();
   assert.match(await p.locator('.share-center').innerText(), /Euro account/);
   await shareRows.first().press('Space');
-  assert.equal(await shareRows.first().getAttribute('aria-pressed'), 'false');
+  await expandedProject.waitFor({ state: 'detached' });
+  assert.equal(await p.locator('.billing-project[open]').count(), 0);
   await chartCode.selectOption('USD');
   await shareRows.filter({ hasText: 'Unpriced work' }).click();
-  assert.match(await p.locator('.share-center').innerText(), /No estimate in USD/);
+  await p
+    .locator('.share-center')
+    .filter({ hasText: /No estimate in USD/ })
+    .waitFor();
   await go('Tracked');
   assert.ok((await ring.locator('circle.project').count()) > 5);
   await snap('project-mix');
@@ -1301,11 +1353,14 @@ try {
   await p.locator('.billing-totals .earnings').waitFor();
   await inspectBudget('Retainer');
   assert.equal((await getState(p)).billing.hideAmounts, false);
+  await go('6-month trend');
   await p.getByLabel('Choose month', { exact: true }).fill(local(date(-14)).slice(0, 7));
   await p.getByText('No time tracked in this period').waitFor();
   assert.equal(await p.locator('.pace-detail,.unused-budgets,.meter').count(), 0);
   await go('Project mix');
   await p.getByText(/No projects recorded/).waitFor();
+  assert.equal(await p.getByText('No time tracked in this period').count(), 0);
+  assert.equal(await p.locator('.project-table .billing-project,.share-ring').count(), 0);
   await go('6-month trend');
   await assertPicked('Billable');
   await assertPicked('Lines');
@@ -1317,6 +1372,23 @@ try {
   console.log(
     'Report graphs, table sorting, price privacy, project selection, threshold dates and currency separation passed.',
   );
+  // Only the Swiss project has time on this day. Budgets belonging to
+  // projects without entries should not reserve a column in the list.
+  await go('Day');
+  await chooseDay.fill(local(date(offset - 5, 2)));
+  await p
+    .locator('.billing-report.no-budget .billing-project > summary')
+    .filter({ hasText: swiss })
+    .waitFor();
+  assert.equal(await p.locator('.billing-line .balance').count(), 0);
+  assert.doesNotMatch(await p.locator('.billing-line.groupname').innerText(), /Hour budget/);
+  for (const width of [1056, 680, 404, 320]) {
+    await p.setViewportSize({ width, height: 710 });
+    await snap('no-budget-' + width);
+    const row = p.locator('.billing-project > summary').first();
+    assert.ok(await row.locator('.tracked').isVisible());
+    assert.equal(await row.locator('.estimate').isVisible(), width >= 680);
+  }
   await saveWindowCoverage(app);
   assert.deepEqual(errors, []);
   console.log(

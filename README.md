@@ -2,7 +2,7 @@
 
 # Clockstitch
 
-Run a timer for each project on Windows or macOS. When timers overlap, Clockstitch gives each project its full time and counts the overlap once in your daily total. Track time offline without an account.
+Run a timer for each project on Windows or macOS. Each project gets its full time. When timers overlap, Clockstitch also shows how much time elapsed. Track time offline without an account.
 
 [![Desktop CI](https://github.com/clockstitch/clockstitch/actions/workflows/desktop.yml/badge.svg)](https://github.com/clockstitch/clockstitch/actions/workflows/desktop.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-087959)](LICENSE)
@@ -58,7 +58,7 @@ Open the [mini timer](screenshots/README.md#mini-tracker) from the Windows syste
 
 ### Read your totals
 
-If you track one project from 9 to 10 and another from 9:30 to 10:30, [**Reports**](screenshots/reports.png) shows **1 hour 30 minutes elapsed** and **2 project hours**. Each project gets its full hour.
+Select **View today’s report** in Timers to open [**Reports**](screenshots/reports-day.png) for today. **Tracked hours** adds up your time across projects. If you track one project from 9 to 10 and another from 9:30 to 10:30, you’ll see **2 hours tracked**. A note shows **1 hour 30 minutes elapsed** and the **30 minutes** added by overlapping timers.
 
 Choose **Day**, **Week** or **Month**. In **Week** and **Month**, switch between **Bars** and **Lines**. Each view remembers your choice. Select a day on the weekly graph to see its projects. Click the date range to [pick another week](screenshots/week-picker.png). Weeks start on Monday unless you enable **Settings → Start weeks on Sunday**.
 

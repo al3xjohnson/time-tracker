@@ -36,7 +36,7 @@ The duration preview keeps the original start when possible. If the new end woul
 
 ![A week's daily bars, elapsed time and project totals](screenshots/reports.png)
 
-Use the arrows to move one day, week or month. Select the date range to [choose a week](screenshots/week-picker.png). Select a day in the weekly chart to see its projects. If three projects run from 9 to 10, the chart shows three tracked hours and the report shows one hour elapsed.
+Use the arrows to move one day, week or month. Select the date range to [choose a week](screenshots/week-picker.png). Select a day in the weekly chart to see its projects. Tracked hours lead the summary. A note appears only when timers overlap. If three projects run from 9 to 10, the report shows three tracked hours with one hour elapsed and two hours of overlap. In Project mix, the donut and expandable rows share the selected metric, currency and percentages.
 
 Week opens with stacked bars and Month with a six-month line graph. Both views keep the metric and graph controls in the same order. Switch between **Bars** and **Lines** without changing the metric or project selection. Both charts are visible by default. **Hide chart** makes room for the project list. Each view remembers its graph style and visibility separately. **Compare hours** pairs tracked and billable time in the chosen style.
 

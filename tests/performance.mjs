@@ -188,7 +188,12 @@ try {
     const exact = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
       .map((v) => String(v).padStart(2, '0'))
       .join(':');
-    assert.deepEqual(await page.locator('.reporthead .stat strong').allTextContents(), [exact, exact]);
+    const total = page.locator('.reporthead .stat strong');
+    assert.deepEqual(await total.allTextContents(), [
+      Math.floor(seconds / 3600) + 'h ' + exact.split(':')[1] + 'm',
+    ]);
+    assert.equal(await total.getAttribute('title'), exact);
+    assert.equal(await page.locator('.overlap-note').count(), 0);
     assert.equal(query.prepare('SELECT note FROM sessions WHERE id=5001').get().note, 'Edited older entry');
   } finally {
     query.close();

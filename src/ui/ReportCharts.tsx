@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react';
-import { ChartNoAxesCombined, ChartPie, ChevronDown, Check, ChartColumn, ChartLine } from 'lucide-react';
+import { ChartNoAxesCombined, ChartPie, ChevronDown, ChartColumn, ChartLine } from 'lucide-react';
 import { monthStart } from '../billing';
 import type { BillingReport, ProjectSummary } from '../billing-report';
-import { budgetTime, usage } from '../budget';
 import { dayStart, type Project } from '../model';
 import { moneyValue } from './Billing';
 import { SeriesLegend } from './SeriesLegend';
@@ -177,132 +176,95 @@ export const metrics = {
   billable: 'Billable hours',
   earnings: 'Estimated earnings',
 };
-function budgetStatus(row: ReportRow, now: number) {
-  if (!row.meter) return <small>No budget</small>;
-  const { remaining } = usage(row.meter, now);
-  return (
-    <small className={remaining < 0 ? 'beyond' : ''}>
-      {remaining === 0
-        ? 'Limit reached'
-        : remaining < 0
-          ? budgetTime(-remaining) + ' over'
-          : budgetTime(remaining) + ' left'}
-    </small>
-  );
+// A single set of amounts and percentages drives both the ring and the
+// expandable table. Missing prices are distinct from a zero charge.
+export function projectMix(rows: ReportRow[], metric: Metric, currency: string) {
+  const amount = (row: ReportRow) => (metric === 'earnings' ? row.earnings[currency] : row[metric]);
+  const total = rows.reduce((sum, row) => sum + (amount(row) ?? 0), 0);
+  const share = (row: ReportRow) => (total ? (100 * (amount(row) ?? 0)) / total : 0);
+  const percent = (row: ReportRow) => {
+    if (amount(row) === undefined || !total) return '—';
+    const n = share(row);
+    return n > 0 && n < 0.1 ? '<0.1%' : n.toLocaleString(undefined, { maximumFractionDigits: 1 }) + '%';
+  };
+  return { metric, currency, total, share, amount, percent };
 }
-function ProjectMix({
+export type ProjectMix = ReturnType<typeof projectMix>;
+
+export function MixRing({
   rows,
-  currency,
-  metric,
-  now,
+  mix,
+  highlight,
+  toggle,
 }: {
   rows: ReportRow[];
-  currency: string;
-  metric: Metric;
-  now: number;
+  mix: ProjectMix;
+  highlight?: number;
+  toggle: (id: number) => void;
 }) {
-  const [highlight, setHighlight] = useState<number>();
-  const sorted = rankProjects(rows, metric, currency);
-  const value = (row: ReportRow) => (metric === 'earnings' ? (row.earnings[currency] ?? 0) : row[metric]);
+  const { metric, currency, total, amount, share, percent } = mix;
   const formatted = (value: number) => (metric === 'earnings' ? moneyValue(value, currency) : span(value));
-  const total = rows.reduce((sum, row) => sum + value(row), 0);
-  const share = (n: number) => (total ? (100 * n) / total : 0);
-  const unpriced = (r: ReportRow) => metric === 'earnings' && r.earnings[currency] === undefined;
-  const selected = sorted.find((r) => r.projectId === highlight);
-  const toggle = (id: number) => setHighlight(highlight === id ? undefined : id);
-  const label = metrics[metric] + (metric === 'earnings' ? ' · ' + currency : '');
-  const percent = (n: number) =>
-    n > 0 && n < 0.1 ? '<0.1%' : n.toLocaleString(undefined, { maximumFractionDigits: 1 }) + '%';
+  const selected = rows.find((r) => r.projectId === highlight);
+  const shown = selected ? amount(selected) : total;
   let offset = 0;
   return (
-    <div className="project-mix">
-      <div className="share-ring">
-        <svg viewBox="0 0 100 100" aria-hidden="true">
-          <circle cx="50" cy="50" r="42" stroke="var(--line)" />
-          {sorted.map((row) => {
-            const { id, color, name } = row.project;
-            const size = share(value(row));
-            if (!size) return null;
-            const start = offset;
-            offset += size;
-            const gap = size === 100 ? 0 : Math.min(0.24, size * 0.08);
-            return (
-              <circle
-                key={id}
-                className="project"
-                style={style(color)}
-                cx="50"
-                cy="50"
-                r="42"
-                pathLength="100"
-                strokeDasharray={size - gap + ' 100'}
-                strokeDashoffset={-start}
-                opacity={!selected || highlight === id ? 1 : 0.22}
-                onClick={() => toggle(id)}
-              >
-                <title>{name + ' · ' + formatted(value(row)) + ' · ' + percent(size)}</title>
-              </circle>
-            );
-          })}
-        </svg>
-        <div className="share-center" aria-live="polite">
-          <span className="cut" title={selected?.project.name}>
-            {selected ? selected.project.name : metrics[metric]}
-          </span>
-          <strong>
-            {(selected ? unpriced(selected) : metric === 'earnings' && rows.every(unpriced))
-              ? '—'
-              : formatted(selected ? value(selected) : total)}
-          </strong>
-          <span>
-            {selected
-              ? unpriced(selected)
-                ? 'No estimate in ' + currency
-                : percent(share(value(selected))) + ' of total'
-              : metric === 'earnings'
-                ? currency
-                : rows.length + (rows.length === 1 ? ' project' : ' projects')}
-          </span>
+    <div id="mix-chart" className="project-mix">
+      {total > 0 ? (
+        <div className="share-ring">
+          <svg viewBox="0 0 100 100" aria-hidden="true">
+            <circle cx="50" cy="50" r="42" stroke="var(--line)" />
+            {rows.map((row) => {
+              const { id, color, name } = row.project;
+              const size = share(row);
+              if (!size) return null;
+              const start = offset;
+              offset += size;
+              const gap = size === 100 ? 0 : Math.min(0.24, size * 0.08);
+              return (
+                <circle
+                  key={id}
+                  className="project"
+                  style={style(color)}
+                  cx="50"
+                  cy="50"
+                  r="42"
+                  pathLength="100"
+                  strokeDasharray={size - gap + ' 100'}
+                  strokeDashoffset={-start}
+                  opacity={!selected || highlight === id ? 1 : 0.22}
+                  onClick={() => toggle(id)}
+                >
+                  <title>{name + ' · ' + formatted(amount(row)!) + ' · ' + percent(row)}</title>
+                </circle>
+              );
+            })}
+          </svg>
+          <div className="share-center" aria-live="polite">
+            <span className="cut" title={selected?.project.name}>
+              {selected ? selected.project.name : metrics[metric]}
+            </span>
+            <strong>{shown === undefined ? '—' : formatted(shown)}</strong>
+            <span>
+              {selected
+                ? shown === undefined
+                  ? 'No estimate in ' + currency
+                  : percent(selected) + ' of total'
+                : metric === 'earnings'
+                  ? currency
+                  : rows.length + (rows.length === 1 ? ' project' : ' projects')}
+            </span>
+          </div>
         </div>
-      </div>
-      <div className="share-list">
-        <div className="share-row share-head" aria-hidden>
-          <span>Project</span>
-          <span>Budget</span>
-          <span>{metric === 'earnings' ? 'Est. · ' + currency : label}</span>
-          <span>Share</span>
-        </div>
-        {sorted.map((row) => {
-          const { id, name, color } = row.project;
-          const missing = unpriced(row);
-          return (
-            <button
-              key={id}
-              className="project share-row"
-              style={style(color)}
-              aria-pressed={highlight === id}
-              onClick={() => toggle(id)}
-              title={name}
-            >
-              <span>
-                <i />
-                <span className="cut">{name}</span>
-                {highlight === id && <Check aria-hidden />}
-              </span>
-              {budgetStatus(row, now)}
-              <strong>{missing ? '—' : formatted(value(row))}</strong>
-              <span>{total ? percent(share(value(row))) : '—'}</span>
-            </button>
-          );
-        })}
-        {!rows.length && <p className="chart-empty">No projects recorded time this month.</p>}
-        {!!rows.length && !total && (
-          <p className="chart-empty">
-            No {metrics[metric].toLowerCase()}
-            {metric === 'earnings' ? ' in ' + currency : ''} to compare this month.
-          </p>
-        )}
-      </div>
+      ) : (
+        <p className="chart-empty">
+          {rows.length
+            ? 'No ' +
+              metrics[metric].toLowerCase() +
+              (metric === 'earnings' ? ' in ' + currency : '') +
+              ' to compare this month.'
+            : 'No projects recorded time this month.'}
+        </p>
+      )}
     </div>
   );
 }
@@ -313,6 +275,7 @@ type Options = {
   view?: View;
   metric?: Measure;
   mixMetric?: Metric;
+  mixAscending?: Metric;
   currency?: string;
   weekCurrency?: string;
   visibility?: Visibility;
@@ -388,7 +351,11 @@ function ChartControls({
               aria-pressed={active === key}
               className={active === key ? 'picked' : ''}
               onClick={() =>
-                change(view === 'mix' && key !== 'compare' ? { mixMetric: key } : { metric: key })
+                change(
+                  view === 'mix' && key !== 'compare'
+                    ? { mixMetric: key, mixAscending: undefined }
+                    : { metric: key },
+                )
               }
             >
               {name}
@@ -397,24 +364,35 @@ function ChartControls({
         </div>
       )}
       {view === 'trend' && (
-        <div className="seg graph-style" role="group" aria-label="Graph style">
-          {(
-            [
-              ['bars', 'Bars', ChartColumn],
-              ['lines', 'Lines', ChartLine],
-            ] as const
-          ).map(([key, name, Icon]) => (
-            <button
-              key={key}
-              className={options[period].graph === key ? 'picked' : ''}
-              aria-pressed={options[period].graph === key}
-              onClick={() => remember(period, { graph: key })}
-            >
-              <Icon aria-hidden />
-              {name}
-            </button>
-          ))}
-        </div>
+        <>
+          <div className="seg graph-style" role="group" aria-label="Graph style">
+            {(
+              [
+                ['bars', 'Bars', ChartColumn],
+                ['lines', 'Lines', ChartLine],
+              ] as const
+            ).map(([key, name, Icon]) => (
+              <button
+                key={key}
+                className={options[period].graph === key ? 'picked' : ''}
+                aria-pressed={options[period].graph === key}
+                onClick={() => remember(period, { graph: key })}
+              >
+                <Icon aria-hidden />
+                {name}
+              </button>
+            ))}
+          </div>
+          <select
+            className="report-currency graph-style-select"
+            aria-label="Graph style"
+            value={options[period].graph}
+            onChange={(e) => remember(period, { graph: e.target.value as GraphStyle })}
+          >
+            <option value="bars">Bars</option>
+            <option value="lines">Lines</option>
+          </select>
+        </>
       )}
     </>
   );
@@ -483,7 +461,9 @@ export function ReportCharts(props: Props) {
   const codes =
     !billable || state.billing?.hideAmounts
       ? []
-      : [...new Set(points.flatMap((p) => Object.keys(p.earnings)))].sort();
+      : !weekly && view === 'mix'
+        ? Object.keys(props.report.totals.earnings).sort()
+        : [...new Set(points.flatMap((p) => Object.keys(p.earnings)))].sort();
   const requested = weekly ? options.weekCurrency : options.currency;
   const currency =
     requested && codes.includes(requested)
@@ -574,104 +554,93 @@ export function ReportCharts(props: Props) {
         )}
         <button
           className="chart-disclosure"
-          aria-controls="report-graph"
+          aria-controls={view === 'mix' && !hidden ? 'mix-chart' : 'report-graph'}
           aria-expanded={!hidden}
           onClick={() => showChart(!hidden)}
         >
           {hidden ? 'Show chart' : 'Hide chart'} <ChevronDown aria-hidden />
         </button>
       </div>
-      <div id="report-graph" hidden={hidden}>
-        {!hidden &&
-          (view === 'trend' ? (
-            <section
-              className={'trend-overview graph-' + graph + (earnings ? ' earnings-trend' : '')}
-              aria-label={earnings ? 'Earnings trend' : 'Hours trend'}
-            >
-              <div className="trend-panel">
-                <div className="spread chart-caption">
-                  {compare ? (
-                    <HoursKey />
-                  ) : (
-                    <span className="chart-key">
-                      <span>
-                        {graph === 'lines' ? (
-                          <i className="total-key" />
-                        ) : (
-                          !series.some((s) => s.visible) && <i className="total-bar" />
-                        )}
-                        {legend}
-                        {picker}
-                      </span>
-                      {graph === 'bars' && partial && (
-                        <span>
-                          <i className="other-projects" />
-                          Other projects
-                        </span>
+      <div id="report-graph" hidden={hidden || view === 'mix'}>
+        {!hidden && view === 'trend' && (
+          <section
+            className={'trend-overview graph-' + graph + (earnings ? ' earnings-trend' : '')}
+            aria-label={earnings ? 'Earnings trend' : 'Hours trend'}
+          >
+            <div className="trend-panel">
+              <div className="spread chart-caption">
+                {compare ? (
+                  <HoursKey />
+                ) : (
+                  <span className="chart-key">
+                    <span>
+                      {graph === 'lines' ? (
+                        <i className="total-key" />
+                      ) : (
+                        !series.some((s) => s.visible) && <i className="total-bar" />
                       )}
+                      {legend}
+                      {picker}
                     </span>
-                  )}
-                  {weekly ? (
-                    <small>{range.formatRange(points[0].date, Math.min(points.at(-1)!.date, now))}</small>
-                  ) : (
-                    points.at(-1)!.current && (
-                      <small>
-                        {monthName(now, true)} 1–{new Date(now).getDate()}
-                      </small>
-                    )
-                  )}
-                </div>
-                <TrendPlot
-                  points={points}
-                  selected={selected}
-                  weekly={weekly}
-                  seconds={ui.state.settings.seconds}
-                  graph={graph}
-                  metric={active}
-                  currency={code}
-                  series={series}
-                  highlight={highlight}
-                  select={select}
-                  preview={setPreview}
-                />
+                    {graph === 'bars' && partial && (
+                      <span>
+                        <i className="other-projects" />
+                        Other projects
+                      </span>
+                    )}
+                  </span>
+                )}
+                {weekly ? (
+                  <small>{range.formatRange(points[0].date, Math.min(points.at(-1)!.date, now))}</small>
+                ) : (
+                  points.at(-1)!.current && (
+                    <small>
+                      {monthName(now, true)} 1–{new Date(now).getDate()}
+                    </small>
+                  )
+                )}
               </div>
-              {series.length ? (
-                <SeriesLegend
-                  series={series}
-                  labels={points.map((p) => p.label)}
-                  index={index}
-                  caption={caption}
-                  total={total}
-                  count={rows.length}
-                  currency={code}
-                  graph={graph}
-                  open={open}
-                  choose={(selection) =>
-                    change({
-                      visibility: selection.projects
-                        ? {
-                            ...options.visibility,
-                            projects: { ...options.visibility?.projects, ...selection.projects },
-                          }
-                        : selection,
-                    })
-                  }
-                  highlight={setHighlight}
-                />
-              ) : (
-                <ProjectRanking rows={shown} currency={code} metric={active} caption={caption} open={open} />
-              )}
-            </section>
-          ) : (
-            !weekly && (
-              <ProjectMix
-                rows={props.rows}
-                currency={currency}
-                metric={active === 'compare' ? 'tracked' : active}
-                now={now}
+              <TrendPlot
+                points={points}
+                selected={selected}
+                weekly={weekly}
+                graph={graph}
+                metric={active}
+                currency={code}
+                series={series}
+                highlight={highlight}
+                select={select}
+                preview={setPreview}
               />
-            )
-          ))}
+            </div>
+            {series.length ? (
+              <SeriesLegend
+                series={series}
+                labels={points.map((p) => p.label)}
+                index={index}
+                caption={caption}
+                total={total}
+                count={rows.length}
+                currency={code}
+                graph={graph}
+                open={open}
+                choose={(selection) =>
+                  change({
+                    visibility: selection.projects
+                      ? {
+                          ...options.visibility,
+                          projects: { ...options.visibility?.projects, ...selection.projects },
+                        }
+                      : selection,
+                  })
+                }
+                highlight={setHighlight}
+              />
+            ) : rows.length || shown.length ? (
+              <ProjectRanking rows={shown} currency={code} metric={active} caption={caption} open={open} />
+            ) : null}
+          </section>
+        )}
       </div>
     </section>
   );
