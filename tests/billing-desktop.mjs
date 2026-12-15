@@ -117,10 +117,19 @@ try {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       for (const node of document.querySelectorAll(
-        'main,dialog[open],.billing-report,.report-toolbar,.report-export,.export-status,.chart-navigation,.chart-views,.trend-panel,.trend,.week-chart,.week-heading,.week-value,.project-ranking,.line-list,.line-row,.lines-total,.share-row,.pace-list,.pace-detail,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
+        'main,dialog[open],.billing-report,.report-toolbar,.report-export,.export-status,.chart-navigation,.chart-views,.chart-controls,.graph-style,.trend-panel,.trend,.week-chart,.week-heading,.plot-value,.project-ranking,.line-list,.line-row,.lines-total,.share-row,.pace-list,.pace-detail,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
       )) {
         if (node.scrollWidth > node.clientWidth + 1)
           throw Error(node.className + ' overflow ' + node.scrollWidth + ' > ' + node.clientWidth);
+      }
+      const labels = [...document.querySelectorAll('.trend-plot .plot-value')].map((e) =>
+        e.getBoundingClientRect(),
+      );
+      for (let i = 1; i < labels.length; i++) {
+        const a = labels[i - 1],
+          b = labels[i];
+        if (a.right > b.left && a.bottom > b.top && b.bottom > a.top)
+          throw Error('Adjacent graph values overlap at column ' + (i + 1));
       }
     });
     await page.screenshot({
@@ -343,7 +352,20 @@ try {
   assert.equal(await months.count(), 6);
   assert.match(await selectedMonth.getAttribute('title'), /2,?000\.00 USD/);
   await snap('monthly-trend');
-  await go('Hours');
+  const assertPicked = (name) => p.getByRole('button', { name, exact: true, pressed: true }).waitFor();
+  const titles = () => months.evaluateAll((nodes) => nodes.map((n) => n.title));
+  await assertPicked('Lines');
+  const pricedTitles = await titles();
+  await go('Bars');
+  assert.deepEqual(await titles(), pricedTitles);
+  assert.equal(await p.locator('.stacked-bar').count(), 6);
+  await go('Compare hours');
+  await assertPicked('Bars');
+  const compared = await titles();
+  await go('Lines');
+  assert.equal(await p.locator('.compare-trace').count(), 2);
+  assert.deepEqual(await titles(), compared);
+  await go('Bars');
   assert.equal(await p.locator('.trend-bars').count(), 6);
   assert.match(await selectedMonth.getAttribute('title'), /19h 18m tracked, 20h 30m billable/);
   const labels = await p.locator('.trend-label').allTextContents();
@@ -359,6 +381,8 @@ try {
   await months.last().click();
   await p.locator('.trend button[aria-pressed=true]').filter({ hasText: labels[5] }).waitFor();
   await go('Earnings');
+  await assertPicked('Bars');
+  assert.deepEqual(await titles(), pricedTitles);
   await p.getByTitle('Show details for Design studio').press('Enter');
   await p.locator('.review[open] > summary').waitFor();
   await p.locator('.review > summary').click();
@@ -425,7 +449,12 @@ try {
   await p.locator('.review-line').waitFor();
   assert.equal(await p.locator('.earnings-trend').count(), 0);
   assert.doesNotMatch(await p.locator('main').innerHTML(), /\$|USD|2,000|50\.00/);
+  await assertPicked('Bars'); // remembered after leaving Reports
+  await assertPicked('Tracked');
+  assert.equal(await p.locator('.stacked-bar').count(), 6);
+  await go('Compare hours');
   assert.equal(await p.locator('.trend-bars').count(), 6);
+  await go('Lines');
   await go('Project mix');
   await go('Billable');
   assert.match(await p.locator('.share-center').innerText(), /20h 30m/);
@@ -966,13 +995,37 @@ try {
   await weekChart.waitFor();
   assert.equal(await bars.count(), 7);
   const bar = bars.nth((new Date(base).getDay() + 6) % 7);
+  await assertPicked('Bars');
+  await assertPicked('Earnings');
+  await go('Tracked');
   assert.match(await bar.getAttribute('title'), /tracked/);
+  const weeklyTracked = await titles();
+  await go('Lines');
+  assert.equal(await p.locator('.project-trace').count(), 5);
+  assert.deepEqual(await titles(), weeklyTracked);
+  await go('Compare hours');
+  await assertPicked('Lines');
+  assert.equal(await p.locator('.compare-trace').count(), 2);
+  assert.equal(await p.locator('.project-trace').count(), 0);
+  const weeklyComparison = await titles();
+  await go('Bars');
+  assert.deepEqual(await titles(), weeklyComparison);
+  assert.equal(await p.locator('.trend-bars').count(), 7);
   await go('Billable');
   assert.match(await bar.getAttribute('title'), /billable/);
+  const weeklyBillable = await titles();
+  await go('Lines');
+  assert.deepEqual(await titles(), weeklyBillable);
+  await go('Bars');
+  const weekProjects = weekChart.getByRole('group', { name: 'Project bars' });
+  const retainerBar = weekProjects.locator('.rank-row').filter({ hasText: 'Retainer' });
+  assert.match(await retainerBar.innerText(), /1h 00m/);
+  assert.doesNotMatch(await weekProjects.innerText(), /Internal/);
+  await snap('week-billable-stacked');
   await go('Earnings');
   await chartCode.selectOption('CHF');
   assert.match(await bar.getAttribute('title'), /CHF.*31,578\.66/);
-  assert.ok((await bar.locator('.week-bar').boundingBox()).height > 0);
+  assert.ok((await bar.locator('.stacked-bar').boundingBox()).height > 0);
   await chartCode.selectOption('EUR');
   assert.match(await bar.getAttribute('title'), /85\.00 EUR/);
   assert.doesNotMatch(await weekChart.innerText(), /31,578/);
@@ -981,7 +1034,18 @@ try {
   await p.setViewportSize({ width: 404, height: 610 });
   await snap('week-zoomed');
   await audit('Zoomed weekly earnings');
-  assert.ok((await bars.nth(1).boundingBox()).y > (await bars.first().boundingBox()).y);
+  // The same seven columns stay aligned when switching to lines, even at high zoom.
+  const bounds = await bars.evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().x));
+  assert.ok(bounds.every((x, i) => i === 0 || x > bounds[i - 1]));
+  const weekAmounts = await titles();
+  await go('Lines');
+  assert.deepEqual(await titles(), weekAmounts);
+  assert.deepEqual(
+    await bars.evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().x)),
+    bounds,
+  );
+  assert.equal(await chartCode.inputValue(), 'EUR');
+  await snap('week-lines-zoomed');
   await bar.press('Enter');
   await p.locator('.billing-totals').waitFor();
   assert.equal(await chooseDay.inputValue(), weekDay);
@@ -996,6 +1060,7 @@ try {
   await go('Week');
   await weekChart.waitFor();
   assert.equal(await chartCode.inputValue(), 'EUR');
+  await assertPicked('Lines');
   await go('Month');
   await p.setViewportSize({ width: 1056, height: 754 });
   await selectedMonth.waitFor();
@@ -1034,6 +1099,31 @@ try {
   await designLine.press('Space');
   assert.equal(await designLine.getAttribute('aria-pressed'), 'false');
   assert.equal(await traces.count(), 4);
+  const usdTitles = await titles();
+  await go('Bars');
+  assert.deepEqual(await titles(), usdTitles);
+  assert.equal(await total.innerText(), original);
+  assert.equal(await p.locator('.project-ranking .rank-row[aria-pressed=true]').count(), 4);
+  assert.ok(await p.locator('.stacked-bar .other-projects').count());
+  await p.getByText('Other projects', { exact: true }).waitFor();
+  await snap('monthly-stacked');
+  await go('Tracked');
+  await assertPicked('Bars');
+  const designShown = () =>
+    p.locator('.project-lines .rank-row').filter({ hasText: 'Design studio' }).getAttribute('aria-pressed');
+  assert.equal(await designShown(), 'false');
+  await go('Week');
+  await assertPicked('Lines');
+  await assertPicked('Tracked');
+  assert.equal(await designShown(), 'false');
+  await go('Month');
+  await assertPicked('Bars');
+  await assertPicked('Tracked');
+  await go('Earnings');
+  await go('Lines');
+  assert.equal(await chartCode.inputValue(), 'USD');
+  assert.deepEqual(await titles(), usdTitles);
+  assert.equal(await designLine.getAttribute('aria-pressed'), 'false');
   await p.getByRole('button', { name: 'Show all', exact: true }).press('Enter');
   assert.equal(await toggles.count(), lineCount);
   assert.ok(
@@ -1150,8 +1240,10 @@ try {
   await p.getByRole('region', { name: 'Hours trend' }).waitFor();
   await selectedMonth.waitFor();
   assert.equal((await getState(p)).billing.hideAmounts, true);
-  assert.equal(await projectLines.count(), 0);
-  assert.equal(await traces.count(), 0);
+  await assertPicked('Tracked');
+  assert.equal(await p.locator('.earnings-trend').count(), 0);
+  assert.ok((await traces.count()) > 0, 'Tracked time remains available in private mode');
+  assert.match(await total.innerText(), /h/);
   const noAmounts = async () =>
     assert.doesNotMatch(
       await p.locator('main').innerHTML(),
@@ -1183,6 +1275,10 @@ try {
   await go('Project mix');
   await p.getByText(/No projects recorded/).waitFor();
   await go('6-month trend');
+  await assertPicked('Billable');
+  await assertPicked('Lines');
+  await go('Compare hours');
+  await go('Bars');
   assert.equal(await p.locator('.trend-bars').count(), 6);
   await go('This month');
   await selectedMonth.waitFor();

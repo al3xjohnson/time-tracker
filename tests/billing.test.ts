@@ -157,20 +157,37 @@ test('weekly bars agree with daily reports across midnight, overrides, holds, ca
       tracked: 31 * minute,
       billable: hour,
       earnings: { USD: 5000, EUR: 2500 },
+      byProject: {
+        1: { tracked: 5 * minute, billable: 30 * minute, earnings: { USD: 5000 } },
+        2: { tracked: 26 * minute, billable: 30 * minute, earnings: { EUR: 2500 } },
+      },
     });
     assert.deepEqual(week[Number(sunday) + 1], {
       day: tomorrow,
       tracked: 40 * minute,
       billable: 15 * minute,
       earnings: { USD: 2500 },
+      byProject: {
+        1: { tracked: 36 * minute, billable: 15 * minute, earnings: { USD: 2500 } },
+        2: { tracked: 4 * minute, earnings: {} },
+      },
     });
     assert.deepEqual(totals.earnings, { USD: 7500, EUR: 2500 });
     assert.equal(totals.pending, 15 * minute);
     assert.equal(totals.capped, 45 * minute);
     for (const [index, point] of week.entries()) {
       assert.equal(point.day, addDays(week[0].day, index));
-      const { tracked, billable, earnings } = report(data, { day: point.day, period: 'day' }, stamped).totals;
-      assert.deepEqual(point, { day: point.day, tracked, billable, earnings });
+      const daily = report(data, { day: point.day, period: 'day' }, stamped);
+      const { tracked, billable, earnings } = daily.totals;
+      const { byProject, ...dayTotals } = point;
+      assert.deepEqual(dayTotals, { day: point.day, tracked, billable, earnings });
+      assert.equal(Object.keys(byProject).length, daily.projects.length);
+      for (const row of daily.projects) {
+        const item = byProject[row.projectId];
+        assert.equal(item.tracked, row.tracked);
+        assert.equal(item.billable ?? 0, row.billable);
+        assert.deepEqual(item.earnings, row.earnings);
+      }
     }
   }
   assert.deepEqual(report(data, month, stamped).week, []);
@@ -317,21 +334,24 @@ test('trend follows the same local-day split, caps and currency totals as each r
   assert.equal(result.trend.length, 6);
   assert.deepEqual(result.trend.at(-3), {
     month: monthStart(dec, -2),
-    projectEarnings: {},
+    byProject: {},
     tracked: 0,
     billable: 0,
     earnings: {},
   });
   assert.deepEqual(result.trend.at(-2), {
     month: monthStart(dec, -1),
-    projectEarnings: { 1: { USD: 5000 } },
+    byProject: { 1: { tracked: 5 * minute, billable: 30 * minute, earnings: { USD: 5000 } } },
     tracked: 5 * minute,
     billable: 30 * minute,
     earnings: { USD: 5000 },
   });
   assert.deepEqual(result.trend.at(-1), {
     month: dec,
-    projectEarnings: { 1: { EUR: 7500 } },
+    byProject: {
+      1: { tracked: 41 * minute, billable: 45 * minute, earnings: { EUR: 7500 } },
+      2: { tracked: 23 * minute, earnings: {} },
+    },
     tracked: 64 * minute,
     billable: 45 * minute,
     earnings: { EUR: 7500 },
@@ -366,14 +386,27 @@ test('monthly project lines reconcile to the full currency totals even when a pr
   );
   const result = report(data, month, now);
   assert.equal(result.totals.held.USD, 5000);
-  assert.deepEqual(result.trend.at(-2)?.projectEarnings, { 2: { USD: 10000 } });
-  assert.deepEqual(result.trend.at(-1)?.projectEarnings, {
+  const pricedProjects = (point: (typeof result.trend)[number]) =>
+    Object.fromEntries(
+      Object.entries(point.byProject)
+        .filter(([, p]) => Object.keys(p.earnings).length)
+        .map(([id, p]) => [id, p.earnings]),
+    );
+  assert.deepEqual(pricedProjects(result.trend.at(-2)!), { 2: { USD: 10000 } });
+  assert.deepEqual(pricedProjects(result.trend.at(-1)!), {
     1: { USD: 200000 },
     3: { EUR: 5000, USD: 6250 },
     5: { USD: 0 },
   });
-  for (const { month: day, projectEarnings, earnings } of result.trend) {
+  for (const point of result.trend) {
+    const { month: day, earnings, byProject } = point;
+    const projectEarnings = pricedProjects(point);
     const monthly = report(data, { day, period: 'month' }, now);
+    assert.equal(Object.keys(byProject).length, monthly.projects.length);
+    for (const row of monthly.projects) {
+      assert.equal(byProject[row.projectId].tracked, row.tracked);
+      assert.equal(byProject[row.projectId].billable ?? 0, row.billable);
+    }
     const priced = monthly.projects.filter((row) => Object.keys(row.earnings).length);
     assert.deepEqual(projectEarnings, Object.fromEntries(priced.map((p) => [p.projectId, p.earnings])));
     const sum = {};

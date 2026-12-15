@@ -21,7 +21,12 @@ function blank() {
   };
 }
 export type Totals = ReturnType<typeof blank>;
-type ChartTotals = Pick<Totals, 'tracked' | 'billable' | 'earnings'>;
+// A missing value means there was no charge. An override of zero minutes
+// or a zero rate should still appear as an explicit zero on the graph.
+type Contribution = { tracked: number; billable?: number; earnings: Money };
+export type ChartPoint = Pick<Totals, 'tracked' | 'billable' | 'earnings'> & {
+  byProject: Record<number, Contribution>;
+};
 export type ProjectSummary = Totals & {
   projectId: number;
   rates: { rate: number | null; currency: string }[];
@@ -41,16 +46,19 @@ export type BillingReport = {
   elapsed: number;
   totals: Totals;
   projects: ProjectSummary[];
-  trend: (ChartTotals & { month: number; projectEarnings: Record<number, Money> })[];
-  week: (ChartTotals & { day: number })[];
+  trend: (ChartPoint & { month: number })[];
+  week: (ChartPoint & { day: number })[];
   budgets: BudgetPace[];
   projection?: Money;
   missingFutureRate?: boolean;
   entries: Record<number, Charge>;
 };
-function addChartTotals(t: ChartTotals, r: Charge) {
+function completed(r: Charge) {
+  return r.method === 'entry' || r.method === 'daily' || r.method === 'override';
+}
+function addChartTotals(t: Contribution, r: Charge) {
   t.tracked += r.tracked;
-  t.billable += billableHoursMs(r);
+  if (completed(r)) t.billable = (t.billable ?? 0) + billableHoursMs(r);
   if (r.amount !== null) credit(t.earnings, r.currency, r.amount);
 }
 function add(t: Totals, r: Charge) {
@@ -135,13 +143,14 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
   const totals = blank();
   const byProject = new Map<number, ProjectSummary>();
   // Use local midnights, including days with no entries and 23/25-hour days.
-  const week =
+  const week: BillingReport['week'] =
     query.period === 'week'
       ? Array.from({ length: 7 }, (_, i) => ({
           day: addDays(from, i),
           tracked: 0,
           billable: 0,
-          earnings: {} as Money,
+          earnings: {},
+          byProject: {},
         }))
       : [];
   const byDay = new Map(week.map((d) => [d.day, d]));
@@ -150,7 +159,7 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
       ? Array.from({ length: 6 }, (_, i) => ({
           month: monthStart(from, i - 5),
           earnings: {},
-          projectEarnings: {},
+          byProject: {},
           tracked: 0,
           billable: 0,
         }))
@@ -161,10 +170,7 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
     const point = trend.findLast((t) => t.month <= r.day) ?? byDay.get(r.day);
     if (point) {
       addChartTotals(point, r);
-      // Only priced charges belong to a project line. Explicit zeroes still
-      // have a price, and a project can change currencies during the month.
-      if ('projectEarnings' in point && r.amount !== null)
-        credit((point.projectEarnings[r.projectId] ??= {}), r.currency, r.amount);
+      addChartTotals((point.byProject[r.projectId] ??= { tracked: 0, earnings: {} }), r);
     }
     if (r.day < from) continue;
     if (
@@ -192,10 +198,7 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
     if (query.period === 'day' && r.method === 'daily') project.daily = r;
     if (r.method === 'continued') project.continued = true;
     if (r.over) project.overages.push(r);
-    if (
-      ['entry', 'daily', 'override'].includes(r.method) &&
-      !project.rates.some((q) => q.rate === r.rate && q.currency === r.currency)
-    )
+    if (completed(r) && !project.rates.some((q) => q.rate === r.rate && q.currency === r.currency))
       project.rates.push({ rate: r.rate, currency: r.currency });
     let current = project.days.at(-1);
     if (!current || current.day !== r.day) {

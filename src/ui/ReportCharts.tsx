@@ -1,18 +1,18 @@
-import { useId, useState } from 'react';
-import { ChartNoAxesCombined, ChartPie, Gauge, Check } from 'lucide-react';
-import { currencyDigits, hour, monthStart } from '../billing';
+import { useMemo, useState } from 'react';
+import { ChartNoAxesCombined, ChartPie, Gauge, Check, ChartColumn, ChartLine } from 'lucide-react';
+import { monthStart } from '../billing';
 import type { BillingReport, ProjectSummary } from '../billing-report';
 import { budgetTime, usage } from '../budget';
 import { dayStart, type Project } from '../model';
-import { minute } from '../duration';
-import { money, moneyValue } from './Billing';
+import { moneyValue } from './Billing';
 import { BudgetChart } from './BudgetChart';
-import { earningsLines, ProjectLines, ProjectTraces, trendPath } from './EarningsLines';
-import { span, style, Tile } from './shared';
+import { SeriesLegend } from './SeriesLegend';
+import { TrendPlot, type PlotPoint } from './TrendPlot';
+import { projectSeries, type GraphStyle, type Measure, type Metric, type Visibility } from '../report-graphs';
+import { dateLabel, span, style, Tile, type UI } from './shared';
 
-type Trend = BillingReport['trend'];
 export type ReportRow = ProjectSummary & { project: Project; extra: number };
-export type Metric = 'tracked' | 'billable' | 'earnings';
+type RankRow = Pick<ReportRow, 'project' | 'tracked' | 'billable' | 'earnings'>;
 type View = 'trend' | 'mix' | 'pace';
 
 export function monthName(t: number, short = false) {
@@ -22,8 +22,13 @@ export function monthName(t: number, short = false) {
   );
 }
 
-export function rankProjects(rows: ReportRow[], metric: Metric, currency: string, descending = true) {
-  const value = (r: ReportRow) => (metric === 'earnings' ? r.earnings[currency] : r[metric]);
+export function rankProjects<T extends RankRow>(
+  rows: T[],
+  metric: Metric,
+  currency: string,
+  descending = true,
+) {
+  const value = (r: T) => (metric === 'earnings' ? r.earnings[currency] : r[metric]);
   return rows.toSorted((a, b) => {
     const left = value(a),
       right = value(b);
@@ -57,7 +62,7 @@ function Bar({ value, max }: { value: number; max: number }) {
   );
 }
 
-export function HourBars({ row, max }: { row: ReportRow; max: number }) {
+export function HourBars({ row, max }: { row: RankRow; max: number }) {
   return (
     <span className="hour-bars" aria-hidden>
       <Bar value={row.tracked} max={max} />
@@ -92,233 +97,74 @@ export function CurrencyPicker({
   );
 }
 
-export function chartScale(max: number, currency: string | undefined, intervals: number) {
-  const unit = currency
-    ? 10 ** currencyDigits(currency)
-    : !max || max >= hour
-      ? hour
-      : max >= minute
-        ? minute
-        : 1000;
-  // Equal intervals, rounded up so the labels stay short.
-  const target = max / unit / intervals || 1;
-  const minimum = currency ? 1 / unit : unit === hour ? 0.5 : 1;
-  const magnitude = Math.max(minimum, 10 ** Math.floor(Math.log10(target)) / 2);
-  const step = Math.ceil(target / magnitude) * magnitude;
-  const top = intervals * step * unit;
-  const currencyOptions = currency
-    ? ({ style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: 0 } as const)
-    : {};
-  const compact = new Intl.NumberFormat(undefined, {
-    ...currencyOptions,
-    notation: 'compact',
-    maximumFractionDigits: currency && step < 1 ? currencyDigits(currency) : 1,
-  });
-  // The axis and legend already identify currencies such as CHF. Keep point labels short.
-  const pointLabel = new Intl.NumberFormat(undefined, {
-    ...(currency && compact.format(0).includes(currency) ? {} : currencyOptions),
-    ...(max / unit >= 10000
-      ? { notation: 'compact', maximumSignificantDigits: 3 }
-      : { maximumFractionDigits: currency && max / unit < 10 ? currencyDigits(currency) : 0 }),
-  });
-  const axis = (n: number) =>
-    compact.format(n) + (currency ? '' : unit === hour ? 'h' : unit === minute ? 'm' : 's');
-  return { unit, step, top, pointLabel, axis };
-}
-
-function TrendPlot({
-  trend,
-  selected,
-  currency,
-  now,
-  select,
-  lines,
-  highlight,
-}: {
-  trend: Trend;
-  lines: ReturnType<typeof earningsLines>;
-  highlight?: number;
-  selected: number;
-  currency?: string;
-  now: number;
-  select: (month: number) => void;
-}) {
-  const id = useId();
-  const values = trend.map((t) => (currency ? (t.earnings[currency] ?? 0) : Math.max(t.tracked, t.billable)));
-  const max = Math.max(...values);
-  const { unit, step, top, pointLabel, axis } = chartScale(max, currency, 3);
-  const amounts: (number | undefined)[] = currency ? trend.map((t) => t.earnings[currency]) : [];
-  const path = trendPath(amounts, top);
-  const visible = lines.filter((line) => line.visible);
-  const focused = visible.find((line) => line.project.id === highlight);
-  const current = monthStart(now);
-  const partial = trend.at(-1)!.month === current;
-  return (
-    <div className="trend-panel">
-      <div className="spread chart-caption">
-        {currency ? (
-          <span className="chart-key">
-            <span>
-              <i className={lines.length ? 'total-key' : 'earned-color'} />
-              {lines.length ? 'Total earnings' : 'Estimated earnings'} · {currency}
-            </span>
-          </span>
-        ) : (
-          <HoursKey />
-        )}
-        {partial && (
-          <small>
-            {monthName(now, true)} 1–{new Date(now).getDate()}
-          </small>
-        )}
-      </div>
-      <div className="trend" role="group" aria-label="Choose a month">
-        <div className="trend-axis" aria-hidden>
-          {[3, 2, 1, 0].map((k) => (
-            <span key={k}>{axis(k * step)}</span>
-          ))}
-        </div>
-        <div className="trend-plot">
-          <svg aria-hidden viewBox="0 0 600 180" preserveAspectRatio="none">
-            {[0, 60, 120, 180].map((y) => (
-              <line key={y} x1="0" x2="600" y1={y} y2={y} stroke="var(--line)" />
-            ))}
-            {currency && (
-              <>
-                <defs>
-                  <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
-                    <stop stopColor="var(--trend-color)" stopOpacity=".16" />
-                    <stop offset="1" stopColor="var(--trend-color)" stopOpacity=".01" />
-                  </linearGradient>
-                </defs>
-                {visible.length ? (
-                  <ProjectTraces
-                    lines={visible}
-                    selected={trend.findIndex((m) => m.month === selected)}
-                    top={top}
-                    highlight={focused?.project.id}
-                  />
-                ) : (
-                  !amounts.includes(undefined) && <path d={path + ' V180 H50 Z'} fill={'url(#' + id + ')'} />
-                )}
-                <path
-                  d={path}
-                  fill="none"
-                  stroke="var(--trend-color)"
-                  strokeWidth={lines.length ? 3 : 2.5}
-                  strokeLinejoin="round"
-                  vectorEffect="non-scaling-stroke"
-                />
-              </>
-            )}
-          </svg>
-          {trend.map(({ month, tracked, billable }, i) => {
-            const amount = amounts[i];
-            const label = currency
-              ? typeof amount === 'number'
-                ? money(amount, currency)
-                : 'No priced work in ' + currency
-              : span(tracked) + ' tracked, ' + span(billable) + ' billable';
-            const description =
-              monthName(month) +
-              (month === current ? ' through day ' + new Date(now).getDate() : '') +
-              ' · ' +
-              label;
-            const low =
-              !visible.length &&
-              i > 0 &&
-              i < values.length - 1 &&
-              values[i] < Math.min(values[i - 1], values[i + 1]) &&
-              values[i] > top * 0.22;
-            // Leave room for a rising segment on either side of the value.
-            // With project lines underneath, keep the total label above them.
-            const rise = (Math.max(values[i - 1] ?? 0, values[i + 1] ?? 0) - values[i]) / top;
-            return (
-              <button
-                key={month}
-                title={description}
-                aria-description={description}
-                aria-pressed={month === selected}
-                disabled={month < 0}
-                onClick={() => select(month)}
-              >
-                <span className="trend-label">{monthName(month, true)}</span>
-                {currency && amount === undefined ? (
-                  <span className="trend-gap">—</span>
-                ) : currency ? (
-                  <span className="trend-point" style={{ bottom: (100 * values[i]) / top + '%' }}>
-                    <span
-                      className={low ? 'below' : ''}
-                      style={low ? undefined : { bottom: Math.max(12, 6 + 44 * rise) }}
-                    >
-                      {pointLabel.format(values[i] / unit)}
-                    </span>
-                  </span>
-                ) : (
-                  <span className="trend-bars">
-                    <i className="tracked-color" style={{ height: (100 * tracked) / top + '%' }} />
-                    <i className="billable-color" style={{ height: (100 * billable) / top + '%' }} />
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function ProjectRanking({
   rows,
+  metric,
   currency,
-  month,
+  caption,
   open,
 }: {
-  rows: ReportRow[];
+  rows: RankRow[];
+  metric: Measure;
   currency?: string;
-  month: number;
-  open: (projectId?: number) => void;
+  caption: string;
+  open?: (projectId?: number) => void;
 }) {
-  const top = rankProjects(rows, currency ? 'earnings' : 'tracked', currency ?? '').slice(0, 5);
+  const sort = metric === 'compare' ? 'tracked' : metric;
+  const top = rankProjects(rows, sort, currency ?? '').slice(0, 5);
+  const value = (r: RankRow) =>
+    currency ? r.earnings[currency] : metric === 'billable' ? r.billable : r.tracked;
   const max = Math.max(
     1,
-    ...top.map((row) => (currency ? (row.earnings[currency] ?? 0) : Math.max(row.tracked, row.billable))),
+    ...top.map((row) => (metric === 'compare' ? Math.max(row.tracked, row.billable) : (value(row) ?? 0))),
   );
+  const total = (field: 'tracked' | 'billable') => span(rows.reduce((sum, row) => sum + row[field], 0));
+  const Row = open ? 'button' : 'div';
   return (
     <div className="project-ranking">
       <div className="spread chart-caption">
         <h2>{rows.length > 5 ? 'Top 5 projects' : 'By project'}</h2>
         <small>
-          {monthName(month, true)} · {currency || 'Tracked / billable'}
+          {caption}
+          {currency ? ' · ' + currency : metric === 'compare' ? ' · Tracked / billable' : ''}
         </small>
       </div>
       {top.map((row) => {
         const p = row.project;
-        const amount = currency ? row.earnings[currency] : undefined;
+        const n = value(row);
         return (
-          <button
+          <Row
             key={p.id}
             className="project rank-row"
             style={style(p.color)}
-            onClick={() => open(p.id)}
-            title={'Show details for ' + p.name}
+            onClick={open ? () => open(p.id) : undefined}
+            title={open ? 'Show details for ' + p.name : p.name}
           >
             <Tile p={p} />
             <span className="cut">{p.name}</span>
             <strong>
-              {currency
-                ? amount === undefined
+              {metric === 'compare'
+                ? span(row.tracked) + ' / ' + span(row.billable)
+                : n === undefined
                   ? '—'
-                  : moneyValue(amount, currency)
-                : span(row.tracked) + ' / ' + span(row.billable)}
+                  : currency
+                    ? moneyValue(n, currency)
+                    : span(n)}
             </strong>
-            {currency ? <Bar value={amount ?? 0} max={max} /> : <HourBars row={row} max={max} />}
-          </button>
+            {metric === 'compare' ? <HourBars row={row} max={max} /> : <Bar value={n ?? 0} max={max} />}
+          </Row>
         );
       })}
-      {!rows.length && <p className="chart-empty">No time tracked this month</p>}
-      {rows.length > 5 && (
+      {!rows.length && <p className="chart-empty">No time tracked in this period</p>}
+      {metric === 'compare' && rows.length > 0 && (
+        <div className="spread comparison-total">
+          All projects
+          <strong>
+            {total('tracked')} / {total('billable')}
+          </strong>
+        </div>
+      )}
+      {open && rows.length > 5 && (
         <button className="tlink" onClick={() => open()}>
           See all {rows.length} projects
         </button>
@@ -462,172 +308,349 @@ function ProjectMix({
   );
 }
 
-export type ChartSelection = { metric?: Metric; currency?: string };
-
-export function ChartControls({
-  label,
-  combined = false,
-  codes,
-  currency,
-  active,
-  change,
-}: {
-  label: string;
-  combined?: boolean;
-  codes: string[];
-  currency: string;
-  active: Metric;
-  change: (updates: ChartSelection) => void;
-}) {
-  const measures: [Metric, string][] = combined
-    ? [['tracked', 'Hours']]
-    : [
-        ['tracked', 'Tracked'],
-        ['billable', 'Billable'],
-      ];
-  if (codes.length) measures.push(['earnings', 'Earnings']);
-  if (measures.length < 2) return null;
-  return (
-    <div className="row chart-controls">
-      {active === 'earnings' && (
-        <CurrencyPicker
-          codes={codes}
-          selected={currency}
-          label="Chart currency"
-          change={(currency) => change({ currency })}
-        />
-      )}
-      <div className="seg" role="group" aria-label={label}>
-        {measures.map(([key, name]) => (
-          <button
-            key={key}
-            aria-pressed={active === key}
-            className={active === key ? 'picked' : ''}
-            onClick={() => change({ metric: key })}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export type ChartOptions = ChartSelection & {
+type Options = {
   view?: View;
-  hours?: boolean;
+  metric?: Measure;
+  mixMetric?: Metric;
+  currency?: string;
+  weekCurrency?: string;
   budget?: number;
-  lines?: Record<string, number[]>;
+  visibility?: Visibility;
+  week: GraphStyle;
+  month: GraphStyle;
 };
 
-export function ReportCharts({
-  rows,
-  projects,
-  report,
-  trend,
-  hidden,
-  now,
-  options,
-  change,
-  select,
-  open,
+function readStyle(period: 'week' | 'month'): GraphStyle {
+  try {
+    const value = localStorage.getItem('reports.' + period + '.graph');
+    if (value === 'bars' || value === 'lines') return value;
+  } catch {
+    // The graph works without persistent storage.
+  }
+  return period === 'week' ? 'bars' : 'lines';
+}
+
+// Only the two style preferences persist. Project selections, amounts and
+// report dates stay within the open Reports screen.
+export function useReportCharts() {
+  const [options, setOptions] = useState<Options>(() => ({
+    week: readStyle('week'),
+    month: readStyle('month'),
+  }));
+  const change = (updates: Partial<Options>) => setOptions((prev) => ({ ...prev, ...updates }));
+  const setGraph = (period: 'week' | 'month', style: GraphStyle) => {
+    change({ [period]: style });
+    try {
+      localStorage.setItem('reports.' + period + '.graph', style);
+    } catch {
+      // Still remember the selection while the report is open.
+    }
+  };
+  return { options, change, setGraph };
+}
+
+export type ChartState = ReturnType<typeof useReportCharts>;
+
+function ChartControls({
+  weekly,
+  view,
+  billable,
+  earnings,
+  active,
+  charts,
 }: {
-  rows: ReportRow[];
-  projects: Map<number, Project>;
-  report: BillingReport;
-  trend: Trend;
-  hidden: boolean;
-  now: number;
-  options: ChartOptions;
-  change: (updates: ChartOptions) => void;
-  select: (month: number) => void;
-  open: (id?: number) => void;
+  weekly: boolean;
+  view: 'trend' | 'mix';
+  billable: boolean;
+  earnings: boolean;
+  active: Measure;
+  charts: ChartState;
 }) {
-  const [highlight, setHighlight] = useState<number>();
-  const { budgets, from, totals } = report;
-  const view = options.view ?? 'trend';
-  const codes = hidden ? [] : [...new Set(trend.flatMap((t) => Object.keys(t.earnings)))].sort();
-  const currency =
-    options.currency && codes.includes(options.currency)
-      ? options.currency
-      : (Object.keys(totals.earnings).sort()[0] ?? codes[0]);
-  const metric = view === 'trend' ? (options.hours ? 'tracked' : 'earnings') : (options.metric ?? 'tracked');
-  const active = metric === 'earnings' && !codes.length ? 'tracked' : metric;
-  const earnings = active === 'earnings';
-  const lines =
-    view === 'trend' && earnings ? earningsLines(trend, projects, currency, options.lines?.[currency]) : [];
-  const views = [
-    ['trend', '6-month trend', ChartNoAxesCombined],
-    ['mix', 'Project mix', ChartPie],
-    ['pace', 'Budget pace', Gauge],
-  ] as const;
+  const { options, change, setGraph } = charts;
+  const period = weekly ? 'week' : 'month';
+  const label = weekly ? 'Weekly metric' : view === 'trend' ? 'Trend metric' : 'Project share by';
+  const measures: [Measure, string][] = [['tracked', 'Tracked']];
+  if (billable) measures.push(['billable', 'Billable']);
+  if (earnings) measures.push(['earnings', 'Earnings']);
+  if (view === 'trend' && billable) measures.push(['compare', 'Compare hours']);
   return (
-    <div className="report-charts">
-      <div className="chart-navigation">
-        <div className="chart-views" role="group" aria-label="Report graph">
-          {views.map(([value, label, Icon]) => (
-            <button key={value} aria-pressed={view === value} onClick={() => change({ view: value })}>
-              <Icon aria-hidden />
-              {label}
+    <>
+      {measures.length > 1 && (
+        <div className="seg chart-controls" role="group" aria-label={label}>
+          {measures.map(([key, name]) => (
+            <button
+              key={key}
+              aria-pressed={active === key}
+              className={active === key ? 'picked' : ''}
+              onClick={() =>
+                change(view === 'mix' && key !== 'compare' ? { mixMetric: key } : { metric: key })
+              }
+            >
+              {name}
             </button>
           ))}
         </div>
+      )}
+      {view === 'trend' && (
+        <div className="seg graph-style" role="group" aria-label="Graph style">
+          {(
+            [
+              ['bars', 'Bars', ChartColumn],
+              ['lines', 'Lines', ChartLine],
+            ] as const
+          ).map(([key, name, Icon]) => (
+            <button
+              key={key}
+              className={options[period] === key ? 'picked' : ''}
+              aria-pressed={options[period] === key}
+              onClick={() => setGraph(period, key)}
+            >
+              <Icon aria-hidden />
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+type Props = {
+  ui: UI;
+  charts: ChartState;
+  select: (date: number) => void;
+  open?: (id?: number) => void;
+} & (
+  | { days: BillingReport['week']; rows: RankRow[] }
+  | { report: BillingReport; trend: BillingReport['trend']; rows: ReportRow[] }
+);
+
+const views = [
+  ['trend', '6-month trend', ChartNoAxesCombined],
+  ['mix', 'Project mix', ChartPie],
+  ['pace', 'Budget pace', Gauge],
+] as const;
+
+function plotDates(props: Props): PlotPoint[] {
+  const now = props.ui.now;
+  if ('days' in props) {
+    const today = dayStart(now);
+    const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
+    return props.days.map((p) => ({
+      ...p,
+      date: p.day,
+      label: weekday.format(p.day) + ' ' + new Date(p.day).getDate(),
+      weekday: weekday.format(p.day),
+      description: dateLabel(p.day, true),
+      disabled: p.day > today || p.day < 0,
+      current: p.day === today,
+    }));
+  }
+  return props.trend.map((p) => {
+    const current = p.month === monthStart(now);
+    return {
+      ...p,
+      date: p.month,
+      label: monthName(p.month, true),
+      description: monthName(p.month) + (current ? ' through day ' + new Date(now).getDate() : ''),
+      disabled: p.month < 0,
+      current,
+    };
+  });
+}
+export function ReportCharts(props: Props) {
+  const { ui, charts, rows, select, open } = props;
+  const { options, change } = charts;
+  const { now, state } = ui;
+  const [highlight, setHighlight] = useState<number>();
+  const [preview, setPreview] = useState<number>();
+  const projects = useMemo(() => new Map(state.projects.map((p) => [p.id, p])), [state.projects]);
+  const weekly = 'days' in props;
+  const period = weekly ? 'week' : 'month';
+  const graph = options[period];
+  const view = weekly ? 'trend' : (options.view ?? 'trend');
+  const billable = !!state.billing?.policies.some((p) => p.terms.billable);
+  const points = plotDates(props);
+  const codes =
+    !billable || state.billing?.hideAmounts
+      ? []
+      : [...new Set(points.flatMap((p) => Object.keys(p.earnings)))].sort();
+  const requested = weekly ? options.weekCurrency : options.currency;
+  const currency =
+    requested && codes.includes(requested)
+      ? requested
+      : ((!weekly && codes.length ? Object.keys(props.report.totals.earnings).sort()[0] : undefined) ??
+        codes[0]);
+  const metric = view === 'mix' ? (options.mixMetric ?? 'tracked') : (options.metric ?? 'earnings');
+  const active = !billable || (metric === 'earnings' && !codes.length) ? 'tracked' : metric;
+  const earnings = active === 'earnings';
+  const compare = active === 'compare';
+  const code = earnings ? currency : undefined;
+  const selected = weekly ? -1 : points.findIndex((p) => p.date === props.report.from);
+  const index = preview ?? (weekly ? undefined : selected);
+  const inspected = index === undefined ? undefined : points[index];
+  const range = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+  const caption = inspected?.label ?? range.formatRange(points[0].date, points.at(-1)!.date);
+  const series =
+    view === 'trend' && !compare ? projectSeries(points, projects, active, currency, options.visibility) : [];
+  const partial = series.some((s) => s.visible) && series.some((s) => !s.visible);
+  // The week summary always includes hidden projects. A preview or selected
+  // month reads its exact total, including the distinction between zero and unpriced.
+  const total = !inspected
+    ? series.reduce((sum, line) => sum + line.total, 0)
+    : earnings
+      ? inspected.earnings[currency]
+      : active === 'billable'
+        ? inspected.billable
+        : inspected.tracked;
+  const picker = earnings && (
+    <CurrencyPicker
+      codes={codes}
+      selected={currency}
+      label="Chart currency"
+      change={(c) => change(weekly ? { weekCurrency: c } : { currency: c })}
+    />
+  );
+  const legend = earnings
+    ? 'Total earnings' + (codes.length === 1 ? ' · ' + currency : '')
+    : 'Total ' + active + ' hours';
+  const shown =
+    preview === undefined || !inspected
+      ? rows
+      : Object.entries(inspected.byProject).map(([id, p]) => ({
+          project: projects.get(Number(id))!,
+          tracked: p.tracked,
+          billable: p.billable ?? 0,
+          earnings: p.earnings,
+        }));
+  return (
+    <section
+      className={'report-charts' + (weekly ? ' week-chart' : '')}
+      aria-label={weekly ? 'Compare days' : 'Monthly graphs'}
+    >
+      <div className={'chart-navigation' + (weekly ? ' week-heading' : ' monthly-heading')}>
+        {weekly ? (
+          <h2>By day</h2>
+        ) : (
+          <div className="chart-views" role="group" aria-label="Report graph">
+            {views.map(([value, label, Icon]) => (
+              <button key={value} aria-pressed={view === value} onClick={() => change({ view: value })}>
+                <Icon aria-hidden />
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {view === 'mix' && picker}
         {view !== 'pace' && (
           <ChartControls
-            label={view === 'trend' ? 'Trend metric' : 'Project share by'}
-            combined={view === 'trend'}
-            codes={codes}
-            currency={currency}
+            weekly={weekly}
+            view={view}
+            billable={billable}
+            earnings={!!codes.length}
             active={active}
-            change={(update) =>
-              change(view === 'trend' && update.metric ? { hours: update.metric !== 'earnings' } : update)
-            }
+            charts={charts}
           />
         )}
       </div>
       {view === 'trend' ? (
         <section
-          className={
-            'trend-overview' + (earnings ? ' earnings-trend' : '') + (lines.length ? ' with-lines' : '')
-          }
+          className={'trend-overview graph-' + graph + (earnings ? ' earnings-trend' : '')}
           aria-label={earnings ? 'Earnings trend' : 'Hours trend'}
         >
-          <TrendPlot
-            trend={trend}
-            selected={from}
-            currency={earnings ? currency : undefined}
-            now={now}
-            select={select}
-            lines={lines}
-            highlight={highlight}
-          />
-          {lines.length ? (
-            <ProjectLines
-              lines={lines}
-              months={trend.map((t) => monthName(t.month, true))}
-              index={trend.findIndex((m) => m.month === from)}
-              total={totals.earnings[currency]}
+          <div className="trend-panel">
+            <div className="spread chart-caption">
+              {compare ? (
+                <HoursKey />
+              ) : (
+                <span className="chart-key">
+                  <span>
+                    {graph === 'lines' ? (
+                      <i className="total-key" />
+                    ) : (
+                      !series.some((s) => s.visible) && <i className="total-bar" />
+                    )}
+                    {legend}
+                    {picker}
+                  </span>
+                  {graph === 'bars' && partial && (
+                    <span>
+                      <i className="other-projects" />
+                      Other projects
+                    </span>
+                  )}
+                </span>
+              )}
+              {weekly ? (
+                <small>{range.formatRange(points[0].date, Math.min(points.at(-1)!.date, now))}</small>
+              ) : (
+                points.at(-1)!.current && (
+                  <small>
+                    {monthName(now, true)} 1–{new Date(now).getDate()}
+                  </small>
+                )
+              )}
+            </div>
+            <TrendPlot
+              points={points}
+              selected={selected}
+              weekly={weekly}
+              seconds={ui.state.settings.seconds}
+              graph={graph}
+              metric={active}
+              currency={code}
+              series={series}
+              highlight={highlight}
+              select={select}
+              preview={setPreview}
+            />
+          </div>
+          {series.length ? (
+            <SeriesLegend
+              series={series}
+              labels={points.map((p) => p.label)}
+              index={index}
+              caption={caption}
+              total={total}
               count={rows.length}
-              currency={currency}
+              currency={code}
+              graph={graph}
               open={open}
-              choose={(ids) => change({ lines: { ...options.lines, [currency]: ids } })}
+              choose={(selection) =>
+                change({
+                  visibility: selection.projects
+                    ? {
+                        ...options.visibility,
+                        projects: { ...options.visibility?.projects, ...selection.projects },
+                      }
+                    : selection,
+                })
+              }
               highlight={setHighlight}
             />
           ) : (
-            <ProjectRanking rows={rows} currency={earnings ? currency : undefined} month={from} open={open} />
+            <ProjectRanking rows={shown} currency={code} metric={active} caption={caption} open={open} />
           )}
         </section>
-      ) : view === 'mix' ? (
-        <ProjectMix rows={rows} currency={currency} metric={active} now={now} />
       ) : (
-        <BudgetChart
-          budgets={budgets}
-          projects={projects}
-          through={dayStart(Math.min(report.at, report.until - 1))}
-          selected={options.budget}
-          choose={(budget) => change({ budget })}
-        />
+        !weekly &&
+        (view === 'mix' ? (
+          <ProjectMix
+            rows={props.rows}
+            currency={currency}
+            metric={active === 'compare' ? 'tracked' : active}
+            now={now}
+          />
+        ) : (
+          <BudgetChart
+            budgets={props.report.budgets}
+            projects={projects}
+            through={dayStart(Math.min(props.report.at, props.report.until - 1))}
+            selected={options.budget}
+            choose={(budget) => change({ budget })}
+          />
+        ))
       )}
-    </div>
+    </section>
   );
 }

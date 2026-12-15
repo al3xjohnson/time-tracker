@@ -364,10 +364,20 @@ try {
       return nodes.every((node, i) => node.disabled === i > index);
     }),
   );
+  // Time-only reports have the same style switch and day drill-down, with
+  // no billing controls and no future points added to the line.
+  const graphStyle = page.getByRole('group', { name: 'Graph style' });
+  await graphStyle.getByRole('button', { name: 'Bars', pressed: true }).waitFor();
+  await click('Lines');
+  const line = page.locator('.week-chart .trend-plot > svg > path');
+  const plottedDays = await weekBars.evaluateAll((days) => days.filter((day) => !day.disabled).length);
+  assert.equal((await line.getAttribute('d')).match(/[ML]/g)?.length, plottedDays);
   await todayBar.click();
   await page.getByRole('button', { name: 'Day', exact: true, pressed: true }).waitFor();
   assert.equal(await page.locator('.week-chart').count(), 0);
   await click('Week');
+  await graphStyle.getByRole('button', { name: 'Lines', pressed: true }).waitFor();
+  await click('Bars');
   await click('Settings');
   const sunday = (checked) => page.getByRole('switch', { name: 'Start weeks on Sunday', checked });
   await sunday(false).click();

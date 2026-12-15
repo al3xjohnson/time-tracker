@@ -47,7 +47,8 @@ import { Dialog } from './Dialogs';
 import { BackupSettings, BackupDestination } from './Backups';
 import { BillingSettings } from './BillingSettings';
 import { BillingReportView, MonthPicker, ReportExport } from './BillingReport';
-import { trackedWeek, WeekChart } from './WeekChart';
+import { trackedWeek } from '../report-graphs';
+import { ReportCharts, useReportCharts } from './ReportCharts';
 import { ProjectBudget, ProjectRate, EntryCharge, DailyDetails, useReport } from './Billing';
 
 function Empty({ children }: { children: ReactNode }) {
@@ -503,6 +504,7 @@ export function Day({ ui }: { ui: UI }) {
 }
 export function Reports({ ui }: { ui: UI }) {
   const dayTab = useRef<HTMLButtonElement>(null);
+  const charts = useReportCharts();
   function openDay(day: number) {
     ui.setDate(day);
     ui.setPeriod('day');
@@ -545,7 +547,7 @@ export function Reports({ ui }: { ui: UI }) {
       </div>
       <HistoryStatus ui={ui} />
       {showBilling ? (
-        <BillingReportView ui={ui} openDay={openDay} />
+        <BillingReportView ui={ui} openDay={openDay} charts={charts} />
       ) : (
         ui.historyStatus !== 'loading' &&
         ui.historyStatus !== 'error' && (
@@ -564,7 +566,18 @@ export function Reports({ ui }: { ui: UI }) {
               Elapsed time counts overlapping time only once.
             </div>
             {week ? (
-              <WeekChart ui={ui} days={trackedWeek(ui, from)} open={openDay} />
+              <ReportCharts
+                ui={ui}
+                days={trackedWeek(state.entries, from, now)}
+                charts={charts}
+                select={openDay}
+                rows={projects.map((project) => ({
+                  project,
+                  tracked: d.totals.get(project.id)!,
+                  billable: 0,
+                  earnings: {},
+                }))}
+              />
             ) : (
               <Strip data={d} ui={ui} />
             )}

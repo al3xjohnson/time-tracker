@@ -58,13 +58,15 @@ For example, 19 hours plus three six-minute calls gives 19h 18m tracked. Roundin
 
 Choose **Day**, **Week** or **Month** in **Reports**, then pick a date. When a project has billing or a budget, Reports opens on **Month** by default. Under **Hours compared**, select **Tracked**, **Billable** or **Estimated** to sort projects. Select the same heading again to reverse the order. Open a project row to see its budget period, eligible time and review decisions. In a weekly or monthly report, expand **Daily breakdown** and select a date to see its day report. Open **How totals are calculated** to check how overlap, rounding and budgets affect the totals.
 
-On **Week**, the **By day** chart shows tracked project hours, including overlapping timers. For billable projects, switch to **Billable** to see the effect of rounding, caps and review decisions. Choose **Earnings** when the week has priced work and amounts are visible. Select a day on the chart to compare its projects. Select **Week** to return to the same week.
+**Week** starts with **Bars** for each day. **Month** starts with **Lines** for the last six months. Switch styles on either graph. Clockstitch remembers a separate choice for each view. Select a day to open its report, then select **Week** to return. Select a month on the graph to update the totals and project list.
 
-On **Month**, use the three views to explore the same report.
+- Choose **Tracked** to see project hours, including overlapping timers. **Billable** reflects rounding and hard caps. **Earnings** is available when amounts are visible and the graph includes priced work. A gap means no priced work in that currency. A point at zero means a zero charge.
+- Choose **Compare hours** to see tracked and billable time side by side as bars or as solid and dashed lines.
+- When multiple projects contribute, the graph shows up to five by default, ranked across the full week or six months. Select a project name to show or hide its contribution, or use **Total only** and **Show all**. The total always includes all projects. When some projects are hidden, their share of each bar appears in gray.
+- Hover over a day or month, or focus it with the keyboard, to see its project breakdown. Use a project’s arrow to open its details in the selected report.
 
-- **6-month trend** compares estimated earnings or tracked and billable hours. Choose a month on the graph to update the totals and project list. When at least two projects have priced work in the selected currency, the total appears alongside up to five project lines, ranked by earnings over the six months.
-  - Select a project name to toggle its line or its arrow to open details. **Total only** and **Show all** change the lines without affecting the total.
-  - A gap means no priced work. A point at zero means the calculated charge was zero.
+On **Month**, two other views sit beside **6-month trend**.
+
 - **Project mix** shows each project’s share of tracked hours, billable hours or earnings. Select a slice or a project name to see its share. Select it again to return to the total.
 - **Budget pace** shows completed work in each project’s budget period as of today or the end of the selected month. Select a project to see when usage reached each percentage of the displayed limit. A weekly budget may include work from the previous month. Usage includes time beyond a billing cap.
 

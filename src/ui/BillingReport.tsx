@@ -8,14 +8,12 @@ import { api, clock, dateLabel, duration, span, style, Tile, type UI } from './s
 import { usage, budgetTime } from '../budget';
 import { minute } from '../duration';
 import { MeterBar, money, moneyList, useReport, periodName } from './Billing';
-import { WeekChart } from './WeekChart';
+import { type Metric, withLiveTime } from '../report-graphs';
 import {
-  type ChartOptions,
-  type ChartSelection,
+  type ChartState,
   CurrencyPicker,
   HourBars,
   HoursKey,
-  type Metric,
   monthName,
   rankProjects,
   ReportCharts,
@@ -290,11 +288,17 @@ export function ReportExport({ ui }: { ui: UI }) {
   );
 }
 
-export function BillingReportView({ ui, openDay }: { ui: UI; openDay: (day: number) => void }) {
+export function BillingReportView({
+  ui,
+  openDay,
+  charts,
+}: {
+  ui: UI;
+  openDay: (day: number) => void;
+  charts: ChartState;
+}) {
   const { report, failed, retry } = useReport(ui, ui.period);
   const container = useRef<HTMLDivElement>(null);
-  const [charts, setCharts] = useState<ChartOptions>({});
-  const [weekly, setWeekly] = useState<ChartSelection>({});
   const [sort, setSort] = useState<{ metric: Metric; descending: boolean; currency?: string }>({
     metric: 'tracked',
     descending: true,
@@ -388,13 +392,17 @@ export function BillingReportView({ ui, openDay }: { ui: UI; openDay: (day: numb
   };
   const reviewNext = () => openProject(sorted.find((r) => r.flagged || r.pending)?.projectId);
   const timeline =
+    monthly &&
     pinned &&
     pinned.revision === ui.state.revision &&
     pinned.day === dayStart(at) &&
     pinned.trend.some((m) => m.month === from)
       ? pinned.trend
       : trend;
-  const points = timeline.map((m) => (m.month === from ? { ...m, tracked } : m));
+  // Pinned points keep the same six dates during drill-down. On return, use
+  // the fresh worker snapshot so the active timer never adds the same time twice.
+  const current = trend.at(-1);
+  const points = timeline.map((m) => (current && m.month === from ? withLiveTime(current, extra) : m));
   const selectMonth = (month: number) => {
     if (month === from) return;
     setPinned({ trend: points, revision: ui.state.revision, day: dayStart(at) });
@@ -436,26 +444,22 @@ export function BillingReportView({ ui, openDay }: { ui: UI; openDay: (day: numb
         )}
       </div>
       {ui.period === 'week' && (
-        <WeekChart
+        <ReportCharts
           ui={ui}
-          days={report.week.map((d) =>
-            d.day === dayStart(ui.now) ? { ...d, tracked: d.tracked + extra.total } : d,
-          )}
-          open={openDay}
-          options={weekly}
-          change={(updates) => setWeekly({ ...weekly, ...updates })}
+          days={report.week.map((d) => (d.day === dayStart(ui.now) ? withLiveTime(d, extra) : d))}
+          rows={rows}
+          charts={charts}
+          select={openDay}
+          open={openProject}
         />
       )}
       {monthly && (
         <ReportCharts
-          projects={byId}
+          ui={ui}
           rows={rows}
           report={report}
           trend={points}
-          now={ui.now}
-          hidden={!showMoney}
-          options={charts}
-          change={(updates) => setCharts({ ...charts, ...updates })}
+          charts={charts}
           select={selectMonth}
           open={openProject}
         />
