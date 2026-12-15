@@ -1,5 +1,15 @@
 ## Change and reason
 
+## What’s new
+
+<!-- Keep one option and replace the prompt with details. -->
+
+- **Included.** Link the in-app highlight and its changelog entry.
+- **Queued for release.** Link the `Unreleased` entry and describe any setup shortcut to add, change or remove.
+- **No highlight needed.** Briefly explain why.
+
+- [ ] Reviewer checked the decision against the diff and verified any affected setup shortcuts.
+
 ## Verification
 
 - [ ] Lint and formatting

@@ -32,6 +32,8 @@ Check the [workflow runs](https://github.com/clockstitch/clockstitch/actions/wor
 
 ### Approve a release on GitHub
 
+Before starting the workflow, [review the queued What’s new entries](#release-notes) for the planned version and merge any updates to the in-app list.
+
 1. Open [Actions → Publish Clockstitch](https://github.com/clockstitch/clockstitch/actions/workflows/publish.yml) and click **Run workflow**. Keep **main**, select **Publish** and choose **patch**, **minor** or **major**. Start the run whenever the changes you want are on main.
 2. Review the proposed version and notes in the run summary. GitHub builds both installers from the selected main commit with the proposed version and runs the full desktop checks, including Windows x64 and ARM64 and both Mac architectures.
 3. Once the installers and their provenance pass verification, review the final notes, source and workflow. Choose **Review deployments → release → Approve and deploy**. Check the five files on the resulting GitHub release.
@@ -50,8 +52,8 @@ If main or the previous release changes, start a new run to publish. Installer a
 
 The app ships its own offline highlights. GitHub release notes do not populate this list.
 
-1. During PR review, flag changes people should discover or configure. Add a plain-language bullet under `Unreleased` in [CHANGELOG.md](CHANGELOG.md) so it’s easy to find when preparing the release.
-2. When the release version is known, review those bullets and add selected changes to `releases` in [Highlights.tsx](src/ui/Highlights.tsx). Group entries by version, newest first. Give each a unique title, a short description and an icon. The newest highlighted version controls the unread dot. Leave the list unchanged for maintenance-only releases.
+1. Review the [Unreleased](CHANGELOG.md#unreleased) bullets added since the last release. Use the PR numbers to find each [What’s new decision](CONTRIBUTING.md#reviewing-whats-new) and any setup instructions.
+2. Add each **Queued for release** item to `releases` in [Highlights.tsx](src/ui/Highlights.tsx) under the planned version. Check that **Included** entries appear only once. Group entries by version, newest first. Give each a unique title, a short description and an icon. The newest highlighted version controls the unread dot. Leave the list unchanged for maintenance-only releases.
 3. Add an optional `action` for a current setup shortcut (`assistants` or `copies`). Remove the action when its destination is retired or replaced. Set `archive: true` to keep older items in history and catch-up views for people who skipped releases.
 4. Check the version against the planned release. Preview both themes and verify that setup works from **What’s new** and **Release history** stays read-only. Run the desktop tests and refresh the affected screenshots.
 

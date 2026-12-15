@@ -9,6 +9,16 @@ Use [Node 24 and the development setup](README.md#development). Keep patches foc
 
 Use [private reporting](SECURITY.md) for security findings. See [RELEASING.md](RELEASING.md) for maintainer steps.
 
+## Reviewing What’s new
+
+**Authors** consider what users need to discover or configure. Choose one option in the [PR template](.github/pull_request_template.md). For included or queued highlights, add a plain-language bullet under [Unreleased](CHANGELOG.md#unreleased) and append the PR number once it exists, for example `(#123)`.
+
+- **Included.** Link the entry in [Highlights.tsx](src/ui/Highlights.tsx) and the matching changelog bullet.
+- **Queued for release.** If the version is still undecided, link the bullet and describe any setup changes. The maintainer adds the highlight during [release preparation](RELEASING.md#release-notes).
+- **No highlight needed.** Give a short reason, such as “Only test fixtures changed.”
+
+**Reviewers** compare the decision with the diff before checking the box. If users need to discover or configure a change, check the linked entry or queued bullet. For renamed or retired features, check existing shortcuts even when the PR adds no highlight. Verify that affected buttons open the current setup screen from **What’s new** and that **Release history** stays read-only.
+
 ## Prevent repeat failures
 
 For a significant bug or recurring review correction, include the following evidence in the PR.
