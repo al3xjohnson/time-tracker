@@ -19,6 +19,7 @@ const labels: Record<BackupKind, string> = {
   manual: 'Manual',
   safety: 'Before restore',
   import: 'Before import',
+  upgrade: 'Before update',
 };
 const when = (ms: number) =>
   new Date(ms).toLocaleString(undefined, {
@@ -120,6 +121,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
   const [status, setStatus] = useState<BackupStatus>({ items: [], warning: '' });
   const [loaded, setLoaded] = useState(false);
   const sequence = useRef(0);
+  const inFlight = useRef(false);
   const [preview, setPreview] = useState<RestorePreview | null>(null);
   const [resume, setResume] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -159,7 +161,9 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
     };
   }, []);
   async function run(task: BackupTask) {
-    if (busy) return;
+    // A second action can arrive before React commits the disabled buttons.
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setNotice('');
     setError('');
@@ -190,6 +194,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
       setPreview(null);
       setError('Could not reach Clockstitch. Reopen the app and check your backups.');
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
@@ -233,8 +238,10 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
             </p>
           )}
           <small>
-            Clockstitch keeps the latest 10 automatic backups plus one per day for 30 active days. Manual and
-            pre-restore copies stay until you remove them.
+            Clockstitch keeps the latest 10 automatic backups plus one per day for 30 active days.{' '}
+            {status.items.some((item) => item.kind === 'upgrade')
+              ? 'Manual copies and copies made before updates, imports and restores stay until you remove them.'
+              : 'Manual and pre-restore copies stay until you remove them.'}
           </small>
         </div>
       )}
@@ -271,7 +278,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
         const Icon =
           item.kind === 'auto'
             ? History
-            : item.kind === 'safety' || item.kind === 'import'
+            : item.kind === 'safety' || item.kind === 'import' || item.kind === 'upgrade'
               ? ShieldCheck
               : DatabaseBackup;
         return (
@@ -322,7 +329,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
           </div>
           <p className="dialogcopy">
             Clockstitch will save a safety copy, then replace your projects, time entries and preferences.
-            Grok Bot and MCP access will turn off.
+            Local access will turn off. {ui.state.clients?.length ? 'All assistants will disconnect.' : ''}
           </p>
           {active > 0 && (
             <p className="danger">

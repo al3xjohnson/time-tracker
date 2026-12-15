@@ -8,6 +8,7 @@ const jobs = await Promise.all([
   build({
     ...common,
     platform: 'node',
+    loader: { '.md': 'text' },
     format: 'cjs',
     target: 'node22',
     entryPoints: [

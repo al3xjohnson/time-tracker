@@ -247,7 +247,10 @@ test('Version one databases preserve prior unclassified sessions', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'cs-v1-'));
   const file = join(dir, 'before.sqlite');
   const old = new DatabaseSync(file);
-  old.exec(`CREATE TABLE sessions(id INTEGER PRIMARY KEY,projectId INTEGER,start INTEGER,end INTEGER,note TEXT);
+  old.exec(`CREATE TABLE projects(id INTEGER PRIMARY KEY,name TEXT,color INTEGER,icon INTEGER,pinned INTEGER,archived INTEGER);
+ CREATE TABLE preferences(key TEXT PRIMARY KEY,value INTEGER);
+ INSERT INTO projects VALUES(1,'Studio',0,1,0,0);
+ CREATE TABLE sessions(id INTEGER PRIMARY KEY,projectId INTEGER,start INTEGER,end INTEGER,note TEXT);
  INSERT INTO sessions VALUES(1,1,1,2,'Original');PRAGMA user_version=1;`);
   old.close();
   const tracker = new Tracker(file);

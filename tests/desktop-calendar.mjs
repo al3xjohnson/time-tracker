@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { writeFile, mkdir } from 'node:fs/promises';
 import axe from 'axe-core';
-import { openDesktop, clean, click, tempHome, getState } from './desktop-fixture.mjs';
+import {
+  openDesktop,
+  captureFailure,
+  saveWindowCoverage,
+  clean,
+  click,
+  tempHome,
+  getState,
+} from './desktop-fixture.mjs';
 
 const dir = await tempHome();
 const samples = process.env.CLOCKSTITCH_CALENDAR_SHOTS;
@@ -154,9 +162,13 @@ try {
   await click(again.main, 'Skip meeting');
   await again.main.getByText('All caught up').waitFor();
   await checkAccounts(app, again.main);
+  await saveWindowCoverage(app, 'main');
   console.log(
     'Multiple accounts, project defaults, calendar import, prompts, keyboard review, billing, deferral, restart and accessible layouts passed.',
   );
+} catch (error) {
+  await captureFailure('desktop-calendar', app, error);
+  throw error;
 } finally {
   await clean(dir, app);
 }

@@ -1,6 +1,7 @@
 import { flipFuses, FuseV1Options as F, FuseVersion } from '@electron/fuses';
 import { packager } from '@electron/packager';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { cache, runtime, version } from './runtime.mjs';
 export async function bundleApp(platform, arch, out) {
@@ -36,6 +37,25 @@ export async function bundleApp(platform, arch, out) {
     ],
     win32metadata: { CompanyName: 'Clockstitch', FileDescription: 'Clockstitch time tracker' },
   });
+  if (mac) {
+    const helpers = resolve(dir, 'Clockstitch.app/Contents/Helpers');
+    await mkdir(helpers, { recursive: true });
+    execFileSync('xcrun', [
+      'clang',
+      '-arch',
+      'arm64',
+      '-arch',
+      'x86_64',
+      '-mmacosx-version-min=12.0',
+      '-O2',
+      '-fobjc-arc',
+      '-framework',
+      'Foundation',
+      'scripts/installers/mac-update.m',
+      '-o',
+      resolve(helpers, 'ClockstitchUpdate'),
+    ]);
+  }
   // Keep the CLI/MCP entry point and Playwright's installed-binary inspector.
   // Runtime switches must be written before signing either platform.
   await flipFuses(resolve(dir, mac ? 'Clockstitch.app' : 'Clockstitch.exe'), {

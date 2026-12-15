@@ -2,7 +2,7 @@ import type { CalendarStatus } from '../meetings';
 import { MeetingReview, MeetingPrompt } from './Meetings';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { TriangleAlert } from 'lucide-react';
+import { CircleArrowUp, RotateCw, TriangleAlert } from 'lucide-react';
 import {
   dayStart,
   weekStart,
@@ -32,7 +32,8 @@ import {
   live,
 } from './shared';
 import { Timers } from './Timers';
-import { Day, History, Reports, Projects, Settings, Bot } from './Views';
+import { Day, History, Reports, Projects, Settings } from './Views';
+import { Bot } from './Integrations';
 import { ConfirmStart, EditorDialog, RequestDialog } from './Dialogs';
 
 function Navigation({ ui }: { ui: UI }) {
@@ -60,7 +61,6 @@ function Navigation({ ui }: { ui: UI }) {
   const count = running(ui.state).length;
   const waiting = ui.calendar?.pending.length ?? 0;
   const reviewLabel = 'Review ' + waiting + (waiting === 1 ? ' meeting' : ' meetings');
-  const attention = [backupWarning, ui.update?.latest && 'Update available'].filter(Boolean).join(' · ');
   function link(page: Page) {
     const [label, Icon] = pages[page];
     const selected =
@@ -70,7 +70,7 @@ function Navigation({ ui }: { ui: UI }) {
       page === 'history' && waiting
         ? reviewLabel
         : page === 'settings'
-          ? attention
+          ? backupWarning
           : page === 'timers' && count
             ? count + ' running'
             : '';
@@ -96,11 +96,6 @@ function Navigation({ ui }: { ui: UI }) {
             {count}
           </b>
         )}
-        {page === 'settings' && ui.update?.latest && (
-          <b className="badge update-badge" aria-hidden="true" title="Update available">
-            ↑
-          </b>
-        )}
       </button>
     );
   }
@@ -112,6 +107,47 @@ function Navigation({ ui }: { ui: UI }) {
         {destinations.map(link)}
       </nav>
     </header>
+  );
+}
+function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean }) {
+  const { latest, stage, error } = update;
+  const failed = stage === 'error';
+  const label =
+    stage === 'checking'
+      ? 'Checking…'
+      : stage === 'installing'
+        ? 'Installing…'
+        : stage === 'restarting'
+          ? 'Restarting…'
+          : stage === 'ready'
+            ? 'Restart to update'
+            : latest
+              ? 'Retry update'
+              : 'Check for updates';
+  return (
+    <section className="update-banner" aria-label="Clockstitch update">
+      {failed ? <TriangleAlert /> : <CircleArrowUp />}
+      <div role="status">
+        <strong>
+          {failed
+            ? 'Update unsuccessful.'
+            : stage === 'checking'
+              ? 'Checking for updates.'
+              : busy
+                ? 'Updating Clockstitch to ' + latest + '.'
+                : 'Clockstitch ' + latest + ' is ready.'}
+        </strong>{' '}
+        <span>{error ?? (latest ? 'Timers keep running while the app restarts.' : '')}</span>
+      </div>
+      <button
+        className="primary"
+        disabled={busy || stage === 'checking'}
+        onClick={() => void api.updates(stage === 'ready' ? 'install' : 'check')}
+      >
+        {stage === 'ready' && <RotateCw />}
+        {label}
+      </button>
+    </section>
   );
 }
 const screens = {
@@ -170,10 +206,31 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   }, []);
   const [theme, setTheme] = useState(setup.theme);
   const [update, setUpdate] = useState<UpdateStatus>();
+  // Keep the banner through a re-check after an expired offer or failed restart,
+  // so the check's progress and any error stay where the user clicked.
+  const [updateBannerVisible, setUpdateBannerVisible] = useState(false);
+  function receive(value: UpdateStatus) {
+    setUpdate(value);
+    setUpdateBannerVisible(
+      (shown) =>
+        value.stage === 'ready' ||
+        value.stage === 'installing' ||
+        value.stage === 'restarting' ||
+        !!value.manualDownload ||
+        (shown && (value.stage === 'checking' || value.stage === 'error')),
+    );
+  }
+  const updating = update?.stage === 'installing' || update?.stage === 'restarting';
   useEffect(() => {
     if (compact) return;
-    const off = api.onUpdate(setUpdate);
-    void api.updates('status').then(setUpdate);
+    let received = false;
+    const off = api.onUpdate((value) => {
+      received = true;
+      receive(value);
+    });
+    void api.updates('status').then((value) => {
+      if (!received) receive(value);
+    });
     return off;
   }, []);
   const [page, setPage] = useState<Page>('timers');
@@ -193,7 +250,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     today = dayStart(now);
   const date = past ?? today;
   const week = weekStart(date, sundayStart);
-  const needsHistory = week < (state.since ?? -Infinity) && ['reports', 'day', 'history'].includes(page);
+  const since = state.since ?? -Infinity;
+  const needsHistory = week < since && ['reports', 'day', 'history'].includes(page);
   const [history, setHistory] = useState<{
     week: number;
     revision: number;
@@ -225,13 +283,11 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
             ...state,
             entries: [
               ...state.entries,
-              ...selected.entries.filter(
-                (e) => projectIds.has(e.projectId) && (e.end ?? Infinity) < (state.since ?? Infinity),
-              ),
+              ...selected.entries.filter((e) => projectIds.has(e.projectId) && (e.end ?? Infinity) < since),
             ].sort((a, b) => b.start - a.start || b.id - a.id),
           }
         : state,
-    [state, selected, projectIds],
+    [state, selected, projectIds, since],
   );
   const [editor, setEditor] = useState<Editor | null>(null);
   const [conflict, setConflict] = useState<{ action: StartAction; name: string; revision: number } | null>(
@@ -261,9 +317,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   useEffect(() => {
     // A connector asking for permission must not discard an unsaved form.
     setEditor((current) => {
-      if (current?.kind === 'session' && current.entry) {
+      if (current?.kind === 'session') {
         if (needsHistory && (!currentHistory || selected?.failed)) return current;
-        const fresh = displayed.entries.find((e) => e.id === current.entry!.id);
+        const fresh = displayed.entries.find((e) => e.id === current.entry.id);
         if (!fresh) return null;
         if (current.entry.end === null && fresh.end !== null) {
           if (stopping.current === fresh.id) return current;
@@ -288,7 +344,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   }, [message]);
   useEffect(() => {
     const off = api.onShow((view) => {
-      if (document.querySelector('dialog[open]')) return;
+      if (updating || document.querySelector('dialog[open]')) return;
       if (/^edit:\d+$/.test(view)) {
         const project = state.projects.find((p) => p.id === Number(view.slice(5)));
         if (project) open({ kind: 'project', project });
@@ -317,7 +373,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       off();
       window.removeEventListener('blur', hide);
     };
-  }, [state.projects]);
+  }, [state.projects, updating]);
   useEffect(() => {
     if (!compact && !document.querySelector('dialog[open]'))
       document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
@@ -333,11 +389,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   function open(value: Editor) {
     setError('');
     notify('');
-    setEditor(
-      value.kind === 'session' && !value.entry && !ordered(state.projects).length
-        ? { kind: 'project' }
-        : value,
-    );
+    setEditor(value);
   }
   function close() {
     setEditor(null);
@@ -380,20 +432,22 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         ) {
           const count = undo?.revision === revision ? undo.count + 1 : 1;
           setUndo({ entry, revision: revision + 1, count });
-          // The undo notice only renders in Time entries, so acknowledge the delete elsewhere.
-          if (page !== 'day' && page !== 'history') notify('Time entry deleted');
         } else notify('Time entry deleted');
       }
-      if (a.kind === 'answer') {
+      if (a.kind === 'undoAutomatic') notify('Automatic change undone');
+      if (a.kind === 'answer' && state.pending) {
         const messages = {
           start: 'Timer started',
           stop: 'Timer stopped',
           create: 'Project created',
+          add: 'Time added',
+          edit: 'Time entry updated',
+          delete: 'Time entry deleted',
           import: 'CSV import approved',
           export: 'CSV export approved',
         };
         if (a.decision === 'deny') notify('Request denied');
-        else if (state.pending) notify(messages[state.pending.op]);
+        else notify(messages[state.pending.op]);
       }
       return true;
     } catch {
@@ -432,6 +486,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       }
     },
     update,
+    updateBannerVisible,
     weekly,
     setWeekly,
     state: displayed,
@@ -471,6 +526,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
+        updating ||
         e.defaultPrevented ||
         e.repeat ||
         e.metaKey ||
@@ -502,7 +558,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [state, page, date, today, editor, conflict]);
+  }, [state, page, date, today, editor, conflict, updating]);
   useEffect(() => {
     if (page === 'meetings' && prompt) setPrompt(undefined);
   }, [page, prompt]);
@@ -514,7 +570,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       ) : (
         <div className="page">
           <Navigation ui={ui} />
-          <main className="main" key={page === 'settings' ? page + preferencesVisit : page}>
+          {update && updateBannerVisible && <UpdateBanner update={update} busy={updating} />}
+          <main className="main" inert={updating} key={page === 'settings' ? page + preferencesVisit : page}>
             {prompt && page !== 'meetings' && !!calendar?.pending.length && (
               <MeetingPrompt ui={ui} prompt={prompt} dismiss={() => setPrompt(undefined)} />
             )}
@@ -545,10 +602,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     </div>
   );
 }
-const root = createRoot(document.getElementById('root')!);
-Promise.all([
-  api.get(),
-  compact ? { theme: 'system' as const, path: '', mcp: '', helper: '', prompt: '' } : api.setup(),
-])
+export const root = createRoot(document.getElementById('root')!);
+Promise.all([api.get(), compact ? { theme: 'system' as const, path: '' } : api.setup()])
   .then(([initial, setup]) => root.render(<App initial={initial} setup={setup} />))
   .catch((e) => root.render(<p role="alert">Clockstitch could not open your timers. {e.message}</p>));

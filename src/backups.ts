@@ -25,13 +25,15 @@ import {
   type BackupItem,
   type BackupKind,
   type BackupStatus,
+  type BackupReply,
   type Data,
   type RestorePreview,
   type State,
 } from './model';
-import { Tracker } from './store';
+import type { Tracker } from './store';
+import { readData } from './rows';
 
-const filePattern = /^Clockstitch-(\d{13})-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite$/;
+const filePattern = /^Clockstitch-(\d{13})-(auto|manual|safety|import|upgrade)-[a-f0-9]{8}\.sqlite$/;
 const version = 1;
 const hour = 3600000;
 const id = z.number().int().positive();
@@ -53,8 +55,6 @@ const content = z.strictObject({
     seconds: z.boolean(),
     shortcuts: z.boolean(),
     sundayStart: z.boolean(),
-    connector: z.literal(false),
-    control: z.literal(false),
   }),
 });
 const invalid = 'Choose an intact Clockstitch backup. This file is damaged or has an unsupported format.';
@@ -106,6 +106,7 @@ function readBackupHeader(file: string) {
           "SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view') OR upper(sql) LIKE 'CREATE VIRTUAL%'",
         )
         .get() ||
+      db.prepare("SELECT 1 FROM preferences WHERE key IN ('connector','control') AND value<>0").get() ||
       db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok' ||
       db.prepare('PRAGMA foreign_key_check').get()
     )
@@ -113,7 +114,7 @@ function readBackupHeader(file: string) {
     const rows = db.prepare('SELECT version,created,kind,checksum FROM clockstitch_backup').all();
     if (rows.length !== 1 || rows[0].version !== version) throw Error(invalid);
     const created = instant.parse(rows[0].created);
-    const kind = z.enum(['auto', 'manual', 'safety', 'import']).parse(rows[0].kind);
+    const kind = z.enum(['auto', 'manual', 'safety', 'import', 'upgrade']).parse(rows[0].kind);
     const checksum = z
       .string()
       .regex(/^[0-9a-f]{64}$/)
@@ -128,7 +129,7 @@ function readBackupHeader(file: string) {
 export function readBackup(file: string) {
   const { db, created, kind, checksum } = readBackupHeader(file);
   try {
-    const data = Tracker.readData(db);
+    const data = readData(db);
     if (checksum !== fingerprint(data, created, kind)) throw Error(invalid);
     validateRows(data);
     return { created, kind, data, checksum };
@@ -180,7 +181,7 @@ class BackupCopies {
   private readonly config: string;
   constructor(
     private local: string,
-    private clock: () => number = Date.now,
+    private clock: () => number,
   ) {
     this.config = join(local, '..', 'backup-destination.json');
     try {
@@ -350,6 +351,62 @@ class BackupCopies {
   }
 }
 
+function ensureFolder(folder: string) {
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  if (!lstatSync(folder).isDirectory()) throw Error('The backup folder is unavailable.');
+}
+
+// Keep portable backups at format 1. Local connection credentials and history
+// never travel with the user's projects, time entries and preferences.
+export function saveLocalBackup(
+  folder: string,
+  kind: BackupKind,
+  created: number,
+  writeSnapshot: (file: string) => void,
+) {
+  ensureFolder(folder);
+  const suffix = randomUUID().slice(0, 8);
+  const file = `Clockstitch-${created}-${kind}-${suffix}.sqlite`;
+  const temporary = join(folder, '.' + file + '.partial');
+  let checksum: string;
+  try {
+    writeSnapshot(temporary);
+    const copy = new DatabaseSync(temporary);
+    try {
+      copy.exec(`PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;
+          BEGIN;
+          PRAGMA user_version=1;
+          DROP TABLE IF EXISTS clients;
+          DROP TABLE IF EXISTS activity;
+          DROP TABLE IF EXISTS time_requests;
+          DELETE FROM preferences WHERE key IN ('connector','control');
+          CREATE TABLE clockstitch_backup(version INTEGER, created INTEGER, kind TEXT, checksum TEXT);
+        `);
+      // The UI may commit another change during VACUUM. Hash and validate
+      // the exact standalone snapshot we are about to publish.
+      const snapshot = readData(copy);
+      validateRows(snapshot);
+      checksum = fingerprint(snapshot, created, kind);
+      copy.prepare('INSERT INTO clockstitch_backup VALUES(?,?,?,?)').run(version, created, kind, checksum);
+      copy.exec('COMMIT');
+    } finally {
+      copy.close();
+    }
+    const verified = readBackup(temporary);
+    if (verified.checksum !== checksum) throw Error('Backup verification failed.');
+    const fd = openSync(temporary, 'r+');
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temporary, join(folder, file));
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+  return { file, created, checksum };
+}
+
 export class Backups {
   private copies: BackupCopies;
   readonly folder: string;
@@ -376,15 +433,14 @@ export class Backups {
     if (path) this.create('manual');
   }
   ensure() {
-    mkdirSync(this.folder, { recursive: true, mode: 0o700 });
-    if (!lstatSync(this.folder).isDirectory()) throw Error('The backup folder is unavailable.');
+    ensureFolder(this.folder);
   }
   clearInterrupted() {
     this.ensure();
     for (const file of readdirSync(this.folder)) {
       // Only a newly started single-instance backup worker calls this.
       if (
-        /^\.Clockstitch-\d{13}-(auto|manual|safety|import)-[a-f0-9]{8}\.sqlite\.partial(?:-journal|-wal|-shm)?$/.test(
+        /^\.Clockstitch-\d{13}-(auto|manual|safety|import|upgrade)-[a-f0-9]{8}\.sqlite\.partial(?:-journal|-wal|-shm)?$/.test(
           file,
         )
       ) {
@@ -404,6 +460,9 @@ export class Backups {
         items.push({ file, created: Number(match[1]), kind: match[2] as BackupKind, size: stat.size });
     }
     return items.sort((a, b) => b.created - a.created);
+  }
+  failure(error: unknown): BackupReply {
+    return { error: error instanceof Error ? error.message : 'Backup failed.', status: this.status() };
   }
   status(): BackupStatus {
     try {
@@ -448,46 +507,10 @@ export class Backups {
     }
   }
   create(kind: BackupKind) {
-    this.ensure();
-    const created = this.clock(),
-      suffix = randomUUID().slice(0, 8);
-    const file = `Clockstitch-${created}-${kind}-${suffix}.sqlite`;
-    const temporary = join(this.folder, '.' + file + '.partial');
-    let checksum: string;
-    try {
-      this.store.writeSnapshot(temporary);
-      const copy = new DatabaseSync(temporary);
-      try {
-        copy.exec(`PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;
-          BEGIN;
-          DELETE FROM preferences WHERE key IN ('connector','control');
-          CREATE TABLE clockstitch_backup(version INTEGER, created INTEGER, kind TEXT, checksum TEXT);
-        `);
-        // The UI may commit another change during VACUUM. Hash and validate
-        // the exact standalone snapshot we are about to publish.
-        const snapshot = Tracker.readData(copy);
-        validateRows(snapshot);
-        checksum = fingerprint(snapshot, created, kind);
-        copy.prepare('INSERT INTO clockstitch_backup VALUES(?,?,?,?)').run(version, created, kind, checksum);
-        copy.exec('COMMIT');
-      } finally {
-        copy.close();
-      }
-      const verified = readBackup(temporary);
-      if (verified.checksum !== checksum) throw Error('Backup verification failed.');
-      const fd = openSync(temporary, 'r+');
-      try {
-        fsyncSync(fd);
-      } finally {
-        closeSync(fd);
-      }
-      renameSync(temporary, join(this.folder, file));
-    } finally {
-      rmSync(temporary, { force: true });
-    }
+    const saved = saveLocalBackup(this.folder, kind, this.clock(), (file) => this.store.writeSnapshot(file));
     if (kind === 'auto') this.finishAutomatic();
-    this.copies.flush({ file, checksum });
-    return { file, created, checksum };
+    this.copies.flush({ file: saved.file, checksum: saved.checksum });
+    return saved;
   }
   // Called at launch, on a 30-second timer and before shutdown. Unchanged idle stores cost no writes.
   automatic(data: Data): boolean {

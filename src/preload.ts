@@ -22,7 +22,7 @@ const api: Bridge = {
   setLogin: (enabled) => ipcRenderer.invoke('login', enabled),
   moveToApplications: () => ipcRenderer.invoke('move-to-applications'),
   setTheme: (theme) => ipcRenderer.invoke('set-theme', theme),
-  checkHelper: () => ipcRenderer.invoke('check-helper'),
+  checkHelper: (client) => ipcRenderer.invoke('check-helper', client),
   backup: (task) => ipcRenderer.invoke('backup', task),
   onBackup: (fn) => subscribe<BackupStatus>('backups', fn),
   dispatch: (revision, action) => ipcRenderer.invoke('act', revision, action),
@@ -31,6 +31,6 @@ const api: Bridge = {
   show: (view) => ipcRenderer.send('show', view),
   hide: () => ipcRenderer.send('hide'),
   quit: () => ipcRenderer.send('quit'),
-  copy: (key) => ipcRenderer.invoke('copy', key),
+  copy: (key, client) => ipcRenderer.invoke('copy', key, client),
 };
 contextBridge.exposeInMainWorld('clockstitch', api);

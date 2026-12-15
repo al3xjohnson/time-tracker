@@ -1,0 +1,563 @@
+// Exercise renderer races with the real preload. Hold IPC replies until the
+// corresponding state, navigation or backup event has reached the window.
+import assert from 'node:assert/strict';
+import { cp } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import {
+  launchElectron,
+  captureFailure,
+  clean,
+  click,
+  getState,
+  saveWindowCoverage,
+  tempHome,
+} from './desktop-fixture.mjs';
+
+const home = await tempHome();
+const now = new Date(2026, 6, 15, 14, 32, 15).getTime();
+const env = { ...process.env, CLOCKSTITCH_DATA_DIR: home, FIXTURE_TIME: String(now) };
+delete env.ELECTRON_RUN_AS_NODE;
+let app;
+try {
+  // Expose unmount only in this test build to verify subscription cleanup.
+  const view = join(home, 'view');
+  await cp('build', view, { recursive: true });
+  await build({
+    stdin: {
+      contents: "import { root } from './src/ui/App'; window.dispose = () => root.unmount();",
+      resolveDir: process.cwd(),
+    },
+    platform: 'browser',
+    target: 'chrome135',
+    bundle: true,
+    minify: true,
+    outfile: join(view, 'ui.js'),
+    define: { 'process.env.NODE_ENV': '"production"' },
+  });
+  app = await launchElectron({ args: [resolve('tests/visual-app.cjs')], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(5000);
+  await page.clock.setFixedTime(now);
+  const initial = await getState(page);
+  initial.clients = [{ id: 1, name: 'Work', access: 'ask' }];
+  const status = (await page.evaluate(() => window.clockstitch.backup({ kind: 'list' }))).status;
+  const { projects, entries } = initial;
+  entries.forEach((e) => (e.note = 'Session ' + e.id));
+  await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'Win32' }));
+  await app.evaluate(({ ipcMain, BrowserWindow }, state) => {
+    const web = BrowserWindow.getAllWindows()[0].webContents;
+    globalThis.fixture = {
+      state,
+      web,
+      updates: [],
+      history: [],
+      backups: [],
+      actions: [],
+      moves: 0,
+      copies: [],
+    };
+    const f = globalThis.fixture;
+    function defer(queue, value) {
+      const reply = Promise.withResolvers();
+      queue.push({ ...reply, value });
+      return reply.promise;
+    }
+    for (const channel of ['act', 'snapshot', 'backup', 'setup', 'updates']) ipcMain.removeHandler(channel);
+    ipcMain.handle('snapshot', () => f.state);
+    ipcMain.handle('updates', (_, op) => defer(f.updates, op));
+    ipcMain.handle('history', (_, day, revision) => defer(f.history, { day, revision }));
+    ipcMain.handle('act', (_, revision, action) => defer(f.actions, { revision, action }));
+    ipcMain.handle('backup', (_, task) => defer(f.backups, task));
+    ipcMain.handle('setup', () => ({ path: 'Local storage', theme: 'system', moveToApplications: true }));
+    ipcMain.handle('move-to-applications', () => {
+      f.moves++;
+      return true;
+    });
+    ipcMain.handle('open-data-folder', () => {
+      throw Error('Folder unavailable');
+    });
+    ipcMain.handle('copy', (_, key, id) => {
+      f.copies.push({ key, id });
+      if (key === 'prompt') throw Error('Clipboard unavailable');
+    });
+  }, initial);
+  const go = (name) => click(page, name);
+  const dialog = page.getByRole('dialog');
+  const see = (text) => page.getByText(text, { exact: true }).waitFor();
+  const gone = (locator) => locator.waitFor({ state: 'detached' });
+  const nextFrame = () =>
+    page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    );
+  async function push(channel, value) {
+    await app.evaluate((_, { channel, value }) => globalThis.fixture.web.send(channel, value), {
+      channel,
+      value,
+    });
+    await nextFrame();
+  }
+  let state = initial;
+  async function update(changes, skip = false) {
+    state = { ...state, ...changes, revision: state.revision + (skip ? 2 : 1) };
+    await app.evaluate((_, state) => {
+      globalThis.fixture.state = state;
+    }, state);
+    await push('state', skip ? { revision: state.revision, pending: null, changed: [] } : state);
+    await page.locator('[data-revision="' + state.revision + '"]').waitFor();
+  }
+  async function pending(queue) {
+    return app.evaluate((_, queue) => globalThis.fixture[queue].map(({ value }) => value), queue);
+  }
+  async function reply(queue, result) {
+    const error = result instanceof Error ? result.message : '';
+    const request = await app.evaluate(
+      (_, { queue, result, error }) => {
+        const request = globalThis.fixture[queue].shift();
+        if (!request) throw Error('Missing ' + queue + ' request');
+        if (error) request.reject(Error(error));
+        else request.resolve(result);
+        return request.value;
+      },
+      { queue, result, error },
+    );
+    await nextFrame();
+    return request;
+  }
+  await page.goto(pathToFileURL(join(view, 'index.html')).href + '#main');
+  await page.locator('.td').waitFor();
+  await nextFrame();
+
+  // An in-flight status reply cannot erase a newly announced update.
+  await push('update-status', { stage: 'ready', current: '0.5.0', latest: '0.6.0' });
+  assert.equal(await reply('updates', { stage: 'idle', current: '0.5.0' }), 'status');
+  await see('Clockstitch 0.6.0 is ready.');
+  await push('update-status', { stage: 'current', current: '0.6.0' });
+  await gone(page.locator('.update-banner'));
+
+  // A fresh warning and destination take precedence over stale list replies.
+  const fresh = {
+    ...status,
+    warning: 'Needs attention',
+    destination: { folder: 'Extra copies', cleanup: false },
+  };
+  await push('backups', fresh);
+  await reply('backups', Error('late list'));
+  await page.getByTitle('Settings · Needs attention').waitFor();
+  await go('Settings');
+  await push('backups', fresh);
+  await reply('backups', { status });
+  await see('Extra copies');
+  assert.equal(await page.getByText(/Last copied to folder/).count(), 0);
+  await go('Move to Applications');
+  await go('Open data folder');
+  await see('Could not open the data folder. Check your folder permissions.');
+  assert.equal(await app.evaluate(() => globalThis.fixture.moves), 1);
+  assert.equal(await page.getByText(/Quit Clockstitch and drag/).count(), 0);
+  await go('Manage backups');
+  await push('backups', fresh);
+  await reply('backups', Error('late refresh'));
+  await see('Needs attention');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await reply('backups', {});
+  await see('Cannot read backups.');
+  assert.equal(await page.getByText('No backups yet').count(), 0);
+  await push('backups', { items: [], warning: '' });
+  await see('No backups yet');
+  await push('backups', status);
+  await gone(page.getByText('No backups yet'));
+  const preview = async (token) => {
+    await page.getByText('Restore', { exact: true }).first().click();
+    await reply('backups', {
+      preview: { created: now, revision: state.revision, projects: 4, sessions: 5, running: [], token },
+    });
+    await see('This replaces all 2 current running timers.');
+    await dialog.getByText(/All assistants will disconnect/).waitFor();
+  };
+  const restore = dialog.getByRole('button', { name: 'Restore backup' });
+  await preview('stale');
+  await update({ clients: [{ ...initial.clients[0], access: 'read' }] });
+  await see('Data changed. Cancel and preview this backup again.');
+  assert.equal(await restore.isDisabled(), true);
+  await go('Cancel');
+  await preview('selected');
+  await restore.evaluate((button) => {
+    button.click();
+    button.click();
+  });
+  await page.keyboard.press('Escape');
+  assert.equal(await restore.isDisabled(), true);
+  assert.deepEqual(await pending('backups'), [{ kind: 'restore', token: 'selected', resume: false }]);
+  await reply('backups', { restored: true });
+  await gone(dialog);
+  await see('Backup restored. Choose the new “Before restore” copy to undo this change.');
+  await go('Back to Settings');
+  await push('backups', fresh);
+  await reply('backups', Error('late destination'));
+  await see('Extra copies');
+  assert.equal(await page.getByText(/Could not load the backup destination/).count(), 0);
+  await go('Integrations');
+  await go('Set up Work');
+  await page.getByText('Advanced setup with MCP').click();
+  await go('Copy test command');
+  await see('Copied');
+  assert.deepEqual(await app.evaluate(() => globalThis.fixture.copies), [{ key: 'helper', id: 1 }]);
+  await see('Copy test command');
+  console.log('Backup, restore and settings races passed');
+
+  await go('Timers');
+  await push('page', 'edit:999');
+  await push('page', 'unavailable');
+  assert.equal(await dialog.count(), 0);
+  await page.getByRole('heading', { name: 'Timers' }).waitFor();
+  // The gallery fixture disables background throttling, so signal both
+  // visibility states explicitly and check that the clock catches up on return.
+  const clock = page.locator('.timerow .clock').first();
+  const before = await clock.innerText();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.setFixedTime(now + 60000);
+  await nextFrame();
+  assert.equal(await clock.innerText(), before);
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await nextFrame();
+  assert.notEqual(await clock.innerText(), before);
+  await page.clock.setFixedTime(now);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await go('Add time');
+  const hours = dialog.locator('[name=hours]');
+  const start = dialog.locator('[name=start]');
+  await hours.fill('1');
+  await go('Set start time');
+  await start.fill('23:59');
+  await see('This would end in the future. Choose an earlier start or change the day.');
+  await start.fill('13:30');
+  await see('This overlaps another entry for the same project.');
+  await go('Change day');
+  const day = dialog.locator('[name=day]');
+  await day.fill('');
+  assert.equal(await day.inputValue(), '2026-07-15');
+  await day.fill('2026-07-14');
+  await start.fill('23:30');
+  assert.match(await dialog.locator('.time-summary').innerText(), /Jul 15/);
+  await dialog.locator('[type=submit]').click();
+  const saved = await reply('actions', {});
+  assert.deepEqual(saved.action, {
+    kind: 'save',
+    projectId: 1,
+    start: Date.parse('2026-07-14T23:30'),
+    end: Date.parse('2026-07-15T00:30'),
+    note: '',
+  });
+  await gone(dialog);
+  await see('Time entry saved');
+  await gone(page.locator('.toast'));
+
+  // Simulate losing a state event. The renderer must refresh the full snapshot.
+  const since = Date.parse('2026-07-13T00:00');
+  await update({ projects: [], entries: [], since }, true);
+  await page.getByText(/stays in your system tray/).waitFor();
+  await update({ projects, entries });
+  await go('Add time');
+  await hours.fill('1');
+  await go('Change day');
+  for (const date of ['2026-05-04', '2026-05-11', '2026-05-18']) {
+    await day.fill(date);
+    await nextFrame();
+  }
+  await reply('history', []);
+  await reply('history', Error('outdated'));
+  await see('Checking this week…');
+  await reply('history', []);
+  await dialog.locator('.time-summary').filter({ hasText: /1h/ }).waitFor();
+  const archived = projects.map((p) => ({ ...p, archived: p.id === 1 }));
+  await update({ projects: archived, entries: entries.slice(1) });
+  await see('Choose an active project.');
+  await go('Cancel');
+  await reply('history', []);
+  await go('Stop all');
+  await see('Finish and save the running timer.');
+  await update({ projects, entries });
+  await gone(dialog);
+  console.log('Window state and add-time races passed');
+
+  // Duplicate requests are suppressed per revision. A later action can
+  // proceed while the first revision's acknowledgement is still in flight.
+  const editLive = page.getByTitle('Edit Studio time entry');
+  await editLive.click();
+  const original = await start.inputValue();
+  await start.fill('');
+  await go('Save & stop');
+  assert.equal(await start.evaluate((field) => field.validity.valueMissing), true);
+  assert.deepEqual(await pending('actions'), []);
+  await start.fill(original);
+  await go('Save & stop');
+  await go('Save & stop');
+  assert.equal((await pending('actions')).length, 1);
+  const stopped = entries.map((e) => (e.id === 1 ? { ...e, end: now } : e));
+  await update({ entries: stopped });
+  await dialog.getByText('Edit time entry').waitFor();
+  assert.equal((await reply('actions', {})).action.end, 'now');
+  await gone(dialog);
+  await update({ entries });
+  await go('Stop Research');
+  await update({ entries: entries.map((e) => (e.id === 2 ? { ...e, end: now } : e)) });
+  await go('Stop Studio');
+  const first = await reply('actions', {});
+  await go('Stop Studio');
+  const second = await reply('actions', {});
+  assert.deepEqual([first.action.id, second.action.id], [2, 1]);
+  assert.equal(first.revision + 1, second.revision);
+  assert.deepEqual(await pending('actions'), []);
+  await update({ entries });
+  await go('Reports');
+  await go('Week');
+  await page.getByTitle('Choose week').click();
+  const month = page.getByLabel('Jump to month');
+  await month.fill('');
+  assert.equal(await month.inputValue(), '2026-07');
+  await page.keyboard.press('Escape');
+  await go('Time entries');
+  const date = page.getByLabel('Choose day');
+  await date.fill('');
+  assert.equal(await date.inputValue(), '2026-07-15');
+  for (const value of ['2026-05-04', '2026-05-11', '2026-05-18']) {
+    await date.fill(value);
+    await nextFrame();
+  }
+  await reply('history', Error('stale error'));
+  await reply('history', []);
+  await see('Loading entries…');
+  await go('New project');
+  await page.getByLabel('Project name').fill('Delayed');
+  await page.getByLabel('Start timer now').check();
+  await go('Create project');
+  const conflict = page.getByRole('dialog', { name: 'Time is still running' });
+  await conflict.waitFor();
+  const past = Date.parse('2026-05-18T14:00');
+  const historicalRows = [
+    { id: 10, projectId: 3, start: past, end: past + 60000, note: 'One' },
+    { id: 11, projectId: 4, start: past, end: past + 60000, note: 'Two' },
+    { id: 12, projectId: 2, start: past, end: null, note: 'Outside the history window' },
+  ];
+  await reply('history', historicalRows);
+  await conflict.getByRole('button', { name: 'Cancel' }).click();
+  await go('Cancel');
+  const rows = page.locator('.project.entry');
+  assert.equal(await rows.count(), 2);
+  assert.match(await rows.first().innerText(), /Two/);
+  // A refresh can finish after the user starts typing in an old week.
+  // Keep the draft through loading, failure and a retry of the same entry.
+  await page.getByText('One', { exact: true }).click();
+  const draft = dialog.locator('textarea');
+  await draft.fill('Unsubmitted note');
+  await update({});
+  assert.equal(await draft.inputValue(), 'Unsubmitted note');
+  await reply('history', Error('History unavailable'));
+  assert.equal(await draft.inputValue(), 'Unsubmitted note');
+  await update({});
+  await reply('history', historicalRows);
+  assert.equal(await draft.inputValue(), 'Unsubmitted note');
+  // Once the refreshed week confirms a conflicting edit, close the stale form.
+  await update({});
+  await reply('history', [{ ...historicalRows[0], end: past + 120000, note: 'Changed elsewhere' }]);
+  await gone(dialog);
+  await see('Changed elsewhere');
+  assert.deepEqual(await pending('actions'), []);
+
+  await go('Today');
+  console.log('Command ordering and stale history passed');
+
+  // Include a very short adjacent entry and a zero-duration stopped timer.
+  const adjacent = {
+    ...entries[0],
+    id: 20,
+    start: entries[0].start - 1000,
+    end: entries[0].start,
+    note: 'Adjacent',
+  };
+  const instant = { ...entries[1], id: 21, start: now - 3600000, end: now - 3600000, note: 'Instant' };
+  const timeline = [...entries, adjacent, instant].sort((a, b) => b.start - a.start);
+  await update({ projects: projects.map((p) => ({ ...p, archived: p.id === 4 })), entries: timeline });
+  await go('Timeline');
+  // A digit typed into the date field belongs to the picker, not a timer.
+  await date.evaluate((input) =>
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true })),
+  );
+  assert.equal(await date.inputValue(), '2026-07-15');
+  await page.locator('main h1').focus();
+  await page.keyboard.press('9');
+  assert.deepEqual(await pending('actions'), []);
+  await go('Studio · 2 time entries');
+  await dialog.getByText('Running', { exact: false }).waitFor();
+  await go('Close');
+  await page.locator('button.block[title^="Operations"]').click();
+  assert.equal(await dialog.locator('option:checked').innerText(), 'Operations');
+  await go('Delete');
+  await page
+    .getByRole('dialog', { name: 'Delete time entry?' })
+    .getByRole('button', { name: 'Delete' })
+    .click();
+  assert.deepEqual((await reply('actions', {})).action, { kind: 'delete', id: 5 });
+  await see('Time entry deleted');
+  assert.equal(await page.locator('.undo-notice').count(), 0);
+  await go('List');
+  await page.getByText('Session 4').click();
+  assert.equal(await dialog.locator('option').count(), 3);
+  await hours.fill('3.5');
+  await dialog.getByText(/overlaps another entry for this project/).waitFor();
+  await go('Cancel');
+  await page.getByText('Session 3').click();
+  await hours.fill('5');
+  await dialog.getByText(/This would end in the future/).waitFor();
+  // A programmatic change can exceed the keyboard's maxlength. Reject a
+  // duration at the Date limit when adding it to a nonzero start overflows.
+  await dialog.locator('[name=minutes]').fill('0');
+  await hours.evaluate((input) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '2400000000');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await dialog.getByText(/No open time fits/).waitFor();
+  await hours.fill('');
+  await go('Adjust times');
+  assert.notEqual(await start.inputValue(), '');
+  await go('Cancel');
+  await page.getByText('Instant').click();
+  await go('Adjust times');
+  await go('Save');
+  const { action } = await reply('actions', {});
+  assert.equal(action.start, instant.start);
+  assert.equal(action.end, instant.start);
+  await go('Projects');
+  await go('Archived');
+  await go('Restore');
+  await reply('actions', { error: 'Cannot restore this project' });
+  await see('Cannot restore this project');
+  assert.equal(
+    await page.getByRole('button', { name: 'Archived', exact: true }).getAttribute('aria-pressed'),
+    'true',
+  );
+  console.log('Timeline, edit validation and archive failures passed');
+
+  await go('Settings');
+  await reply('backups', { status });
+  await go('Integrations');
+  await go('Recent activity');
+  await see('No assistant changes yet.');
+  await go('Assistants');
+  const grok = { id: 1, name: 'Grok Bot', assistant: 'grok', access: 'read', connected: true };
+  const cli = { id: 2, name: 'Work', assistant: 'codex', access: 'ask', connected: false };
+  await update({ clients: [grok, cli], projects, entries });
+  await go('Set up Grok Bot');
+  await page.getByText(/can only read data/).waitFor();
+  await update({ clients: [{ ...grok, access: 'ask' }, cli], projects: [], entries: [] });
+  await page.getByText(/Create a project called Studio/).waitFor();
+  await go('Close setup for Grok Bot');
+  await go('Set up Work');
+  await see('Connect with Codex');
+  await go('Copy install command');
+  await see('Copy failed. Try again.');
+  await update({ clients: [grok, { id: 2, name: 'Work', access: 'ask' }], projects, entries });
+  await see('Finish setup in your assistant');
+
+  await go('Add assistant');
+  const assistant = page.getByLabel('Assistant', { exact: true });
+  const nickname = page.getByLabel('Assistant name');
+  await assistant.selectOption('grok');
+  assert.equal(await nickname.inputValue(), 'Grok Bot 2');
+  await assistant.selectOption('other');
+  assert.equal(await nickname.inputValue(), '');
+  await nickname.fill('Personal');
+  await assistant.selectOption('codex');
+  assert.equal(await nickname.inputValue(), 'Personal');
+  await go('Connect assistant');
+  const connect = await reply('actions', { error: 'Name already used' });
+  assert.deepEqual(connect.action, { kind: 'connect', name: 'Personal', assistant: 'codex', access: 'ask' });
+  await see('Name already used');
+  await go('Cancel');
+  await go('Disconnect all assistants');
+  await go('Disconnect all');
+  const disable = await reply('actions', { error: 'Access could not be disabled' });
+  assert.deepEqual(disable.action, { kind: 'disconnectAll' });
+  await dialog.getByText(/disconnects all assistants/).waitFor();
+  await go('Cancel');
+  await page.getByRole('button', { name: 'Set up Grok Bot' }).waitFor();
+  await page.getByRole('button', { name: 'Set up Work' }).waitFor();
+  console.log('Assistant naming, setup, clipboard and permission failures passed');
+
+  await go('Recent activity');
+  const started = {
+    id: 1,
+    source: 'Work',
+    project: 'Studio',
+    op: 'start',
+    start: now - 60000,
+    end: null,
+    automatic: true,
+    undone: false,
+    at: now,
+    canUndo: true,
+  };
+  await update({ activity: [started] });
+  await go('Undo Started timer for Studio');
+  await go('Cancel');
+  assert.deepEqual(await pending('actions'), []);
+  await go('Undo Started timer for Studio');
+  await go('Discard time');
+  assert.equal((await reply('actions', {})).action.id, 1);
+  await gone(dialog);
+  for (const [overlap, label] of [
+    [undefined, 'Resume timer'],
+    ['recorded', 'Count overlap and resume'],
+  ]) {
+    await update({ activity: [{ ...started, id: 2, op: 'stop', end: overlap ? now : null, overlap }] });
+    await go('Undo Stopped timer for Studio');
+    if (overlap) await dialog.getByText(/Another project already has time/).waitFor();
+    await go(label);
+    const undo = await reply('actions', {});
+    assert.equal(undo.action.kind, 'undoAutomatic');
+    assert.equal(undo.action.overlap, overlap);
+    await gone(dialog);
+  }
+  for (const [op, warning] of [
+    ['add', /This overlaps another project/],
+    ['edit', /The note stays unchanged/],
+    ['delete', /This also deletes the note/],
+  ]) {
+    const request = {
+      id: op,
+      source: 'Work',
+      expires: now + 30000,
+      op,
+      projectId: projects[0].id,
+      start: now - 60000,
+      end: now,
+    };
+    await update({
+      pending:
+        op === 'add' ? { ...request, overlap: true } : { ...request, entryId: 1, previousEnd: now - 10000 },
+    });
+    await dialog.getByText(warning).waitFor();
+    await go(op === 'delete' ? 'Delete entry' : 'Allow once');
+    const answer = await reply('actions', {});
+    assert.deepEqual(answer.action, { kind: 'answer', request: op, decision: 'allow' });
+    await update({ pending: null });
+    await gone(dialog);
+  }
+  console.log('Assistant undo and entry request confirmations passed');
+
+  await page.evaluate(() => window.dispose());
+  await gone(page.locator('.td'));
+  await saveWindowCoverage(app);
+} catch (error) {
+  await captureFailure('renderer-cases', app, error);
+  throw error;
+} finally {
+  await clean(home, app);
+}

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createConnection } from 'node:net';
+import { createConnection, Server, Socket } from 'node:net';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,8 +47,7 @@ test(
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'clockstitch-socket-'));
     const db = new Tracker(':memory:');
-    db.apply({ kind: 'settings', key: 'connector', value: true });
-    db.apply({ kind: 'settings', key: 'control', value: true });
+    db.apply({ kind: 'connect', name: 'Test' });
     const svc = new Service(db, () => {});
     const errors: Error[] = [];
     const bridge = new LocalBridge(dir, svc, (e) => errors.push(e));
@@ -62,7 +61,12 @@ test(
     const path = join(dir, 'local-access.json');
     for (let i = 0; i < 200 && !existsSync(path); i++) await wait(10);
     const { address, token } = JSON.parse(readFileSync(path, 'utf8'));
-    const message = { token, source: 'Local MCP', input: { op: 'status' } };
+    const message = {
+      token,
+      source: 'Local MCP',
+      input: { op: 'status' },
+      connection: svc.connectionCode(1),
+    };
     async function send(text: string) {
       const socket = createConnection(address);
       const done = once(socket, 'close');
@@ -73,6 +77,8 @@ test(
       return data ? JSON.parse(data) : null;
     }
     const idle = send('');
+    t.mock.method(svc, 'tool', async () => Promise.reject('internal detail'), { times: 1 });
+    assert.deepEqual(await send(JSON.stringify(message) + '\n'), { error: 'Invalid request' });
     for (const bad of [
       { token: undefined },
       { token: '0'.repeat(64) },
@@ -82,6 +88,11 @@ test(
       assert.match((await send(JSON.stringify({ ...message, ...bad }) + '\n')).error, /Unauthorized/);
     assert.match((await send(JSON.stringify(message) + '\n{}\n')).error, /trailing/);
     assert.ok((await send('{bad\n')).error);
+    for (const source of ['Local MCP', 'Desktop helper']) {
+      const unpaired = await send(JSON.stringify({ ...message, connection: undefined, source }) + '\n');
+      assert.match(unpaired.error, /Connect an assistant/);
+      assert.equal(unpaired.result, undefined);
+    }
     assert.deepEqual((await send(JSON.stringify(message) + '\n')).result, { running: [] });
     for (const op of ['import', 'export'])
       assert.match((await send(JSON.stringify({ ...message, input: { op } }) + '\n')).error, /unavailable/);
@@ -104,6 +115,53 @@ test(
     assert.deepEqual(errors, []);
   },
 );
+test('an interrupted message and a late listen callback cannot revive a disabled bridge', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-listen-'));
+  const service = new Service(new Tracker(':memory:'), () => {});
+  const errors: Error[] = [];
+  const bridge = new LocalBridge(dir, service, (error) => errors.push(error));
+  const socket = new Socket();
+  t.after(() => {
+    socket.destroy();
+    bridge.stop();
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  // Control the order of listen, disconnect and shutdown without a timing race.
+  const listen = t.mock.method(
+    Server.prototype,
+    'listen',
+    function (this: Server, _path: string, ready: () => void) {
+      return this.once('listening', ready);
+    },
+  );
+  const tool = t.mock.method(service, 'tool');
+  bridge.sync(true);
+  const server = listen.mock.calls[0].result!;
+  server.emit('connection', socket);
+  socket.emit('data', '{"token":');
+  assert.equal(socket.destroyed, false);
+  socket.emit('error', Error('connection reset'));
+  assert.equal(socket.destroyed, true);
+  assert.equal(tool.mock.callCount(), 0);
+  bridge.sync(false);
+  server.emit('listening');
+  server.emit('error', Error('late failure'));
+  const descriptor = join(dir, 'local-access.json');
+  assert.equal(existsSync(descriptor), false);
+
+  // A Windows pipe has no filesystem permissions to change.
+  const pipe = new LocalBridge(dir, service, (error) => errors.push(error), 'win32');
+  t.after(() => pipe.stop());
+  pipe.sync(true);
+  listen.mock.calls[1].result!.emit('listening');
+  const { address } = JSON.parse(readFileSync(descriptor, 'utf8'));
+  assert.ok(validAddress(address) && address.includes('pipe'));
+  pipe.stop();
+  assert.equal(existsSync(descriptor), false);
+  assert.deepEqual(errors, []);
+});
+
 test('Bridge reports an unavailable descriptor directory and cleans up', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'clockstitch-descriptor-'));
   const service = new Service(new Tracker(':memory:'), () => {});

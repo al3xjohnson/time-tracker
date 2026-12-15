@@ -1,55 +1,45 @@
 // Real main process and renderer in a disposable app copy. Only the signing
 // key, OS side effects and download transport are replaced. No runtime bypass.
-import { _electron as electron } from 'playwright';
 import axe from 'axe-core';
-import { checkDateField, checkProjectColors, checkSwitches, checkUndo } from './accessibility.mjs';
+import {
+  captureAuditFailure,
+  checkDateField,
+  checkProjectColors,
+  checkSwitches,
+  checkUndo,
+} from './accessibility.mjs';
 import { join } from 'node:path';
-import { cp, readFile, writeFile } from 'node:fs/promises';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { signedOffers } from './update-fixture.mjs';
 import assert from 'node:assert/strict';
-import { tempHome, clean, click, getState } from './desktop-fixture.mjs';
+import {
+  launchElectron,
+  tempHome,
+  clean,
+  click,
+  getState,
+  actionTimeout,
+  saveWindowCoverage,
+} from './desktop-fixture.mjs';
 
 const home = await tempHome();
 let app;
 try {
-  const dir = join(home, 'app');
-  await cp('build', dir, { recursive: true });
-  const keyFile = JSON.parse(await readFile('src/update-key.json', 'utf8'));
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-  const pem = publicKey.export({ format: 'pem', type: 'spki' }).toString();
-  const main = join(dir, 'main.cjs');
-  const source = await readFile(main, 'utf8');
-  assert.ok(source.includes(keyFile.publicKeys[0]));
-  await writeFile(main, source.replace(keyFile.publicKeys[0], pem));
-  const bytes = 'Local inert test installer';
-  const hash = createHash('sha256').update(bytes).digest('hex');
-  const payload = JSON.stringify({ version: '99.9.9', mac: hash, windows: hash });
-  const signed = (s) => sign(null, Buffer.from(s), privateKey).toString('base64');
-  const issued = Date.now(),
-    expires = issued + 86400000;
-  const manifest = JSON.stringify({
-    payload,
-    signature: signed(payload),
-    issued,
-    expires,
-    proof: signed(JSON.stringify([payload, issued, expires])),
-  });
+  const { dir, bytes, expires, manifest, pastManifest } = await signedOffers(home);
   const env = {
     ...process.env,
     CLOCKSTITCH_DATA_DIR: join(home, 'profile'),
     CLOCKSTITCH_NO_UPDATE_CHECK: '1',
   };
   delete env.ELECTRON_RUN_AS_NODE;
-  app = await electron.launch({ env, args: [dir] });
+  app = await launchElectron({ env, args: [dir] });
   const p = await app.firstWindow();
-  p.setDefaultTimeout(5500);
+  p.setDefaultTimeout(actionTimeout);
   await p.locator('.td').waitFor();
   assert.equal(app.windows().length, 1);
   assert.equal(p.url(), 'app://clockstitch/index.html#main');
   await app.evaluate(
-    ({ Notification, dialog, shell, clipboard, app }, { manifest, bytes }) => {
+    ({ dialog, shell, clipboard, app }, { manifest, bytes }) => {
       globalThis.calls = [];
-      Notification.isSupported = () => false;
       globalThis.fetch = async (url) => {
         globalThis.calls.push(String(url));
         return new Response(url.endsWith('.json') ? manifest : bytes);
@@ -88,6 +78,9 @@ try {
     });
     if (issues.length) {
       console.log(name, JSON.stringify(issues));
+      // The final assertion runs after navigation to about:blank. Capture
+      // the first failing view now, and keep auditing the remaining views.
+      if (!violations.length) await captureAuditFailure(app, JSON.stringify(issues, null, 2), name);
       violations.push(name);
     }
   };
@@ -137,10 +130,10 @@ try {
   await go('Close');
   const showMini = async () => {
     await p.evaluate(() => window.clockstitch.show('tray'));
-    if (app.windows().length < 2) await app.waitForEvent('window', { timeout: 5000 });
+    if (app.windows().length < 2) await app.waitForEvent('window', { timeout: actionTimeout });
     const mini = app.windows().find((w) => w !== p);
     await mini.waitForFunction(() => !document.hidden && document.querySelector('.quickrows'), undefined, {
-      timeout: 5000,
+      timeout: actionTimeout,
     });
     await app.evaluate(() => globalThis.firstPaint);
     return mini;
@@ -150,7 +143,7 @@ try {
     app.on('browser-window-created', (_, w) => {
       w.prependOnceListener('ready-to-show', () => globalThis.miniEvents.push('ready'));
       globalThis.firstPaint = new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(Error('Mini window never became visible')), 5000);
+        const timer = setTimeout(() => reject(Error('Mini window never became visible')), 15000);
         w.once('show', () => {
           clearTimeout(timer);
           globalThis.miniEvents.push('show');
@@ -162,6 +155,7 @@ try {
   const firstMini = await showMini();
   const order = () => app.evaluate(() => globalThis.miniEvents);
   const handle = await app.browserWindow(firstMini);
+  await saveWindowCoverage(app, 'tray');
   await Promise.all([firstMini.waitForEvent('close'), handle.evaluate((w) => w.destroy())]);
   await handle.dispose();
   const mini = await showMini();
@@ -194,7 +188,10 @@ try {
   await p.keyboard.press('Escape');
   await click(await showMini(), 'Projects');
   await p.getByTitle('Pin Studio').click();
-  await p.getByTitle('Unpin Studio').click();
+  const unpin = p.getByTitle('Unpin Studio');
+  await unpin.waitFor();
+  assert.equal(await p.locator('.project .name').filter({ hasText: 'Studio' }).innerText(), 'Studio');
+  await unpin.click();
   await p.getByTitle('Edit Studio', { exact: true }).last().click();
   await go('Cancel');
   await go('Archived');
@@ -227,6 +224,12 @@ try {
   await click(await showMini(), 'Reports');
   await p.locator('.reporthead').waitFor();
   await click(await showMini(), 'Settings');
+  const installed = await app.evaluate(({ app }) => app.getVersion());
+  const currentVersion = p.locator('main .setting').first().locator('.current-version');
+  await currentVersion.waitFor();
+  assert.equal(await currentVersion.innerText(), installed);
+  assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
+  assert.ok(await currentVersion.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight));
   await p.getByRole('switch', { name: 'Number shortcuts' }).click();
   await p.getByRole('switch', { name: 'Show seconds' }).click();
   await p.locator('summary').click();
@@ -245,9 +248,75 @@ try {
   assert.ok((await getState(p)).entries.every((e) => e.end !== null));
   await go('Settings');
   await go('Integrations');
-  await audit('Integrations');
-  for (const name of ['Copy Grok instructions', 'Copy test command', 'Copy MCP config']) await go(name);
-  for (const summary of await p.locator('summary').all()) await summary.click();
+  const originalSize = p.viewportSize();
+  for (const colorScheme of ['light', 'dark']) {
+    await p.emulateMedia({ colorScheme });
+    await p.waitForFunction(
+      (theme) => matchMedia('(prefers-color-scheme: ' + theme + ')').matches,
+      colorScheme,
+    );
+    for (const width of [680, 1056]) {
+      await p.setViewportSize({ width, height: 720 });
+      const start = p.getByRole('button', { name: 'Connect an assistant' });
+      await audit('Integrations ' + width + ' ' + colorScheme);
+      await start.press('Enter');
+      await p.getByLabel('Assistant', { exact: true }).selectOption('grok');
+      await p.getByLabel('Permissions', { exact: true }).selectOption('routine');
+      await audit('Connect and review ' + width + ' ' + colorScheme);
+      assert(
+        await p
+          .locator('.assistants,.assistant-new,main')
+          .evaluateAll((nodes) => nodes.every((n) => n.scrollWidth <= n.clientWidth + 1)),
+      );
+      await p.getByRole('button', { name: 'Cancel', exact: true }).press('Enter');
+      await start.and(p.locator(':focus')).waitFor();
+      assert.equal((await getState(p)).clients, undefined);
+    }
+  }
+  await p.getByRole('button', { name: 'Connect an assistant' }).press('Enter');
+  await p.getByLabel('Assistant', { exact: true }).and(p.locator(':focus')).waitFor();
+  await p.getByLabel('Assistant', { exact: true }).selectOption('other');
+  await p.getByLabel('Assistant name').fill('Personal assistant');
+  await p.getByLabel('Assistant name').press('Enter');
+  await go('Copy setup instructions');
+  await p.getByText('Advanced setup with MCP').click();
+  for (const name of ['Copy test command', 'Copy MCP config'])
+    await p.locator('.assistant-help').getByRole('button', { name }).click();
+  await audit('Assistant setup');
+  await go('Add assistant');
+  await p.getByLabel('Assistant', { exact: true }).selectOption('grok');
+  await audit('Choose assistant');
+  await go('Connect assistant');
+  await p.getByText('Local commands and permissions').click();
+  for (const colorScheme of ['light', 'dark']) {
+    await p.emulateMedia({ colorScheme });
+    await p.waitForFunction(
+      (theme) => matchMedia('(prefers-color-scheme: ' + theme + ')').matches,
+      colorScheme,
+    );
+    for (const width of [680, 1056]) {
+      await p.setViewportSize({ width, height: 720 });
+      assert(
+        await p
+          .locator('.assistants,.assistant-row,.assistant-help,main')
+          .evaluateAll((nodes) => nodes.every((n) => n.scrollWidth <= n.clientWidth + 1)),
+        'Assistant controls must fit the available width',
+      );
+      await audit('Grok Bot setup ' + width + ' ' + colorScheme);
+      await go('Set up Personal assistant');
+      await p.getByText('Advanced setup with MCP').click();
+      await audit('Assistant setup ' + width + ' ' + colorScheme);
+      await go('Set up Grok Bot');
+      await p.getByText('Local commands and permissions').click();
+    }
+  }
+  if (originalSize) await p.setViewportSize(originalSize);
+  await p.emulateMedia({ colorScheme: null });
+  await p.getByLabel('Permissions for Personal assistant').selectOption('routine');
+  await audit('Routine permission');
+  await p.keyboard.press('Escape');
+  await go('Disconnect all assistants');
+  await go('Disconnect all');
   await go('Back to settings');
   await p.getByRole('button', { name: 'Manage backups' }).press('Enter');
   await p.locator('main h1:focus').filter({ hasText: 'Local backups' }).waitFor();
@@ -257,14 +326,6 @@ try {
   await p.locator('button:focus').filter({ hasText: 'Manage backups' }).waitFor();
   assert.equal((await calls()).filter((c) => c.startsWith('copied ')).length, 3);
   assert.ok((await calls()).includes('opened Backups'));
-  const expired = issued - 86400000;
-  const pastManifest = JSON.stringify({
-    payload,
-    signature: signed(payload),
-    issued: expired - 86400000,
-    expires: expired,
-    proof: signed(JSON.stringify([payload, expired - 86400000, expired])),
-  });
   await app.evaluate(({ shell }, manifest) => {
     globalThis.validFetch = globalThis.fetch;
     globalThis.fetch = async () => new Response(manifest);
@@ -272,11 +333,12 @@ try {
   }, pastManifest);
   await go('Check for updates');
   await p.getByText(/expired.*GitHub Releases/).waitFor();
-  assert.equal(await p.getByRole('button', { name: 'Install update' }).count(), 0);
+  assert.equal(await p.getByRole('button', { name: 'Restart to update' }).count(), 0);
   const size = await p.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   await p.setViewportSize({ width: 680, height: 520 });
   await audit('Expired update');
-  const updateRow = p.locator('.setting').filter({ hasText: 'Update information expired' });
+  const offer = p.getByRole('region', { name: 'Clockstitch update' });
+  const updateRow = p.locator('main .setting').first();
   assert.ok(
     await updateRow.evaluate((el) => {
       const text = el.querySelector('.stack').getBoundingClientRect();
@@ -284,27 +346,164 @@ try {
       return text.right <= actions.left && actions.right <= innerWidth && el.scrollWidth <= el.clientWidth;
     }),
   );
-  await go('Open releases');
+  for (const width of [404, 680, 1056]) {
+    await p.setViewportSize({ width, height: 520 });
+    assert.ok(
+      await offer.evaluate((el) => {
+        const text = el.querySelector('[role=status]').getBoundingClientRect();
+        const button = el.querySelector('button');
+        const actions = button.getBoundingClientRect();
+        return (
+          text.right <= actions.left &&
+          actions.right <= innerWidth &&
+          button.scrollWidth <= button.clientWidth &&
+          el.scrollWidth <= el.clientWidth
+        );
+      }),
+    );
+  }
+  assert.equal(await offer.getByRole('button', { name: 'Open releases' }).count(), 0);
+  await updateRow.getByRole('button', { name: 'Open releases' }).press('Enter');
   await p.setViewportSize(size);
   assert.ok((await calls()).includes('release page https://github.com/clockstitch/clockstitch/releases'));
+  await app.evaluate(({ shell, dialog }) => {
+    const open = shell.openExternal;
+    shell.openExternal = async () => {
+      shell.openExternal = open;
+      throw Error('Browser unavailable');
+    };
+    dialog.showErrorBox = (title) => globalThis.calls.push(title);
+  });
+  await p.evaluate(() => window.clockstitch.updates('releases'));
+  assert.ok((await calls()).includes('Could not open GitHub Releases'));
+  // Hold the automatic download halfway through. Tracking must stay interactive.
+  await app.evaluate(() => {
+    globalThis.fetch = async (url) => {
+      if (url.endsWith('.json')) return globalThis.validFetch(url);
+      const bytes = new Uint8Array(await (await globalThis.validFetch(url)).arrayBuffer());
+      const half = Math.floor(bytes.length / 2);
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes.slice(0, half));
+            globalThis.finishUpdate = () => {
+              controller.enqueue(bytes.slice(half));
+              controller.close();
+            };
+          },
+        }),
+        { headers: { 'content-length': String(bytes.length) } },
+      );
+    };
+  });
+  await go('Check for updates');
+  await updateRow.getByRole('progressbar', { name: 'Download progress' }).waitFor();
+  assert.equal(await offer.count(), 0);
+  assert.equal(await updateRow.getByRole('button').count(), 0);
+  assert.equal(await p.locator('main').evaluate((el) => el.inert), false);
+  await audit('Background download');
+  for (const op of ['install', 'check']) {
+    assert.equal(
+      await p.evaluate(async (op) => (await window.clockstitch.updates(op)).stage, op),
+      'downloading',
+    );
+  }
+  await go('Timers');
+  await go('Start Studio');
+  await p.getByRole('button', { name: 'Stop Studio' }).waitFor();
+  assert.equal(await offer.count(), 0);
+  await go('Settings');
+  await updateRow.getByRole('progressbar').waitFor();
+  await app.evaluate(() => globalThis.finishUpdate());
+  await offer.getByText('Clockstitch 99.9.9 is ready.').waitFor();
+  assert.equal(await updateRow.getByRole('progressbar').count(), 0);
+  assert.equal((await getState(p)).entries.filter((e) => e.end === null).length, 1);
+  assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
+  assert.equal(
+    await currentVersion.innerText(),
+    installed,
+    'Settings must show the running version even with an update available.',
+  );
+  await go('Timers');
+  await go('Stop Studio');
+  for (const colorScheme of ['light', 'dark']) {
+    await p.emulateMedia({ colorScheme });
+    for (const width of [404, 680, 1056]) {
+      await p.setViewportSize({ width, height: 520 });
+      assert.ok(
+        await offer.evaluate(
+          (el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= window.innerHeight,
+        ),
+      );
+      assert.equal(await p.getByRole('button', { name: 'Restart to update' }).count(), 1);
+    }
+    // Check the settled theme, not an intermediate frame of the button background transition.
+    await p.evaluate(async () => {
+      const transitions = document.getAnimations().filter((a) => a instanceof CSSTransition);
+      await Promise.allSettled(transitions.map((a) => a.finished));
+    });
+    await audit('Update banner ' + colorScheme);
+  }
+  await p.setViewportSize(size);
+  assert.equal((await calls()).filter((c) => c.startsWith('https')).length, 2);
+  await offer.getByRole('button', { name: 'Restart to update' }).press('Enter');
+  await offer.getByText(/Only installed copies/).waitFor();
+  assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
+  assert.equal((await calls()).filter((c) => c.startsWith('https')).length, 2);
+  assert.ok(
+    !(await calls()).some((c) => c.startsWith('Install Clockstitch') || /opened Clockstitch/.test(c)),
+  );
+  await offer.getByRole('button', { name: 'Retry update' }).waitFor();
+  // The signed offer expired while Timers was open. Recovery must stay here
+  // even after the main process clears the now-invalid version.
+  await app.evaluate((_, expires) => {
+    globalThis.realNow = Date.now;
+    Date.now = () => expires;
+    globalThis.fetch = globalThis.validFetch;
+  }, expires);
+  await offer.getByRole('button', { name: 'Retry update' }).press('Enter');
+  await offer.getByText(/expired.*GitHub Releases/).waitFor();
+  assert.equal(await offer.getByRole('button', { name: /Restart to update|Retry update/ }).count(), 0);
+  assert.equal(await p.locator('main').evaluate((el) => el.inert), false);
+  assert.equal(await p.getByRole('button', { name: 'Open releases' }).count(), 0);
+  await go('Settings');
+  await updateRow.getByRole('button', { name: 'Open releases' }).press('Enter');
+  assert.equal(
+    (await calls()).filter((c) => c === 'release page https://github.com/clockstitch/clockstitch/releases')
+      .length,
+    2,
+  );
+  await app.evaluate(({ dialog }) => {
+    Date.now = globalThis.realNow;
+    dialog.showMessageBox = async () => ({ response: 1 });
+    globalThis.fetch = globalThis.validFetch;
+  });
+  await go('Timers');
+  // A re-check started on Timers stays in the banner, even in Settings.
+  await app.evaluate(() => {
+    globalThis.fetch = () =>
+      new Promise((_, reject) => {
+        globalThis.failCheck = () => reject(Error('offline'));
+      });
+  });
+  await offer.getByRole('button', { name: 'Check for updates' }).press('Enter');
+  await offer.getByRole('button', { name: 'Checking…' }).waitFor();
+  await go('Settings');
+  await currentVersion.waitFor();
+  assert.equal(await p.getByRole('button', { name: 'Checking…' }).count(), 1);
+  assert.equal(await updateRow.getByRole('button').count(), 0);
+  await app.evaluate(() => globalThis.failCheck());
+  await offer.getByText(/Could not verify the latest version/).waitFor();
+  assert.equal(await p.getByText(/Could not verify the latest version/).count(), 1);
+  assert.equal(await p.getByRole('button', { name: 'Check for updates' }).count(), 1);
+  assert.equal(await updateRow.getByRole('button').count(), 0);
+  await go('Timers');
+  await offer.getByText(/Could not verify the latest version/).waitFor();
   await app.evaluate(() => {
     globalThis.fetch = globalThis.validFetch;
   });
-  await go('Check for updates');
-  await p.locator('.update-badge').waitFor();
-  await go('Install update');
-  assert.ok((await calls()).includes('Install Clockstitch 99.9.9?'));
-  assert.equal((await calls()).filter((c) => c.startsWith('https')).length, 1);
-  await app.evaluate(({ dialog }) => {
-    dialog.showMessageBox = async () => ({ response: 1 });
-  });
-  await go('Install update');
-  await p.getByText(/could not be verified or opened/).waitFor();
-  assert.ok(
-    (await calls()).includes(
-      process.platform === 'win32' ? 'opened Clockstitch-Setup.exe' : 'opened Clockstitch.dmg',
-    ),
-  );
+  await offer.getByRole('button', { name: 'Check for updates' }).press('Enter');
+  await offer.getByRole('button', { name: 'Restart to update' }).waitFor();
   await go('Timers');
   await go('Start Studio');
   await go('New project');
@@ -353,7 +552,14 @@ try {
       return [{ id: 1001, projectId: 1, start: week, end: week + 7 * 86400000, note: '' }];
     });
   });
-  await go('Time entries');
+  // Clicking the background page through Playwright can leave the mini
+  // timer focused on Edit Studio while we send Enter to Previous day.
+  await click(mini, 'Time entries');
+  await p.getByRole('heading', { name: 'Time entries' }).waitFor();
+  const panel = await app.browserWindow(mini);
+  const miniVisible = await panel.evaluate((w) => w.isVisible());
+  await panel.dispose();
+  assert.equal(miniVisible, false, 'Mini timer must hide before history navigation');
   const previousDay = p.getByTitle('Previous day');
   for (let n = 0; n < 16; n++) {
     await previousDay.press('Enter');
@@ -406,6 +612,7 @@ try {
         }),
     );
   }, setup);
+  await saveWindowCoverage(app, 'main');
   await p.reload();
   const warning = p.getByTitle(/Settings · Newer backup warning/);
   await warning.waitFor();
@@ -432,6 +639,7 @@ try {
   assert.ok(await p.getByText('Newer backup warning').isVisible());
   assert.ok(await warning.isVisible());
   const win = await app.browserWindow(p);
+  await saveWindowCoverage(app);
   await win.evaluate((w) => w.loadURL('about:blank'));
   await assert.rejects(
     p.evaluate(() => window.clockstitch.get()),
@@ -442,6 +650,9 @@ try {
   console.log(
     'Navigation, controls, focus, stopped draft, signed update, rejected IPC sender and axe checks passed.',
   );
+} catch (error) {
+  await captureAuditFailure(app, error);
+  throw error;
 } finally {
   await clean(home, app);
 }

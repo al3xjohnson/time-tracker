@@ -24,19 +24,65 @@ export type Settings = {
   seconds: boolean;
   sundayStart: boolean;
   shortcuts: boolean;
-  connector: boolean;
-  control: boolean;
 };
 export type Data = { projects: Project[]; entries: Entry[]; settings: Settings; since?: number };
+export type ClientAccess = 'read' | 'ask' | 'routine';
+export const assistants = {
+  grok: 'Grok Bot',
+  claude: 'Claude Code',
+  codex: 'Codex',
+  gemini: 'Gemini CLI',
+  other: 'Other assistant',
+} as const;
+export type Assistant = keyof typeof assistants;
+export type Client = {
+  id: number;
+  name: string;
+  assistant?: Assistant;
+  access: ClientAccess;
+  connected?: boolean;
+};
+const resumeOverlap = z.enum(['recorded', 'running']);
+export type Activity = {
+  overlap?: z.infer<typeof resumeOverlap>;
+  id: number;
+  at: number;
+  source: string;
+  op: 'start' | 'stop' | 'create' | 'add' | 'edit' | 'delete';
+  project: string;
+  start: number | null;
+  end: number | null;
+  automatic: boolean;
+  undone: boolean;
+  canUndo: boolean;
+};
+export type Source = 'Local MCP' | 'Desktop helper';
 export type Proposal = {
   id: string;
-  source: 'Local MCP' | 'Desktop helper';
+  source: string;
   expires: number;
 } & (
-  { op: 'start' | 'stop'; projectId: number } | { op: 'create'; name: string } | { op: 'import' | 'export' }
+  | { op: 'start' | 'stop'; projectId: number }
+  | { op: 'create'; name: string }
+  | { op: 'add'; projectId: number; start: number; end: number; overlap: boolean }
+  | {
+      op: 'edit' | 'delete';
+      projectId: number;
+      entryId: number;
+      start: number;
+      end: number;
+      previousEnd: number;
+    }
+  | { op: 'import' }
+  | { op: 'export' }
 );
-export type State = Data & { revision: number; pending: Proposal | null };
-export type StateUpdate = State | (Pick<State, 'revision' | 'pending'> & { changed: Entry[] });
+export type State = Data & {
+  revision: number;
+  pending: Proposal | null;
+  clients?: Client[];
+  activity?: Activity[];
+};
+export type StateUpdate = State | (Pick<State, 'revision' | 'pending' | 'activity'> & { changed: Entry[] });
 // The main process and both windows apply the same committed timer rows.
 export function mergeTimers(entries: Entry[], changed: Entry[]) {
   if (!changed.length) return entries;
@@ -50,7 +96,13 @@ export function receiveUpdate(state: State, update: StateUpdate): State | undefi
   if (!('changed' in update)) return update;
   if (update.revision !== state.revision + 1) return undefined;
   const { revision, pending, changed } = update;
-  return { ...state, revision, pending, entries: mergeTimers(state.entries, changed) };
+  return {
+    ...state,
+    revision,
+    pending,
+    ...(update.activity ? { activity: update.activity } : {}),
+    entries: mergeTimers(state.entries, changed),
+  };
 }
 export type Theme = 'system' | 'light' | 'dark';
 export type Setup = {
@@ -58,12 +110,9 @@ export type Setup = {
   installed?: boolean;
   moveToApplications?: boolean;
   theme: Theme;
-  mcp: string;
-  helper: string;
-  prompt: string;
   path: string;
 };
-export type BackupKind = 'auto' | 'manual' | 'safety' | 'import';
+export type BackupKind = 'auto' | 'manual' | 'safety' | 'import' | 'upgrade';
 export type BackupItem = { file: string; created: number; kind: BackupKind; size: number };
 export type CopyStatus = { folder: string; cleanup: boolean; copiedAt?: number; warning: string };
 export type BackupStatus = { items: BackupItem[]; warning: string; destination?: CopyStatus };
@@ -92,9 +141,10 @@ export type UpdateStatus = {
   current: string;
   latest?: string;
   manualDownload?: boolean;
+  restartFailed?: boolean;
   error?: string;
   progress?: number;
-  stage: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'opened' | 'error';
+  stage: 'idle' | 'checking' | 'current' | 'ready' | 'downloading' | 'installing' | 'restarting' | 'error';
 };
 export type Bridge = {
   meetingCount: () => Promise<number>;
@@ -111,14 +161,14 @@ export type Bridge = {
   setLogin: (enabled: boolean) => Promise<boolean>;
   moveToApplications: () => Promise<boolean>;
   setTheme: (theme: Theme) => Promise<void>;
-  checkHelper: () => Promise<number>;
+  checkHelper: (client: number) => Promise<void>;
   backup: (task: BackupTask) => Promise<BackupReply>;
   onBackup: (listener: (status: BackupStatus) => void) => () => void;
   dispatch: (revision: number, action: Action) => Promise<{ error?: string }>;
   subscribe: (listener: (update: StateUpdate) => void) => () => void;
   show: (view: string) => void;
   onShow: (listener: (view: string) => void) => () => void;
-  copy: (key: 'mcp' | 'helper' | 'prompt') => Promise<void>;
+  copy: (key: 'mcp' | 'helper' | 'prompt' | 'skill', client: number) => Promise<void>;
   hide: () => void;
   quit: () => void;
 };
@@ -136,7 +186,18 @@ export const projectFields = {
   icon: z.number().int().min(0).max(7),
   pinned: z.boolean(),
 };
+const clientAccess = z.enum(['read', 'ask', 'routine']);
 export const schema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('connect'),
+    access: clientAccess.optional(),
+    name: projectFields.name,
+    assistant: z.enum(Object.keys(assistants) as Assistant[]).optional(),
+  }),
+  z.strictObject({ kind: z.literal('permission'), id, access: clientAccess }),
+  z.strictObject({ kind: z.literal('disconnect'), id }),
+  z.strictObject({ kind: z.literal('disconnectAll') }),
+  z.strictObject({ kind: z.literal('undoAutomatic'), id, overlap: resumeOverlap.optional() }),
   z.strictObject({ kind: z.literal('create'), ...projectFields, start: z.boolean(), mode }),
   z.strictObject({ kind: z.literal('update'), id, ...projectFields }),
   z.strictObject({ kind: z.literal('archive'), id, archived: z.boolean() }),
@@ -156,7 +217,7 @@ export const schema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('delete'), id }),
   z.strictObject({
     kind: z.literal('settings'),
-    key: z.enum(['seconds', 'sundayStart', 'shortcuts', 'connector', 'control']),
+    key: z.enum(['seconds', 'sundayStart', 'shortcuts']),
     value: z.boolean(),
   }),
   z.strictObject({
@@ -168,12 +229,22 @@ export const schema = z.discriminatedUnion('kind', [
 export type Action = z.infer<typeof schema>;
 export type StartAction = Extract<Action, { kind: 'create' | 'start' }>;
 export type Choice = 'parallel' | 'switch';
+export const timeFields = {
+  date: z.iso.date(),
+  minutes: z.number().int().positive().max(1500),
+  requestId: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
+};
 export const toolSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('projects') }),
   z.strictObject({ op: z.literal('status') }),
+  z.strictObject({ op: z.literal('check') }),
+  z.strictObject({ op: z.literal('ping') }),
   z.strictObject({ op: z.literal('report'), period: z.enum(['today', 'week']) }),
   z.strictObject({ op: z.literal('start'), id }),
   z.strictObject({ op: z.literal('stop'), id }),
+  z.strictObject({ op: z.literal('add'), id, ...timeFields }),
+  z.strictObject({ op: z.literal('edit'), entryId: id, minutes: timeFields.minutes }),
+  z.strictObject({ op: z.literal('delete'), entryId: id }),
   z.strictObject({ op: z.literal('create'), name: projectFields.name }),
   z.strictObject({ op: z.literal('import') }),
   z.strictObject({ op: z.literal('export') }),
@@ -243,7 +314,8 @@ export function nextMinuteDelay(entries: Entry[], from: number, now: number) {
       continue;
     }
     count++;
-    delay = Math.min(delay, untilMinute(now - start), untilMinute(data.totals.get(e.projectId) ?? 0));
+    // This open entry has positive duration in the same window used by summary().
+    delay = Math.min(delay, untilMinute(now - start), untilMinute(data.totals.get(e.projectId)!));
   }
   if (count) delay = Math.min(delay, untilMinute(data.elapsed), untilMinute(data.total, count));
   if (count > 1) delay = Math.min(delay, untilMinute(data.total - data.elapsed, count - 1));

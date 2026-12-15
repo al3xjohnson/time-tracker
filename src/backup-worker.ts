@@ -71,7 +71,7 @@ port.on('message', ({ id, job }: Request) => {
   try {
     reply = execute(job);
   } catch (error) {
-    reply = { error: error instanceof Error ? error.message : 'Backup failed.', status: backups.status() };
+    reply = backups.failure(error);
   }
   if (job.kind === 'close') store.close();
   port.postMessage({ id, reply });

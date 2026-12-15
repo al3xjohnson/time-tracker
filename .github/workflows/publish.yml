@@ -1,78 +1,93 @@
 name: Publish Clockstitch
-
-run-name: >-
-  ${{ inputs.operation ||
-      (github.event.workflow_run.conclusion != 'success' && 'Skip unsuccessful build') ||
-      (github.event.workflow_run.head_sha != github.sha && 'Skip outdated build') ||
-      'Check for a new version' }} · ${{ github.event.workflow_run.display_title || github.ref_name }}
+run-name: ${{ inputs.operation }} · ${{ inputs.bump }} · ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: 'Use the latest tested main commit. Publish requires approval and a new version.'
+        description: 'Verify a release or request final approval to publish'
         type: choice
         required: true
         default: Verify only
         options:
           - Verify only
           - Publish
-  workflow_run:
-    workflows: [Clockstitch desktop]
-    types: [completed]
-    branches: [main]
+      bump:
+        description: 'Version increase from the last stable release'
+        type: choice
+        required: true
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
 
 permissions: {}
 
 jobs:
-  candidate:
-    if: >-
-      github.repository == 'clockstitch/clockstitch' &&
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_sha == github.sha))
+  plan:
+    if: github.repository == 'clockstitch/clockstitch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tree: ${{ steps.plan.outputs.tree }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        name: Calculate next version and prepare release notes
+        env:
+          RELEASE_BUMP: ${{ inputs.bump }}
+        run: node scripts/stage-release.mjs --plan
+
+  desktop:
+    needs: plan
+    uses: ./.github/workflows/desktop.yml
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    with:
+      bump: ${{ inputs.bump }}
+      release_tree: ${{ needs.plan.outputs.tree }}
+
+  verify:
+    name: Verify Clockstitch ${{ needs.plan.outputs.version }}
+    needs: [plan, desktop]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       actions: read
       attestations: read
       contents: read
-    outputs:
-      run_id: ${{ steps.check.outputs.run_id }}
-      version: ${{ steps.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - id: check
-        name: Check the tested commit and requested operation
+      - name: Check provenance, version and both installer hashes
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id || 'main' }}
-          OPERATION: ${{ inputs.operation }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$OPERATION" == 'Verify only' ]]; then
-            node scripts/publish-update.mjs "$RUN_ID" --verify
-          else
-            node scripts/publish-update.mjs "$RUN_ID" --check >> "$GITHUB_OUTPUT"
-          fi
+          RELEASE_TREE: ${{ needs.plan.outputs.tree }}
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_OPERATION: ${{ inputs.operation }}
+        run: node scripts/publish-update.mjs "$GITHUB_RUN_ID" --verify
 
   publish:
-    needs: candidate
-    if: >-
-      needs.candidate.outputs.version != '' &&
-      (github.event_name == 'workflow_run' || inputs.operation == 'Publish')
-    name: Publish Clockstitch ${{ needs.candidate.outputs.version }}
+    needs: [plan, verify]
+    if: inputs.operation == 'Publish'
+    name: Publish Clockstitch ${{ needs.plan.outputs.version }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency: clockstitch-publish
     environment:
       name: release
-      url: https://github.com/clockstitch/clockstitch/releases/tag/v${{ needs.candidate.outputs.version }}
+      url: https://github.com/clockstitch/clockstitch/releases/tag/v${{ needs.plan.outputs.version }}
     permissions:
       actions: read
       attestations: read
@@ -80,12 +95,23 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Verify installers, sign the update and publish the tested commit
+      - name: Recheck installers, sign the update and publish the tested version
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ needs.candidate.outputs.run_id }}
+          RELEASE_TREE: ${{ needs.plan.outputs.tree }}
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_OPERATION: ${{ inputs.operation }}
           CLOCKSTITCH_UPDATE_PRIVATE_KEY: ${{ secrets.CLOCKSTITCH_UPDATE_PRIVATE_KEY }}
           CLOCKSTITCH_PUBLISH_PASSPHRASE: ${{ secrets.CLOCKSTITCH_PUBLISH_PASSPHRASE }}
-        run: node scripts/publish-update.mjs "$RUN_ID" --publish
+        run: node scripts/publish-update.mjs "$GITHUB_RUN_ID" --publish
+
+  public-downloads:
+    needs: [plan, publish]
+    if: inputs.operation == 'Publish'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/public-downloads.yml
+    with:
+      tag: v${{ needs.plan.outputs.version }}

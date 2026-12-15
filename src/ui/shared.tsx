@@ -72,7 +72,8 @@ export type Page = keyof typeof pages;
 export const destinations = ['history', 'projects', 'reports', 'settings'] as const;
 export type Editor =
   | { kind: 'project'; project?: Project }
-  | { kind: 'session'; entry?: Entry; externallyStopped?: boolean; projectId?: number; date: number }
+  | { kind: 'add'; projectId?: number; date: number }
+  | { kind: 'session'; entry: Entry; externallyStopped?: boolean; date: number }
   | { kind: 'stopAll' }
   | { kind: 'delete'; id: number };
 export type UI = {
@@ -80,6 +81,7 @@ export type UI = {
   waiting: number;
   prompt?: CalendarStatus['prompt'];
   update?: UpdateStatus;
+  updateBannerVisible: boolean;
   weekly: boolean;
   setWeekly: (value: boolean) => void;
   state: State;
@@ -239,7 +241,7 @@ export function AddTime({ ui, link = false }: { ui: UI; link?: boolean }) {
   return (
     <button
       className={link ? 'loc tlink' : 'primary'}
-      onClick={() => ui.open({ kind: 'session', date: ui.date })}
+      onClick={() => ui.open({ kind: 'add', date: ui.date })}
     >
       <Plus />
       Add time

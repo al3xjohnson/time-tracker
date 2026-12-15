@@ -1,0 +1,645 @@
+import { useRef, useState, type ReactNode } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  Copy,
+  Plus,
+  MessagesSquare,
+  ShieldCheck,
+  Undo2,
+  Link2Off,
+  Clock3,
+  FolderPlus,
+  Play,
+  Square,
+  Pencil,
+  Trash2,
+} from 'lucide-react';
+import {
+  assistants,
+  projectKey,
+  type Assistant,
+  type Activity,
+  type Client,
+  type ClientAccess,
+} from '../model';
+import { CalendarSettings } from './Meetings';
+import { Heading, api, span, type UI } from './shared';
+import { Dialog } from './Dialogs';
+
+function CopyButton({
+  k,
+  client,
+  children,
+  primary = k === 'prompt',
+}: {
+  primary?: boolean;
+  k: 'helper' | 'prompt' | 'mcp' | 'skill';
+  client: number;
+  children: ReactNode;
+}) {
+  const [result, setResult] = useState('');
+  return (
+    <button
+      className={primary ? 'primary' : 'outline'}
+      autoFocus={primary && k === 'prompt'}
+      aria-live="polite"
+      onClick={async () => {
+        try {
+          await api.copy(k, client);
+          setResult('Copied');
+        } catch {
+          setResult('Copy failed. Try again.');
+        }
+        setTimeout(() => setResult(''), 2200);
+      }}
+    >
+      {result === 'Copied' ? <Check /> : <Copy />}
+      {result || children}
+    </button>
+  );
+}
+function TestHelper({ id }: { id: number }) {
+  const [result, setResult] = useState('');
+  async function test() {
+    setResult('Testing…');
+    try {
+      await api.checkHelper(id);
+      setResult('The local helper is working. Ask your assistant to check the connection.');
+    } catch {
+      setResult('Could not reach the local helper. Reopen Clockstitch and try again.');
+    }
+  }
+  return (
+    <>
+      <div className="row">
+        <button className="outline" disabled={result === 'Testing…'} onClick={test}>
+          Test local helper
+        </button>
+      </div>
+      <p role="status">{result}</p>
+    </>
+  );
+}
+
+function GrokSetup({ client, project }: { client: Client; project?: string }) {
+  return (
+    <div className="assistant-help">
+      <h2>{client.connected ? 'Try it in Grok Bot' : 'Finish setup in Grok Bot'}</h2>
+      {client.connected ? (
+        <>
+          <p>
+            {client.access === 'read' ? (
+              'Ask “How much time did I log this week?” This connection can only read data.'
+            ) : project ? (
+              <>
+                Try asking “Add 30 minutes to {project} for yesterday.” Check the result in{' '}
+                <strong>Recent activity</strong>.
+              </>
+            ) : (
+              'Start with “Create a project called Studio.” Then ask “Add 30 minutes to Studio for yesterday.”'
+            )}
+          </p>
+          <p>Grok Bot may still ask to run a command even when Clockstitch allows routine changes.</p>
+          <p>
+            To reuse the steps, paste this second message into the same chat. It asks Grok Bot to save a
+            private skill without your connection details. Your other bots can use that skill too.
+          </p>
+          <div className="row">
+            <CopyButton k="skill" client={client.id} primary>
+              Copy skill instructions
+            </CopyButton>
+          </div>
+          <details>
+            <summary>Need the setup message again?</summary>
+            <p>Paste it in a private chat with the same bot. It uses this computer’s local profile.</p>
+            <div className="row">
+              <CopyButton k="prompt" client={client.id} primary={false}>
+                Copy Grok Bot setup
+              </CopyButton>
+            </div>
+          </details>
+        </>
+      ) : (
+        <>
+          <p>
+            Open Grok Bot on this computer. Paste the message into a private chat with the bot you want to
+            use. Your connection code stays on this computer.
+          </p>
+          <div className="row">
+            <CopyButton k="prompt" client={client.id}>
+              Copy Grok Bot setup
+            </CopyButton>
+          </div>
+          <p>
+            Review the command and choose <strong>Allow once</strong> to check the connection. Keep
+            Clockstitch open. You’ll see “Connected this session” above when it works.
+          </p>
+        </>
+      )}
+      <details>
+        <summary>Local commands and permissions</summary>
+        <p>
+          In Grok Bot, go to Settings → Computer → Your computer. Choose <strong>Ask every time</strong> for
+          local execution. “Always allow” applies to all your bots.
+        </p>
+        <p>
+          Grok Bot’s command connector runs in the cloud. Use the setup message here to run the included
+          helper on this computer. Clockstitch’s permission controls only what the helper can change.
+        </p>
+        <TestHelper id={client.id} />
+      </details>
+    </div>
+  );
+}
+
+function Instructions({ client, project }: { client: Client; project?: string }) {
+  const assistant = client.assistant ?? 'other';
+  if (assistant === 'grok') return <GrokSetup client={client} project={project} />;
+  const cli = assistant !== 'other';
+  return (
+    <div className="assistant-help">
+      <h2>
+        {cli
+          ? 'Connect with ' + assistants[assistant]
+          : client.connected
+            ? 'Connection instructions'
+            : 'Finish setup in your assistant'}
+      </h2>
+      {cli ? (
+        <p>
+          With {assistants[assistant]} installed, run this command in PowerShell on Windows or Terminal on
+          Mac. It adds a local MCP server for your user account. Keep the command and your shell history
+          private.
+        </p>
+      ) : (
+        <p>
+          Copy the instructions and paste them into a private chat with {client.name}. The helper uses this
+          connection’s local profile. Share it only with this assistant.
+        </p>
+      )}
+      <div className="row">
+        <CopyButton k="prompt" client={client.id}>
+          {cli ? 'Copy install command' : 'Copy setup instructions'}
+        </CopyButton>
+      </div>
+      <p>
+        {client.connected
+          ? 'This assistant has reached Clockstitch. Try asking “How much time did I log this week?”'
+          : cli
+            ? 'Restart your assistant and ask “Which Clockstitch timers are running?” Look for “Connected this session” above.'
+            : 'Your assistant will check which timers are running. Look for “Connected” above to confirm it worked.'}
+      </p>
+      <details>
+        <summary>Can’t connect?</summary>
+        <p>
+          Keep Clockstitch open and let your assistant run the command on this computer. An assistant that
+          runs only in the cloud can’t reach it. If your app offers local MCP servers, use the configuration
+          below.
+        </p>
+        <TestHelper id={client.id} />
+      </details>
+      <details>
+        <summary>Advanced setup with MCP</summary>
+        <p>
+          Add this configuration to your app’s local MCP servers, keeping any other servers. Restart the app
+          and ask “Which timers are running?”
+        </p>
+        <div className="row">
+          <CopyButton k="mcp" client={client.id}>
+            Copy MCP config
+          </CopyButton>
+          <CopyButton k="helper" client={client.id}>
+            Copy test command
+          </CopyButton>
+          <CopyButton k="skill" client={client.id}>
+            Copy skill text
+          </CopyButton>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+const verbs = {
+  start: 'Started timer',
+  stop: 'Stopped timer',
+  create: 'Created project',
+  add: 'Added time',
+  edit: 'Edited time',
+  delete: 'Deleted time',
+};
+const icons = { start: Play, stop: Square, create: FolderPlus, add: Clock3, edit: Pencil, delete: Trash2 };
+const stamp = (ms: number) =>
+  new Date(ms).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+function Changes({ ui, activity }: { ui: UI; activity: Activity[] }) {
+  const [selection, setSelection] = useState<{ id: number; revision: number }>();
+  const timer =
+    selection?.revision === ui.state.revision
+      ? activity.find((row) => row.id === selection.id && row.canUndo)
+      : undefined;
+  return (
+    <div>
+      <p>
+        Recent project and time changes. You can undo automatic changes while the affected records are
+        unchanged.
+      </p>
+      {activity.length === 0 && <div className="blank">No assistant changes yet.</div>}
+      {activity.map((item) => {
+        const Icon = icons[item.op];
+        const label =
+          item.op === 'add' && item.end !== null && item.start !== null
+            ? 'Added ' + span(item.end - item.start)
+            : verbs[item.op];
+        return (
+          <div key={item.id} className="assistant-row">
+            <span className="assistant-mark">
+              <Icon />
+            </span>
+            <div className="stack expand">
+              <strong>
+                {label} · {item.project}
+              </strong>
+              <small>
+                {item.source} · {item.automatic ? 'Automatic' : 'Approved'} · {stamp(item.at)}
+              </small>
+              {item.op === 'add' && item.start !== null && <small>Time entry for {stamp(item.start)}</small>}
+            </div>
+            {item.undone ? (
+              <small>Undone</small>
+            ) : (
+              item.canUndo && (
+                <button
+                  className="outline"
+                  aria-label={'Undo ' + label + ' for ' + item.project}
+                  onClick={() =>
+                    item.op === 'start' || item.op === 'stop'
+                      ? setSelection({ id: item.id, revision: ui.state.revision })
+                      : ui.act({ kind: 'undoAutomatic', id: item.id })
+                  }
+                >
+                  <Undo2 />
+                  Undo
+                </button>
+              )
+            )}
+          </div>
+        );
+      })}
+      {timer && (
+        <Dialog
+          title={
+            timer.op === 'start'
+              ? 'Discard running time?'
+              : timer.overlap
+                ? 'Resume with overlap?'
+                : 'Resume timer?'
+          }
+          close={() => setSelection(undefined)}
+        >
+          <p className="dialogcopy">
+            {timer.op === 'start' ? (
+              <>
+                Undoing this start will remove all time since <b>{timer.project}</b> started at{' '}
+                {stamp(timer.at)}.
+              </>
+            ) : (
+              <>
+                Resuming <b>{timer.project}</b> will count all time since {stamp(timer.end ?? timer.at)}.
+                {timer.overlap === 'running' &&
+                  ' Other timers will keep running. Each project will count the shared time.'}
+                {timer.overlap === 'recorded' &&
+                  ' Another project already has time in this period. Both projects will count the shared time.'}
+              </>
+            )}
+          </p>
+          <div className="right">
+            <button className="ghost" data-initial onClick={() => setSelection(undefined)}>
+              Cancel
+            </button>
+            <button
+              className="primary"
+              onClick={async () => {
+                await ui.act({ kind: 'undoAutomatic', id: timer.id, overlap: timer.overlap });
+                setSelection(undefined);
+              }}
+            >
+              {timer.op === 'start'
+                ? 'Discard time'
+                : timer.overlap === 'running'
+                  ? 'Run together'
+                  : timer.overlap === 'recorded'
+                    ? 'Count overlap and resume'
+                    : 'Resume timer'}
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+function AccessOptions() {
+  return (
+    <>
+      <option value="ask">Ask every time</option>
+      <option value="read">Read only</option>
+      <option value="routine">Allow routine changes</option>
+    </>
+  );
+}
+
+function NewConnection({ ui, onClose }: { ui: UI; onClose: (name?: string) => void }) {
+  const clients = ui.state.clients ?? [];
+  const [access, setAccess] = useState<ClientAccess>('ask');
+  const [name, setName] = useState('');
+  const [assistant, setAssistant] = useState<Assistant | ''>('');
+  function selectAssistant(next: Assistant) {
+    const suggestion = (key: Assistant) => {
+      if (key === 'other') return '';
+      const used = new Set(clients.map((c) => projectKey(c.name)));
+      const base = assistants[key];
+      let candidate: string = base;
+      for (let n = 2; used.has(projectKey(candidate)); n++) candidate = base + ' ' + n;
+      return candidate;
+    };
+    if (!name.trim() || (assistant && name === suggestion(assistant))) setName(suggestion(next));
+    setAssistant(next);
+  }
+  return (
+    <form
+      className="assistant-new"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const chosen = name.trim();
+        if (chosen && assistant && (await ui.act({ kind: 'connect', name: chosen, assistant, access })))
+          onClose(chosen);
+      }}
+    >
+      <h2>Connect an assistant</h2>
+      <div className="assistant-fields">
+        <div className="assistant-field">
+          <label htmlFor="assistant-type">Assistant</label>
+          <select
+            id="assistant-type"
+            required
+            autoFocus
+            value={assistant}
+            onChange={(e) => selectAssistant(e.target.value as Assistant)}
+          >
+            <option value="" disabled>
+              Choose an assistant
+            </option>
+            {Object.entries(assistants).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="assistant-field">
+          <label htmlFor="assistant-name">Assistant name</label>
+          <input
+            id="assistant-name"
+            value={name}
+            placeholder="Work assistant"
+            maxLength={64}
+            required
+            onChange={(e) => {
+              if (!assistant) setAssistant('other');
+              setName(e.target.value);
+            }}
+          />
+        </div>
+      </div>
+      <div className="assistant-field">
+        <label htmlFor="assistant-permissions">Permissions</label>
+        <select
+          id="assistant-permissions"
+          value={access}
+          onChange={(e) => setAccess(e.target.value as ClientAccess)}
+          aria-describedby="access-summary"
+        >
+          <AccessOptions />
+        </select>
+      </div>
+      <div className="access-summary" id="access-summary">
+        <ShieldCheck aria-hidden="true" />
+        <div>
+          <p>This assistant can read project names, running timers and totals. Notes stay private.</p>
+          <p aria-live="polite">
+            {access === 'ask'
+              ? 'Clockstitch will ask you to approve each change.'
+              : access === 'read'
+                ? 'This assistant can’t make changes.'
+                : 'It can add time, start and stop timers and create projects without asking. You’ll still approve overlaps, edits, deletions and CSV transfers.'}
+          </p>
+        </div>
+      </div>
+      <div className="right">
+        <button type="button" className="ghost" onClick={() => onClose()}>
+          Cancel
+        </button>
+        <button type="submit" className="primary" disabled={!assistant || !name.trim()}>
+          {access === 'routine' ? 'Connect and allow routine changes' : 'Connect assistant'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function Bot({ ui }: { ui: UI }) {
+  const { clients = [], activity = [] } = ui.state;
+  const [history, setHistory] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const [opened, setOpened] = useState<string>();
+  const [confirm, setConfirm] = useState<
+    { kind: 'routine' | 'disconnect'; client: Client } | { kind: 'off' }
+  >();
+  const active = clients.find((c) => c.name === opened);
+  function add() {
+    setOpened(undefined);
+    setAdding(true);
+  }
+  const close = () => setConfirm(undefined);
+  return (
+    <>
+      <button className="tlink back-settings" onClick={() => ui.go('settings')}>
+        <ChevronLeft />
+        Back to settings
+      </button>
+      <Heading title="Integrations" sub="Connect calendars and assistants on this computer." />
+      <CalendarSettings ui={ui} />
+      <section className="assistants" aria-label="Assistant connections">
+        {!adding && (clients.length > 0 || activity.length > 0) && (
+          <div className="spread assistant-tools">
+            <div className="seg">
+              {['Assistants', 'Recent activity'].map((label, i) => (
+                <button
+                  key={label}
+                  aria-pressed={history === !!i}
+                  className={history === !!i ? 'picked' : ''}
+                  onClick={() => setHistory(!!i)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {clients.length > 0 && !history && (
+              <button className="outline" ref={addButton} onClick={add}>
+                <Plus />
+                Add assistant
+              </button>
+            )}
+          </div>
+        )}
+        {adding ? (
+          <NewConnection
+            ui={ui}
+            onClose={(chosen) => {
+              setAdding(false);
+              setOpened(chosen);
+              if (!chosen) requestAnimationFrame(() => addButton.current?.focus());
+            }}
+          />
+        ) : history ? (
+          <Changes ui={ui} activity={activity} />
+        ) : clients.length === 0 ? (
+          <div className="assistant-welcome">
+            <span className="assistant-mark">
+              <MessagesSquare aria-hidden="true" />
+            </span>
+            <h2>Track time from a conversation</h2>
+            <p>
+              Ask an assistant to log time, start a timer or check your weekly totals. Choose what each
+              assistant can do.
+            </p>
+            <button ref={addButton} className="primary" onClick={add}>
+              <Plus />
+              Connect an assistant
+            </button>
+            <small>Access stays off until you confirm a connection.</small>
+          </div>
+        ) : (
+          <>
+            {clients.map((client) => (
+              <div className="assistant-item" key={client.id}>
+                <div className="assistant-row">
+                  <span className="assistant-mark" aria-hidden="true">
+                    {Array.from(client.name)[0]?.toUpperCase()}
+                  </span>
+                  <div className="stack expand">
+                    <strong>{client.name}</strong>
+                    <small role="status" className={client.connected ? 'on' : ''}>
+                      {client.connected ? 'Connected this session' : 'Waiting for a request'}
+                    </small>
+                  </div>
+                  <select
+                    aria-label={'Permissions for ' + client.name}
+                    value={client.access}
+                    onChange={(e) => {
+                      const access = e.target.value as ClientAccess;
+                      if (access === 'routine') setConfirm({ kind: 'routine', client });
+                      else void ui.act({ kind: 'permission', id: client.id, access });
+                    }}
+                  >
+                    <AccessOptions />
+                  </select>
+                  <button
+                    className="outline"
+                    aria-expanded={active === client}
+                    aria-label={(active === client ? 'Close setup for ' : 'Set up ') + client.name}
+                    onClick={() => setOpened(active === client ? undefined : client.name)}
+                  >
+                    {active === client ? 'Close' : 'Set up'}
+                  </button>
+                  <button
+                    className="iconbutton"
+                    title={'Disconnect ' + client.name}
+                    onClick={() => setConfirm({ kind: 'disconnect', client })}
+                  >
+                    <Link2Off />
+                  </button>
+                </div>
+                {active === client && (
+                  <Instructions client={client} project={ui.state.projects.find((p) => !p.archived)?.name} />
+                )}
+              </div>
+            ))}
+            <p className="assistant-note">
+              <strong>Routine changes</strong> include adding time, starting or stopping a timer and creating
+              a project. You’ll still approve overlaps, edits, deletions and CSV transfers.
+            </p>
+            {clients.length > 1 && (
+              <button className="tlink assistant-off" onClick={() => setConfirm({ kind: 'off' })}>
+                <Link2Off />
+                Disconnect all assistants
+              </button>
+            )}
+          </>
+        )}
+      </section>
+      {confirm && (
+        <Dialog
+          title={
+            confirm.kind === 'off'
+              ? 'Disconnect all assistants?'
+              : confirm.kind === 'routine'
+                ? 'Allow routine changes?'
+                : 'Disconnect assistant?'
+          }
+          close={close}
+        >
+          <p className="dialogcopy">
+            {confirm.kind === 'off' ? (
+              'This disconnects all assistants and revokes their setup codes. To connect again, you’ll need new instructions. Your time entries stay in place.'
+            ) : confirm.kind === 'routine' ? (
+              <>
+                <b>{confirm.client.name}</b> can add time, start and stop timers and create projects without
+                asking. You’ll still review overlaps, edits, deletions and CSV transfers. Anyone using this
+                setup code on this computer gets the same access.
+              </>
+            ) : (
+              <>
+                The setup code for <b>{confirm.client.name}</b> will stop working. Other assistants and your
+                time entries stay in place.
+              </>
+            )}
+          </p>
+          <div className="right">
+            <button className="ghost" data-initial onClick={close}>
+              Cancel
+            </button>
+            <button
+              className="primary"
+              onClick={async () => {
+                if (
+                  await ui.act(
+                    confirm.kind === 'off'
+                      ? { kind: 'disconnectAll' }
+                      : confirm.kind === 'routine'
+                        ? { kind: 'permission', id: confirm.client.id, access: 'routine' }
+                        : { kind: 'disconnect', id: confirm.client.id },
+                  )
+                )
+                  close();
+              }}
+            >
+              {confirm.kind === 'off'
+                ? 'Disconnect all'
+                : confirm.kind === 'routine'
+                  ? 'Allow routine changes'
+                  : 'Disconnect'}
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </>
+  );
+}

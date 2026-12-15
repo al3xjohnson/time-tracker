@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="1024" height="1024">
+  <defs><linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop stop-color="#6f79ff"/><stop offset="1" stop-color="#3731c3"/></linearGradient></defs>
+  <rect x="5" y="5" width="90" height="90" fill="url(#bg)" rx="22"/>
+  <g transform="translate(50 50)">
+    <g transform="scale(.17)">
+      <g id="hour">
+      <path transform="rotate(0)" d="M0 -213V-193" stroke="#ffffff" stroke-width="5" stroke-opacity="0.82" stroke-linecap="round"/>
+      <path transform="rotate(6)" d="M0 -213V-205" stroke="#ffffff" stroke-width="2.7" stroke-opacity="0.38" stroke-linecap="round"/>
+      <path transform="rotate(12)" d="M0 -213V-205" stroke="#ffffff" stroke-width="2.7" stroke-opacity="0.38" stroke-linecap="round"/>
+      <path transform="rotate(18)" d="M0 -213V-205" stroke="#ffffff" stroke-width="2.7" stroke-opacity="0.38" stroke-linecap="round"/>
+      <path transform="rotate(24)" d="M0 -213V-205" stroke="#ffffff" stroke-width="2.7" stroke-opacity="0.38" stroke-linecap="round"/>
+      </g>
+      <use href="#hour" transform="rotate(30)"/>
+      <use href="#hour" transform="rotate(60)"/>
+      <use href="#hour" transform="rotate(90)"/>
+      <use href="#hour" transform="rotate(120)"/>
+      <use href="#hour" transform="rotate(150)"/>
+      <use href="#hour" transform="rotate(180)"/>
+      <use href="#hour" transform="rotate(210)"/>
+      <use href="#hour" transform="rotate(240)"/>
+      <use href="#hour" transform="rotate(270)"/>
+      <use href="#hour" transform="rotate(300)"/>
+      <use href="#hour" transform="rotate(330)"/>
+      <circle r="164" fill="none" stroke="#fff" stroke-width="25" stroke-opacity=".11"/>
+      <path d="M-129.23376359150242 -100.96848195340796 A164 164 0 1 1 -94.06653556157151 134.3409352633947" stroke="#ffffff" fill="none" stroke-width="25" stroke-linecap="round"/>
+      <circle cx="-94.06653556157151" cy="134.3409352633947" r="5.6" fill="#3935b8"/>
+      <circle r="121" fill="none" stroke="#fff" stroke-width="25" stroke-opacity=".11"/>
+      <path d="M-10.545844872466638 -120.53955846910121 A121 121 0 1 1 -23.087888440561912 118.77688919716734" stroke="#6de6ce" fill="none" stroke-width="25" stroke-linecap="round"/>
+      <circle cx="-23.087888440561912" cy="118.77688919716734" r="5.6" fill="#3935b8"/>
+      <circle r="78" fill="none" stroke="#fff" stroke-width="25" stroke-opacity=".11"/>
+      <path d="M-61.46483878132432 -48.02159507540134 A78 78 0 0 1 77.70318645115616 6.798147934317343" stroke="#ffbf86" fill="none" stroke-width="25" stroke-linecap="round"/>
+      <circle cx="77.70318645115616" cy="6.798147934317343" r="5.6" fill="#3935b8"/>
+    </g>
+  </g>
+</svg>

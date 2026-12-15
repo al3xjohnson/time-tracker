@@ -1,8 +1,7 @@
-import { _electron as electron } from 'playwright';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mkdir } from 'node:fs/promises';
-import { tempHome, clean, click } from './desktop-fixture.mjs';
+import { captureFailure, launchElectron, tempHome, clean, click } from './desktop-fixture.mjs';
 import assert from 'node:assert/strict';
 
 const now = new Date(2026, 11, 13, 14, 32, 15).getTime();
@@ -13,7 +12,7 @@ const env = { ...process.env, CLOCKSTITCH_DATA_DIR: home, FIXTURE_TIME: String(n
 delete env.ELECTRON_RUN_AS_NODE;
 let app;
 try {
-  app = await electron.launch({ args: [resolve('tests/visual-app.cjs'), '--gallery'], env });
+  app = await launchElectron({ args: [resolve('tests/visual-app.cjs'), '--gallery'], env });
   const p = await app.firstWindow();
   p.setDefaultTimeout(4800);
   const errors = [];
@@ -65,6 +64,9 @@ try {
   const close = () => p.locator('dialog[open]').getByRole('button', { name: 'Cancel', exact: true }).click();
   await load('empty');
   await take('welcome');
+  await load('update');
+  await p.getByRole('button', { name: 'Restart to update' }).waitFor();
+  await take('update');
   await load();
   await take('timers');
   await size(680, 520);
@@ -146,6 +148,23 @@ try {
   await go('Settings');
   await go('Integrations');
   await show('connector');
+  await go('Recent activity');
+  await show('assistant-activity');
+  await load('setup');
+  await go('Settings');
+  await go('Integrations');
+  await go('Set up Work assistant');
+  await show('assistant-setup');
+  for (const scene of ['choose', 'grok', 'skill']) {
+    await load(scene);
+    await go('Settings');
+    await go('Integrations');
+    if (scene === 'choose') {
+      await go('Connect an assistant');
+      await p.getByLabel('Assistant', { exact: true }).selectOption('grok');
+    } else await go('Set up Grok Bot');
+    await show('assistant-' + scene);
+  }
   await load('request');
   await p.locator('dialog').waitFor();
   await take('permission');
@@ -170,6 +189,9 @@ try {
   await load('empty', true, 285);
   await take('quick-empty');
   assert.deepEqual(errors, []);
+} catch (error) {
+  await captureFailure('screenshots', app, error);
+  throw error;
 } finally {
   await clean(home, app);
 }

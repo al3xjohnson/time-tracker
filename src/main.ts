@@ -2,19 +2,22 @@ import { Calendar } from './calendar';
 import { authorize } from './providers';
 import type { ImportBatch } from './meetings';
 import { Worker } from 'node:worker_threads';
+import { profileId, pruneProfiles, saveProfile } from './helper-profiles';
+import { assistantSetup, skillRequest } from './assistant-setup';
+import skill from '../skills/clockstitch/SKILL.md';
 import { awayHandler } from './away';
 import { profileDir, databasePath } from './profile';
 import {
   app,
   BrowserWindow,
   Menu,
-  Notification,
   Tray,
   screen,
   nativeImage,
   nativeTheme,
   powerMonitor,
   safeStorage,
+  Notification,
   protocol,
   net,
   ipcMain,
@@ -38,13 +41,15 @@ import {
 } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { promises as originalFs } from 'node:original-fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Tracker } from './store';
 import { Service } from './service';
 import { LocalBridge } from './bridge';
 import { BackupClient } from './backup-client';
-import { Updates, releases } from './updates';
+import { InstallError, ManualInstallError, Updates, releases } from './updates';
+import { macUpdate, windowsUpdate } from './install-update';
 import { publicKeys } from './update-key.json';
 import { isDamagedDatabase, recoverDatabase } from './recovery';
 import type { Entry, State, StateUpdate, Setup, BackupTask, BackupReply, TransferResult } from './model';
@@ -186,47 +191,13 @@ function loginEnabled() {
 }
 
 function setup(): Setup {
-  const base = app.isPackaged ? process.resourcesPath : __dirname;
-  const path = join(base, mac ? 'clockstitch' : 'clockstitch.cmd');
-  const helper = mac ? "'" + path.replaceAll("'", "'\\''") + "'" : "& '" + path.replaceAll("'", "''") + "'";
-  const mcp = JSON.stringify(
-    {
-      mcpServers: {
-        clockstitch: {
-          command: process.execPath,
-          args: [join(base, 'connector.cjs'), 'mcp'],
-          env: { ELECTRON_RUN_AS_NODE: '1', CLOCKSTITCH_DATA_DIR: dir },
-        },
-      },
-    },
-    null,
-    2,
-  );
-  const prompt = `Use Clockstitch on my local ${mac ? 'Mac (shell)' : 'Windows PC (PowerShell)'} with my approval. Run the following command on my computer to see running timers.
-${helper} status
-Replace status with projects, report today, or report week to read data. For explicit requests, use create "Project name" for one stopped project. Pass its name as one literal argument, never as code. Look up the project ID with projects, then use start ID or stop ID. If I ask to import or export CSV use import or export with no arguments. I will choose the file on this computer and approve each change in Clockstitch. Do not access files or the database yourself. If local execution is unavailable, tell me.`;
   return {
     login: loginEnabled(),
     installed: app.isPackaged,
     moveToApplications: mac && app.isPackaged && !app.isInApplicationsFolder(),
     theme: nativeTheme.themeSource,
-    helper: helper + ' status',
-    prompt,
-    mcp,
     path: dir,
   };
-}
-async function checkHelper() {
-  if (!service.snapshot().settings.connector) throw Error('Local access is disabled.');
-  const script = join(app.isPackaged ? process.resourcesPath : __dirname, 'connector.cjs');
-  const { stdout } = await promisify(execFile)(process.execPath, [script, 'status'], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CLOCKSTITCH_DATA_DIR: dir },
-    timeout: 8000,
-    windowsHide: true,
-  });
-  const result = JSON.parse(stdout);
-  if (!Array.isArray(result.running)) throw Error('Invalid local response.');
-  return result.running.length;
 }
 function showMain(view?: string) {
   if (!main || main.isDestroyed()) return;
@@ -349,9 +320,9 @@ function windowFor(compact: boolean) {
   w.webContents.session.setPermissionRequestHandler((_wc, _p, reply) => reply(false));
   w.webContents.session.setPermissionCheckHandler(() => false);
   w.on('close', (e) => {
-    if (!quitting) {
+    if (!flushed) {
       e.preventDefault();
-      w.hide();
+      if (!quitting) w.hide();
     }
   });
   if (compact) {
@@ -431,10 +402,27 @@ function updateTray(count: number) {
     previousCount = n;
   }, 100);
 }
+let lastProfiles: string | undefined;
 function broadcast(state: State, changed?: Entry[]) {
-  const update: StateUpdate = changed ? { revision: state.revision, pending: state.pending, changed } : state;
+  const ids = (state.clients ?? []).map((c) => c.id);
+  const profiles = ids.join(',');
+  if (profiles !== lastProfiles) {
+    try {
+      pruneProfiles(
+        dir,
+        ids.map((id) => service.connectionCode(id)),
+      );
+      lastProfiles = profiles;
+    } catch {
+      // Authorization is revoked in SQLite first. Retry cleanup on the next change.
+      console.error('Could not clean up inactive helper profiles.');
+    }
+  }
+  const update: StateUpdate = changed
+    ? { revision: state.revision, pending: state.pending, activity: state.activity, changed }
+    : state;
   for (const w of [main, mini]) if (w && !w.isDestroyed()) w.webContents.send('state', update);
-  bridge.sync(state.settings.connector);
+  bridge.sync(ids.length > 0);
   updateTray(state.entries.filter((e) => e.end === null).length);
   if (state.pending) showMain();
 }
@@ -502,7 +490,12 @@ async function handleBackup(task: BackupTask): Promise<BackupReply> {
           if (error) return { error };
           const item = status?.items.find((row) => row.file === task.file);
           if (!item || item.kind === 'auto') throw Error('Choose a manual or safety backup.');
-          const labels = { manual: 'Manual', safety: 'Before restore', import: 'Before import' };
+          const labels = {
+            manual: 'Manual',
+            safety: 'Before restore',
+            import: 'Before import',
+            upgrade: 'Before update',
+          };
           const { response } = await dialog.showMessageBox(main, {
             type: 'warning',
             message: 'Delete this backup?',
@@ -564,10 +557,14 @@ async function handleBackup(task: BackupTask): Promise<BackupReply> {
   }
 }
 let transferring = false;
-async function transfer(op: 'import' | 'export', remote?: AbortSignal): Promise<TransferResult> {
+async function transfer(
+  op: 'import' | 'export',
+  remote?: AbortSignal,
+  clientId?: number,
+): Promise<TransferResult> {
   if (transferring || quitting || service.snapshot().pending)
     return { error: 'Finish the current request first.' };
-  const revoked = () => quitting || (!!remote && (remote.aborted || !service.snapshot().settings.control));
+  const revoked = () => quitting || (!!remote && (remote.aborted || !service.canRequest(clientId)));
   if (revoked()) return { canceled: true };
   transferring = true;
   const filters = [{ name: 'CSV', extensions: ['csv'] }];
@@ -623,8 +620,8 @@ async function transfer(op: 'import' | 'export', remote?: AbortSignal): Promise<
     if (op === 'import' && !quitting) await backups.run({ kind: 'csv-cancel' }).catch(() => {});
   }
 }
-async function requestedTransfer(op: 'import' | 'export', signal: AbortSignal) {
-  const result = await transfer(op, signal);
+async function requestedTransfer(op: 'import' | 'export', signal: AbortSignal, clientId?: number) {
+  const result = await transfer(op, signal, clientId);
   if (result.error) {
     void dialog.showMessageBox(main, { type: 'error', message: 'CSV transfer failed', detail: result.error });
     throw Error('CSV transfer failed. Check Clockstitch for details.');
@@ -746,35 +743,49 @@ function recoverOnLaunch() {
   });
 }
 function enableUpdates() {
-  let notified = '';
   const updates = new Updates({
     current: app.getVersion(),
+    restartFailed: process.argv.includes('--update-failed'),
     publicKeys,
     windows: !mac,
-    temp: app.getPath('temp'),
+    cache: join(dir, 'Updates'),
     change(status) {
       if (quitting || main.isDestroyed()) return;
       main.webContents.send('update-status', status);
-      if (
-        status.stage === 'available' &&
-        status.latest &&
-        notified !== status.latest &&
-        Notification.isSupported()
-      ) {
-        notified = status.latest;
-        const notification = new Notification({
-          title: 'Clockstitch ' + status.latest + ' is ready',
-          body: 'Open Settings to install the update.',
-        });
-        notification.on('click', () => showMain('settings'));
-        notification.show();
-      }
     },
-    async install(file) {
-      if (quitting || transferring || service.snapshot().pending) throw Error('Finish pending tasks.');
-      const error = await shell.openPath(file);
-      if (error) throw Error(error);
-      app.quit();
+    async install(file, version, expires) {
+      const restart = async (options: { execPath: string; args: string[] }) => {
+        // Recheck after staging. A connector or a transfer may have started during the download.
+        if (quitting || transferring || choosingDestination || confirmingDelete || service.snapshot().pending)
+          throw new InstallError('Finish the pending request, then try the update again.');
+        try {
+          await prepareToQuit();
+          if (Date.now() >= expires) throw new InstallError('The update expired.');
+          app.relaunch(options);
+        } catch (error) {
+          // No relaunch was armed. Resume normal operation and let the caller
+          // remove the staged update and report the failure in the banner.
+          quitting = false;
+          backupTimer = setInterval(checkBackups, 30_000);
+          bridge.sync(!!service.snapshot().clients?.length);
+          throw error;
+        }
+        // An armed relaunch cannot be cancelled. Run the will-quit cleanup
+        // explicitly, then exit even if a window would veto a normal quit.
+        try {
+          closeResources();
+        } catch (error) {
+          console.error(error);
+        } finally {
+          app.exit(0);
+        }
+      };
+      if (!app.isPackaged)
+        throw new ManualInstallError('Only installed copies of Clockstitch can restart to update.');
+      if (mac) {
+        // Remove the staged app.asar as a file, not Electron's virtual directory.
+        await macUpdate(file, process.execPath, version, restart, { remove: originalFs.rm });
+      } else await restart(windowsUpdate(file, process.execPath, process.env.LOCALAPPDATA ?? ''));
     },
   });
   ipcMain.handle('updates', async (e, op) => {
@@ -791,22 +802,6 @@ function enableUpdates() {
       return updates.status();
     }
     if (op !== 'check' && op !== 'install') throw Error('Unknown update operation.');
-    if (op === 'install') {
-      if (!updates.status().latest) return updates.status();
-      const result = await dialog.showMessageBox(main, {
-        type: 'question',
-        message: 'Install Clockstitch ' + updates.status().latest + '?',
-        detail:
-          'After download and verification, Clockstitch will quit. Running timers keep counting. ' +
-          (mac
-            ? 'Drag Clockstitch to Applications. Choose Replace if prompted.'
-            : 'Follow the steps in Setup to finish the update.'),
-        buttons: ['Cancel', 'Download and install'],
-        cancelId: 0,
-        defaultId: 1,
-      });
-      if (result.response !== 1) return updates.status();
-    }
     return updates.run(op);
   });
   if (app.isPackaged && process.env.CLOCKSTITCH_NO_UPDATE_CHECK !== '1') {
@@ -916,9 +911,9 @@ function boot() {
   });
   bridge = new LocalBridge(dir, service, (error) => {
     const s = service.snapshot();
-    if (s.settings.connector) {
+    if (s.clients?.length) {
       try {
-        service.dispatch(s.revision, { kind: 'settings', key: 'connector', value: false });
+        service.dispatch(s.revision, { kind: 'disconnectAll' });
       } catch {
         /* Restore or concurrent state change will sync connector state. */
       }
@@ -941,13 +936,43 @@ function boot() {
     trusted(e);
     return (await shell.openPath(dir)) === '';
   });
-  ipcMain.handle('check-helper', (e) => {
+  ipcMain.handle('check-helper', async (e, client: number) => {
     trusted(e);
-    return checkHelper();
+    if (e.sender !== main.webContents) throw Error('Use the main window to test an assistant.');
+    const code = service.connectionCode(client);
+    saveProfile(dir, code);
+    const script = join(app.isPackaged ? process.resourcesPath : __dirname, 'connector.cjs');
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [script, '--profile', profileId(code), 'ping'],
+      {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CLOCKSTITCH_DATA_DIR: dir },
+        timeout: 8000,
+        windowsHide: true,
+      },
+    );
+    if (JSON.parse(stdout).ok !== true) throw Error('Invalid local response.');
   });
-  ipcMain.handle('copy', (e, key: unknown) => {
+  ipcMain.handle('copy', (e, key: unknown, client: number) => {
     trusted(e);
-    if (key === 'mcp' || key === 'prompt' || key === 'helper') clipboard.writeText(setup()[key]);
+    if (e.sender !== main.webContents) throw Error('Use the main window to copy setup instructions.');
+    const code = service.connectionCode(client);
+    const assistant = service.snapshot().clients?.find((c) => c.id === client)?.assistant;
+    if (key === 'skill') clipboard.writeText(assistant === 'grok' ? skillRequest(skill) : skill);
+    else if (key === 'mcp' || key === 'prompt' || key === 'helper') {
+      saveProfile(dir, code);
+      const base = app.isPackaged ? process.resourcesPath : __dirname;
+      const instructions = assistantSetup(
+        mac,
+        base,
+        process.execPath,
+        dir,
+        code,
+        assistant,
+        process.env.LOCALAPPDATA,
+      );
+      clipboard.writeText(instructions[key]);
+    } else throw Error('Unknown setup option.');
   });
   ipcMain.handle('act', (e, rev, action) => {
     trusted(e);
@@ -1101,33 +1126,42 @@ function boot() {
   main.on('session-end', shutdown);
   app.on('activate', () => showMain());
 }
+async function prepareToQuit() {
+  quitting = true;
+  clearInterval(backupTimer);
+  bridge?.stop();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      backups.run({ kind: 'close' }).catch((e) => console.error(e)),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          void backups.terminate();
+          resolve();
+        }, 8000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function closeResources() {
+  clearInterval(calendarTimer);
+  calendar?.close();
+  bridge?.stop();
+  service?.close();
+  tray?.destroy();
+}
 let flushed = false;
 app.on('before-quit', (event) => {
   if (flushed || !backupTimer) return;
   event.preventDefault();
   if (quitting) return;
-  quitting = true;
-  clearInterval(backupTimer);
-  clearInterval(calendarTimer);
-  calendar?.close();
-  bridge?.stop();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  void Promise.race([
-    backups.run({ kind: 'close' }).catch((e) => console.error(e)),
-    new Promise<void>((resolve) => {
-      timer = setTimeout(() => {
-        void backups.terminate();
-        resolve();
-      }, 8000);
-    }),
-  ]).finally(() => {
-    clearTimeout(timer);
-    flushed = true;
-    app.quit();
-  });
+  void prepareToQuit()
+    .catch((error) => console.error(error))
+    .finally(() => {
+      flushed = true;
+      app.quit();
+    });
 });
-app.on('will-quit', () => {
-  bridge?.stop();
-  service?.close();
-  tray?.destroy();
-});
+app.on('will-quit', closeResources);

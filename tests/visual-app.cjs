@@ -29,12 +29,14 @@ const entries = [
 const state = {
   projects,
   entries,
-  settings: { seconds: true, sundayStart: false, shortcuts: true, connector: false, control: false },
+  settings: { seconds: true, sundayStart: false, shortcuts: true },
   revision: 0,
   pending: null,
 };
+// The documentation gallery uses the same renderer with additional sample states.
+const gallery = process.argv.includes('--gallery');
 const status = {
-  items: ['manual', 'auto', 'safety'].map((kind, i) => ({
+  items: ['manual', 'auto', gallery ? 'upgrade' : 'safety'].map((kind, i) => ({
     kind,
     file: 'fixture-' + i,
     created: now - (i + 1) * 3600000,
@@ -42,8 +44,6 @@ const status = {
   })),
   warning: '',
 };
-// The documentation gallery uses the same renderer with additional sample states.
-const gallery = process.argv.includes('--gallery');
 function exampleState(state, now, variant) {
   const data = structuredClone(state);
   const notes = [
@@ -73,12 +73,68 @@ function exampleState(state, now, variant) {
   }
   if (variant === 'idle') for (const e of data.entries) e.end ??= now - 5 * 60000;
   if (variant === 'single') data.entries[1].end = now - 5 * 60000;
-  if (variant === 'connected' || variant === 'request')
-    data.settings.connector = data.settings.control = true;
+  if (['choose', 'grok', 'skill'].includes(variant)) {
+    data.clients =
+      variant === 'choose'
+        ? []
+        : [{ id: 1, name: 'Grok Bot', assistant: 'grok', access: 'ask', connected: variant === 'skill' }];
+  }
+  if (['connected', 'setup', 'activity'].includes(variant)) {
+    data.clients = [
+      {
+        id: 1,
+        name: 'Work assistant',
+        access: variant === 'setup' ? 'ask' : 'routine',
+        connected: variant !== 'setup',
+      },
+      { id: 2, name: 'Meeting notes', access: 'ask', connected: true },
+      { id: 3, name: 'Weekly recap', access: 'read', connected: true },
+    ].slice(0, variant === 'setup' ? 1 : 3);
+    if (variant !== 'setup')
+      data.activity = [
+        {
+          id: 4,
+          source: 'Work assistant',
+          op: 'add',
+          project: 'Studio',
+          start: new Date(2026, 11, 12, 9).getTime(),
+          end: new Date(2026, 11, 12, 11).getTime(),
+          at: now - 120000,
+          automatic: true,
+          canUndo: true,
+        },
+        {
+          id: 3,
+          source: 'Meeting notes',
+          op: 'edit',
+          project: 'Planning',
+          at: now - 1800000,
+          automatic: false,
+        },
+        {
+          id: 2,
+          source: 'Work assistant',
+          op: 'start',
+          project: 'Research',
+          at: now - 2700000,
+          automatic: true,
+          canUndo: true,
+        },
+        {
+          id: 1,
+          source: 'Work assistant',
+          op: 'create',
+          project: 'Operations',
+          at: now - 7200000,
+          automatic: true,
+          undone: true,
+        },
+      ];
+  }
   if (variant === 'request')
     data.pending = {
       id: 'sample',
-      source: 'Local MCP',
+      source: 'Work assistant',
       expires: now + 41000,
       op: 'create',
       name: 'Website redesign',
@@ -106,7 +162,14 @@ ipcMain.handle('snapshot', (event) =>
 );
 ipcMain.handle('meeting-count', () => 0);
 ipcMain.handle('calendar', () => ({}));
-ipcMain.handle('updates', () => ({ current: require('../package.json').version, stage: 'idle' }));
+ipcMain.handle('updates', (event) => {
+  const current = require('../package.json').version;
+  if (gallery && new URL(event.sender.getURL()).searchParams.get('scene') === 'update') {
+    const [major, minor, patch] = current.split('.');
+    return { current, latest: [major, minor, Number(patch) + 1].join('.'), stage: 'ready' };
+  }
+  return { current, stage: 'idle' };
+});
 // Reproduce the ordering seen on Windows. Hold the first acknowledgement
 // until the renderer sends its next action against the committed revision.
 let acknowledge;
@@ -143,7 +206,7 @@ ipcMain.handle('backup', (_, task) =>
 let window;
 app.whenReady().then(() => {
   window = new BrowserWindow({
-    show: !gallery,
+    show: false,
     width: 1024,
     height: 710,
     frame: false,
@@ -156,5 +219,6 @@ app.whenReady().then(() => {
       backgroundThrottling: false,
     },
   });
+  if (!gallery) window.show();
   window.loadURL('about:blank');
 });

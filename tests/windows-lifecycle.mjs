@@ -2,7 +2,18 @@
 // per-user shortcuts and registry values and the test refuses existing installs.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, readdir, rename } from 'node:fs/promises';
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  rmdir,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
@@ -45,18 +56,72 @@ const shortcuts = ['DesktopDirectory', 'Programs'].map((n) =>
 );
 const keyExists = () => shell("Test-Path -LiteralPath '" + registry + "'") === 'True';
 const run = (file, args) => execFileSync(file, args, { timeout: 120000, stdio: 'inherit' });
-async function remove() {
-  run(uninstall, ['/S']);
-  // NSIS may hand off to its temporary uninstaller.
-  for (
-    let i = 0;
-    i < 100 &&
-    (existsSync(exe) || existsSync(uninstall) || keyExists() || shortcuts.some((p) => existsSync(p)));
-    i++
-  )
-    await wait(100);
-  assert.ok(!existsSync(exe) && !existsSync(uninstall) && !keyExists());
-  for (const path of shortcuts) assert.ok(!existsSync(path));
+const appFiles = [
+  exe,
+  uninstall,
+  join(root, 'App', 'clockstitch-install.id'),
+  join(root, 'App', 'resources', 'app.asar'),
+];
+
+// Allow reads and writes, including Setup's closed-app probe, but deny deletion.
+// Use a copy and NSIS's _?= mode to wait for the actual removal code and read
+// its exit status instead of the temporary worker's launcher status.
+async function checkBlockedRemoval() {
+  const dir = await mkdtemp(join(root, 'uninstall-test-'));
+  const worker = join(dir, 'remove.exe');
+  try {
+    await copyFile(uninstall, worker);
+    const code = shell(`
+      $handle = [IO.File]::Open('${exe.replaceAll("'", "''")}', 'Open', 'Read', 'ReadWrite')
+      try {
+        $worker = [Diagnostics.Process]::Start('${worker.replaceAll("'", "''")}', '/S _?=${join(root, 'App').replaceAll("'", "''")}')
+        if (-not $worker.WaitForExit(20000)) { throw 'Blocked uninstall did not finish' }
+        $worker.ExitCode
+      } finally { $handle.Dispose() }
+    `);
+    const required = [...appFiles, shortcuts[1]];
+    const missing = required.filter((path) => !existsSync(path));
+    if (!keyExists()) missing.push(registry);
+    console.log('Delete blocked. Worker exit', code, 'missing files or registration', missing);
+    assert.deepEqual(missing, [], 'A blocked uninstall must leave the app intact');
+    assert.equal(code, '32', 'Expected ERROR_SHARING_VIOLATION');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+// Release the same lock during a normal silent uninstall. Wait for the NSIS
+// worker to start before releasing it, even on a slow runner.
+function removeWithTemporaryLock() {
+  shell(`
+    $handle = [IO.File]::Open('${exe.replaceAll("'", "''")}', 'Open', 'Read', 'ReadWrite')
+    try {
+      $launcher = Start-Process -FilePath '${uninstall.replaceAll("'", "''")}' -ArgumentList '/S' -PassThru
+      $watch = [Diagnostics.Stopwatch]::StartNew()
+      $mutex = $null
+      while (-not [Threading.Mutex]::TryOpenExisting('Local\\ClockstitchTimeTrackerSetup', [ref]$mutex)) {
+        if ($watch.ElapsedMilliseconds -gt 20000) { throw 'Uninstaller did not start' }
+        Start-Sleep -Milliseconds 20
+      }
+      $mutex.Dispose()
+      Start-Sleep -Milliseconds 400
+    } finally { $handle.Dispose() }
+    if (-not $launcher.WaitForExit(5000) -or $launcher.ExitCode -ne 0) { throw 'Uninstaller launch failed' }
+  `);
+}
+
+async function remove({ temporaryLock = false } = {}) {
+  if (temporaryLock) removeWithTemporaryLock();
+  else run(uninstall, ['/S']);
+  // NSIS hands off to its temporary uninstaller, which can still be deleting
+  // files for well over ten seconds on a busy Windows ARM runner.
+  const left = () => [
+    ...[...appFiles, ...shortcuts].filter((p) => existsSync(p)),
+    ...(keyExists() ? [registry] : []),
+  ];
+  const deadline = Date.now() + 60000;
+  while (left().length && Date.now() < deadline) await wait(250);
+  assert.deepEqual(left(), [], 'Uninstall left files, shortcuts or registration behind');
 }
 async function verifyData(copies) {
   assert.ok(existsSync(join(home, 'clockstitch.sqlite')));
@@ -177,16 +242,83 @@ for (let delay = 100; ; delay *= 2) {
 }
 // Repair must respect a user's choice to remove the desktop shortcut.
 assert.ok(existsSync(savedLink) && !existsSync(shortcuts[0]));
+// Check the database before either replacement can touch it. Open the repaired
+// app only after recovery. On Windows, an executable that has just run can keep
+// its directory locked after the last window closes.
+const database = join(home, 'clockstitch.sqlite');
+const original = await digest(database);
 // Exercise the real replacement/repair path, including replacing a missing resource.
 await rename(join(root, 'App', 'resources', 'NOTICES.txt'), join(root, 'saved-notices.txt'));
 run(setup, ['/S']);
 assert.ok(existsSync(join(root, 'App', 'resources', 'NOTICES.txt')));
+const installed = await Promise.all(appFiles.map((file) => digest(file)));
+await verify(false);
+await verifyData(copies);
+assert.equal(await digest(database), original);
+console.log('Repair restored missing resources and preserved the database and backups.');
+// Model an interruption after moving App aside. Setup must recover Previous
+// even if staging is then blocked by a file it doesn't own. Ordinary silent
+// mode exercises the same replacement path without scheduling a relaunch.
+const staging = join(root, 'Staging', process.arch);
+const blocker = join(staging, 'keep.txt');
+await mkdir(join(root, 'Staging'), { recursive: true });
+await mkdir(staging);
+await writeFile(blocker, 'keep', { flag: 'wx' });
+await rename(join(root, 'App'), join(root, 'Previous'));
+assert.throws(() => run(setup, ['/S']), { status: 1 });
+assert.equal(await readFile(blocker, 'utf8'), 'keep');
+assert.ok(!existsSync(join(root, 'Previous')));
+assert.equal(await digest(database), original);
+assert.deepEqual(await Promise.all(appFiles.map((file) => digest(file))), installed);
 await verify(false);
 await verifyData(copies);
 await reopen();
-console.log('Repair restored missing resources and preserved the timer and backups.');
-await remove();
+// Setup deliberately refuses an unowned staging directory even when empty.
+// Remove only this fixture's file and empty directory before the next update.
+await unlink(blocker);
+await rmdir(staging);
+assert.ok(!existsSync(staging));
+console.log('Interrupted replacement recovered the working app and preserved the timer and backups.');
+
+// The new switch must reopen the installed executable, unlike ordinary /S.
+// Limit the check and cleanup to the child of this specific Setup invocation
+// inside the disposable test account. Reopen normally to check persisted data.
+execFileSync(
+  'powershell.exe',
+  [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    `
+    $ErrorActionPreference = 'Stop'
+    $installer = Start-Process -FilePath '${setup.replaceAll("'", "''")}' -ArgumentList '/S','/CLOCKSTITCHUPDATE' -PassThru
+    if (-not $installer.WaitForExit(120000)) { throw 'Silent update timed out' }
+    if ($installer.ExitCode -ne 0) { throw "Silent update failed with exit code $($installer.ExitCode)" }
+    $child = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($installer.Id)" |
+      Where-Object { $_.ExecutablePath -eq '${exe.replaceAll("'", "''")}' }
+    if (@($child).Count -ne 1 -or $child.CommandLine -match '--update-failed') { throw 'Setup did not restart Clockstitch' }
+    $window = Get-Process -Id $child.ProcessId
+    try {
+      if (-not $window.WaitForInputIdle(20000)) { throw 'Clockstitch did not reopen' }
+    } finally {
+      if (-not $window.HasExited) { $window.Kill(); $window.WaitForExit() }
+    }
+  `,
+  ],
+  { timeout: 155000, stdio: 'inherit' },
+);
+await verify(false);
+await reopen();
 await verifyData(copies);
+console.log('Silent update relaunched Clockstitch and preserved the shortcut preference and data.');
+await checkBlockedRemoval();
+await verify(false);
+await reopen();
+await verifyData(copies);
+console.log('Blocked uninstall preserved the working app, registration, timer and backups.');
+await remove({ temporaryLock: true });
+await verifyData(copies);
+console.log('Uninstalled after a temporary delete lock and preserved the timer and backups.');
 run(setup, ['/S']);
 await verify();
 await reopen();

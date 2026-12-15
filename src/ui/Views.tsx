@@ -1,28 +1,15 @@
-import { CalendarSettings, MeetingLink, MeetingTabs } from './Meetings';
+import { MeetingLink, MeetingTabs } from './Meetings';
 import { flushSync } from 'react-dom';
 import {
   Fragment,
   useLayoutEffect,
   useRef,
   useMemo,
-  useEffect,
   useState,
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import {
-  ArrowUpRight,
-  ChevronLeft,
-  Pin,
-  PinOff,
-  Pencil,
-  Plus,
-  ChevronRight,
-  Copy,
-  Check,
-  PlugZap,
-  Clock3,
-} from 'lucide-react';
+import { ArrowUpRight, Pin, PinOff, Pencil, Plus, ChevronRight, Clock3 } from 'lucide-react';
 import {
   type UI,
   pages,
@@ -105,7 +92,7 @@ export function Projects({ ui }: { ui: UI }) {
         const edit = () => open({ kind: 'project', project: p });
         return (
           <div key={p.id} className="project entry" style={style(p.color)}>
-            <Name p={p} sub={archived ? 'Archived' : p.pinned ? 'Pinned' : ''} onClick={edit} />
+            <Name p={p} sub={archived && 'Archived'} onClick={edit} />
             <span className="mono">{duration(data.totals.get(p.id) ?? 0, state.settings.seconds)}</span>
             {!archived && (
               <button
@@ -412,7 +399,7 @@ export function Day({ ui }: { ui: UI }) {
                     <button
                       className="iconbutton"
                       title={'Add time for ' + p.name}
-                      onClick={() => ui.open({ kind: 'session', date, projectId: p.id })}
+                      onClick={() => ui.open({ kind: 'add', date, projectId: p.id })}
                     >
                       <Plus />
                     </button>
@@ -509,7 +496,7 @@ export function Reports({ ui }: { ui: UI }) {
     </>
   );
 }
-function Setting({ label, sub, children }: { label: string; sub: string; children: ReactNode }) {
+function Setting({ label, sub, children }: { label: ReactNode; sub: string; children: ReactNode }) {
   return (
     <div className="setting">
       <div className="stack">
@@ -599,34 +586,26 @@ export function Settings({ ui }: { ui: UI }) {
   }
   if (backups) return <BackupSettings ui={ui} back={() => setBackups(false)} />;
   const update = ui.update;
-  const pending = update?.stage === 'checking' || update?.stage === 'downloading';
+  const downloading = update?.stage === 'downloading';
   return (
     <>
       <Heading title={pages.settings[0]} />
-      <Setting label="Appearance" sub="System follows your computer’s light or dark mode.">
-        <Appearance ui={ui} />
-      </Setting>
-      <Setting
-        label="Calendars, Grok Bot & MCP"
-        sub="Import meetings and manage local access for timer tools."
-      >
-        <button className="outline" onClick={() => ui.go('bot')}>
-          Integrations
-          <ChevronRight />
-        </button>
-      </Setting>
       {update && (
         <Setting
-          label={'Clockstitch ' + update.current}
+          label={
+            <>
+              Current version <span className="current-version">{update.current}</span>
+            </>
+          }
           sub={
-            update.error ??
-            (update.stage === 'downloading'
-              ? 'Downloading and verifying the installer…'
-              : update.latest
-                ? 'Version ' + update.latest + ' is ready. Your projects and backups stay on this computer.'
-                : update.stage === 'current'
-                  ? 'You have the latest version.'
-                  : 'Checks GitHub for updates automatically. No time entries are sent.')
+            ui.updateBannerVisible
+              ? 'Updating keeps your projects, timers and backup settings in place.'
+              : (update.error ??
+                (downloading
+                  ? 'Downloading Clockstitch ' + update.latest + ' in the background.'
+                  : update.stage === 'current'
+                    ? 'You have the latest version.'
+                    : 'Clockstitch checks for updates automatically every six hours.'))
           }
         >
           <div className="update-actions">
@@ -636,22 +615,37 @@ export function Settings({ ui }: { ui: UI }) {
                 <ArrowUpRight />
               </button>
             )}
-            <button
-              className={update.latest ? 'primary' : 'outline'}
-              disabled={pending}
-              onClick={() => void api.updates(update.latest ? 'install' : 'check')}
-            >
-              {update.stage === 'checking'
-                ? 'Checking…'
-                : update.stage === 'downloading'
-                  ? 'Downloading…' + (update.progress === undefined ? '' : ' ' + update.progress + '%')
-                  : update.latest
-                    ? 'Install update'
-                    : 'Check for updates'}
-            </button>
+            {downloading ? (
+              <div className="update-progress">
+                {update.progress === undefined ? 'Downloading…' : update.progress + '%'}
+                <progress aria-label="Download progress" value={update.progress} max={100} />
+              </div>
+            ) : (
+              !ui.updateBannerVisible && (
+                <button
+                  className="outline"
+                  disabled={update.stage === 'checking'}
+                  onClick={() => void api.updates('check')}
+                >
+                  {update.stage === 'checking' ? 'Checking…' : 'Check for updates'}
+                </button>
+              )
+            )}
           </div>
         </Setting>
       )}
+      <Setting label="Appearance" sub="System follows your computer’s light or dark mode.">
+        <Appearance ui={ui} />
+      </Setting>
+      <Setting
+        label="Calendars, assistants and local apps"
+        sub="Connect calendars, manage permissions and review recent changes."
+      >
+        <button className="outline" onClick={() => ui.go('bot')}>
+          Integrations
+          <ChevronRight />
+        </button>
+      </Setting>
       <Setting label="Local backups" sub="Save a copy or restore a backup from this computer or a file.">
         <button ref={manageBackups} className="outline" onClick={() => setBackups(true)}>
           Manage backups
@@ -769,121 +763,6 @@ export function Settings({ ui }: { ui: UI }) {
           Quit Clockstitch
         </button>
       </Setting>
-    </>
-  );
-}
-function CopyButton({ k, children }: { k: 'helper' | 'prompt' | 'mcp'; children: ReactNode }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      className="outline"
-      aria-live="polite"
-      onClick={async () => {
-        await api.copy(k);
-        setDone(true);
-        setTimeout(() => setDone(false), 2000);
-      }}
-    >
-      {done ? (
-        <>
-          <Check />
-          Copied
-        </>
-      ) : (
-        <>
-          <Copy />
-          {children}
-        </>
-      )}
-    </button>
-  );
-}
-export function Bot({ ui }: { ui: UI }) {
-  const settings = ui.state.settings;
-  const [result, setResult] = useState('');
-  useEffect(() => {
-    setResult('');
-  }, [settings.connector]);
-  async function test() {
-    setResult('Testing…');
-    try {
-      const n = await api.checkHelper();
-      setResult('Local helper responded with ' + n + ' running ' + (n === 1 ? 'timer.' : 'timers.'));
-    } catch {
-      setResult('Could not reach the helper. Check local access and reopen Clockstitch.');
-    }
-  }
-  return (
-    <>
-      <button className="tlink back-settings" onClick={() => ui.go('settings')}>
-        <ChevronLeft />
-        Back to settings
-      </button>
-      <Heading title={pages.bot[0]} sub="Connect calendars and local tools on this computer" />
-      <CalendarSettings ui={ui} />
-      <div className="connector">
-        <span className="tile">
-          <PlugZap />
-        </span>
-        <div className="stack expand">
-          <strong>Local access</strong>
-          <small className={settings.connector ? 'on' : ''}>
-            {settings.connector ? 'Enabled while Clockstitch is open' : 'Off'}
-          </small>
-        </div>
-        <Switch ui={ui} k="connector" label="Local access" />
-      </div>
-      <Setting
-        label="Read projects and time"
-        sub={
-          settings.connector
-            ? 'Local clients can read project names, running timers and totals. Notes stay private.'
-            : 'Local access is off. Clients cannot read your projects or timers.'
-        }
-      >
-        <small>{settings.connector ? 'Allowed' : 'Off'}</small>
-      </Setting>
-      <Setting
-        label="Allow requests"
-        sub={
-          settings.connector
-            ? 'Approve each new project, timer change or CSV transfer here within 45 seconds.'
-            : 'Turn on local access first to let tools request changes.'
-        }
-      >
-        <Switch ui={ui} k="control" label="Allow requests" disabled={!settings.connector} />
-      </Setting>
-      <div className="try">
-        <h2>Grok Bot</h2>
-        <p>
-          {!settings.connector && 'Turn on local access. '}Copy the instructions into Grok Bot and approve the
-          helper on this computer. Grok receives the results of the commands you approve.
-        </p>
-        <div className="row">
-          <CopyButton k="prompt">Copy Grok instructions</CopyButton>
-          <button className="outline" disabled={!settings.connector || result === 'Testing…'} onClick={test}>
-            Test local helper
-          </button>
-          <CopyButton k="helper">Copy test command</CopyButton>
-        </div>
-        <div role="status">{settings.connector && result}</div>
-        <details>
-          <summary>Preview instructions</summary>
-          <pre>{ui.setup.prompt}</pre>
-        </details>
-        <h2>Local MCP clients</h2>
-        <p>
-          Add this server to a desktop client that supports stdio. Restart the client and try{' '}
-          <b>running_timers</b>.
-        </p>
-        <div className="row">
-          <CopyButton k="mcp">Copy MCP config</CopyButton>
-        </div>
-        <details>
-          <summary>View configuration</summary>
-          <pre>{ui.setup.mcp}</pre>
-        </details>
-      </div>
     </>
   );
 }

@@ -1,7 +1,8 @@
 Unicode true
 RequestExecutionLevel user
 ManifestDPIAware true
-SetCompressor /SOLID lzma
+; Let Setup skip compressed files for the unused architecture.
+SetCompressor lzma
 SetDatablockOptimize on
 CRCCheck force
 Name "Clockstitch"
@@ -48,6 +49,7 @@ VIAddVersionKey "LegalCopyright" "Clockstitch contributors"
 
 Var Arch
 Var Mutex
+Var Updating
 !macro InstallPath
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Clockstitch Time Tracker"
 !macroend
@@ -90,7 +92,10 @@ FunctionEnd
 ; Only touch the installed files we own. Never delete an arbitrary directory tree.
 !macro ClearKnown folder
   ${If} ${FileExists} "${folder}\clockstitch-install.id"
-    !insertmacro RemovePayload "${folder}"
+    Delete "${folder}\Clockstitch.exe"
+    ${IfNot} ${FileExists} "${folder}\Clockstitch.exe"
+      !insertmacro RemoveRemainingPayload "${folder}"
+    ${EndIf}
   ${EndIf}
 !macroend
 
@@ -224,6 +229,15 @@ SectionEnd
 
 Function .onInit
   !insertmacro Init
+  ; Only an explicit in-app update may relaunch. Leave ordinary /S installs alone.
+  IfSilent 0 ordinaryInstall
+    ${GetParameters} $0
+    ClearErrors
+    ${GetOptions} $0 "/CLOCKSTITCHUPDATE" $1
+    IfErrors ordinaryInstall
+    IfFileExists "$INSTDIR\App\clockstitch-install.id" 0 ordinaryInstall
+    StrCpy $Updating 1
+  ordinaryInstall:
   ${If} ${IsNativeARM64}
     StrCpy $Arch "arm64"
   ${ElseIf} ${IsNativeAMD64}
@@ -249,13 +263,55 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+Function .onInstSuccess
+  StrCmp $Updating 1 0 done
+  SetOutPath "$INSTDIR\App"
+  Exec '"$INSTDIR\App\Clockstitch.exe"'
+  done:
+FunctionEnd
+
+Function .onInstFailed
+  StrCmp $Updating 1 0 done
+  IfFileExists "$INSTDIR\App\clockstitch-install.id" 0 done
+  SetOutPath "$INSTDIR\App"
+  Exec '"$INSTDIR\App\Clockstitch.exe" --update-failed'
+  done:
+FunctionEnd
+
+; A handle can allow the write probe in RequireClosed but deny deletion.
+; Remove the executable first. If Windows refuses, preserve the uninstaller,
+; ownership marker, app resources and registration for a later attempt.
+Function un.RemoveExecutable
+  StrCpy $2 50
+  tryDelete:
+    System::Call 'kernel32::DeleteFileW(w "$INSTDIR\App\Clockstitch.exe") i.r0 ?e'
+    Pop $1
+    ${If} $0 != 0
+    ${OrIf} $1 = 2 ; already absent
+      Return
+    ${EndIf}
+    ; A recently closed image or a reader can briefly hold the file.
+    ${If} $1 = 32 ; sharing violation
+    ${OrIf} $1 = 33 ; lock violation
+    ${OrIf} $1 = 5 ; access denied, including a mapped image
+      ${If} $2 > 0
+        IntOp $2 $2 - 1
+        Sleep 100
+        Goto tryDelete
+      ${EndIf}
+    ${EndIf}
+    MessageBox MB_ICONSTOP|MB_OK "Windows could not remove Clockstitch.exe (error $1). Close Clockstitch and try again. The app is still installed." /SD IDOK
+    SetErrorLevel $1
+    Abort
+FunctionEnd
+
 Section "Uninstall"
   !insertmacro InstallPath
   IfFileExists "$INSTDIR\App\clockstitch-install.id" 0 uninstallFailed
   !insertmacro RequireClosed
   SetOutPath "$TEMP"
-  !insertmacro ClearKnown "$INSTDIR\App"
-  IfFileExists "$INSTDIR\App\Clockstitch.exe" uninstallFailed
+  Call un.RemoveExecutable
+  !insertmacro RemoveRemainingPayload "$INSTDIR\App"
   !insertmacro ClearKnown "$INSTDIR\Previous"
   Delete "$SMPROGRAMS\Clockstitch.lnk"
   Delete "$DESKTOP\Clockstitch.lnk"
