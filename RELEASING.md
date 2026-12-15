@@ -66,7 +66,15 @@ Maintain the `release` environment with only the `main` branch allowed, the rele
 
 ### Local publishing and rehearsal
 
-The optional local path uses a normal desktop push build. It requires a manually committed, untagged numeric version in both package files and exactly one corresponding non-empty version section in the changelog. A push runs CI. To make that version available to users, run the following from the trusted publishing checkout at the successful main commit, using GitHub CLI with release access. Replace `RUN_ID` with the Actions run number from the end of its URL. Use the run within seven days while the `main` installer artifacts are available.
+The optional local path uses a normal desktop push build. On a clean release branch with the stable tags available, run the same planner before committing the version bump. It stages both package files, the changelog and the in-app history together. Choose `patch`, `minor` or `major` for the bump.
+
+```sh
+mkdir -p .cache
+RELEASE_BUMP=patch GITHUB_OUTPUT=.cache/release-plan GITHUB_STEP_SUMMARY=.cache/release-preview.md node scripts/stage-release.mjs --plan
+git diff --cached
+```
+
+Review the staged changes and the latest preview in `.cache/release-preview.md`. The version must be untagged and have exactly one non-empty changelog section. Once the release commit reaches main, a push runs CI. To publish that version, run the following from the trusted publishing checkout at the successful main commit, using GitHub CLI with release access. Replace `RUN_ID` with the Actions run number from the end of its URL. Use the run within seven days while the `main` installer artifacts are available.
 
 ```sh
 npm run release:publish -- RUN_ID --publish

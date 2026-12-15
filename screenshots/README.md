@@ -52,6 +52,8 @@ The gallery uses sample projects and a fixed clock. The sample update banner sho
 
 ### Release history
 
+Development builds show pending highlights under **Unreleased**. The release workflow replaces that label with the version people install.
+
 [![Browse highlights by version](release-history.png)](release-history.png)
 
 ### Local backups
