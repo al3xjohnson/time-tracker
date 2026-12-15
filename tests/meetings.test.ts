@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { Calendar } from '../src/calendar';
+import { CalendarStorage } from '../src/calendar-storage';
 import {
   authorize,
   fetchCalendar,
@@ -36,7 +37,7 @@ const makeProject = (name: string) => ({
   color: 0,
   icon: 1,
 });
-function setup(t: TestContext) {
+async function setup(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'cs-calendar-'));
   const clock = { now: noon },
     time = () => clock.now;
@@ -53,17 +54,21 @@ function setup(t: TestContext) {
       assert.ok(client.clientId);
       return { access: 'test-access', refresh: 'sensitive-token' };
     },
+    decrypt: async (x: Buffer) => ({
+      result: Buffer.from(x.toString(), 'base64').toString(),
+      shouldReEncrypt: false,
+    }),
     encrypt: async (x: string) => Buffer.from(Buffer.from(x).toString('base64')),
   };
   const open = () =>
-    new Calendar(
+    Calendar.open(
       join(dir, 'calendar.sqlite'),
       db,
       service,
       {
         publish: (s) => publications.push(s),
         encrypt: (data) => auth.encrypt(data),
-        decrypt: async (x) => Buffer.from(x.toString(), 'base64').toString(),
+        decrypt: (data) => auth.decrypt(data),
         login: (client) => auth.login(client),
         readFile: async () => {
           if (source.fail) throw Error('file');
@@ -72,7 +77,7 @@ function setup(t: TestContext) {
       },
       time,
     );
-  let calendar = open();
+  let calendar = await open();
   t.after(() => {
     calendar.close();
     service.close();
@@ -88,9 +93,9 @@ function setup(t: TestContext) {
     source,
     calendar,
     run: (task: unknown) => calendar.handle(task),
-    restart: () => {
+    restart: async () => {
       calendar.close();
-      calendar = open();
+      calendar = await open();
       return calendar;
     },
   };
@@ -131,7 +136,7 @@ test('Invitations respect DST, recurrence exceptions, cancellation and attendee 
   );
 });
 test('Pending meetings never log automatically, daily review and snooze survive restarts', async (t) => {
-  const { run, service, clock, publications, restart, calendar, source } = setup(t);
+  const { run, service, clock, publications, restart, calendar, source } = await setup(t);
   const task = { op: 'import' };
   assert.deepEqual((await run(task)).status?.prompt, { kind: 'after', key: a.key });
   assert.equal((await run(task)).status?.prompt, undefined);
@@ -140,7 +145,7 @@ test('Pending meetings never log automatically, daily review and snooze survive 
   assert.ok((await run({ op: 'settings', after: true, daily: true, time: '24:50' })).error);
   assert.equal((await run({ op: 'later', ...ref(a) })).status?.pending[0].later, noon + 15 * minute);
   calendar.tick();
-  const reopened = restart();
+  const reopened = await restart();
   clock.now += 14 * minute;
   reopened.tick();
   assert.equal(publications.at(-1)?.prompt, undefined);
@@ -155,7 +160,7 @@ test('Pending meetings never log automatically, daily review and snooze survive 
   clock.now = noon + 180 * minute;
   reopened.tick();
   assert.deepEqual(publications.at(-1)?.prompt, { kind: 'daily' });
-  restart().tick();
+  (await restart()).tick();
   assert.equal(publications.at(-1)?.prompt, undefined);
   assert.equal(service.snapshot().entries.length, 0);
   assert.equal((await run({ op: 'skip', ...ref(a) })).status?.pending.length, 1);
@@ -169,7 +174,7 @@ test('Pending meetings never log automatically, daily review and snooze survive 
   assert.match((await run(task)).error!, /\.ics/);
 });
 test('Meeting decisions revalidate overlaps, stale time, project, billing and duplicate occurrence', async (t) => {
-  const { db, clock, calendar, run, service, dir } = setup(t);
+  const { db, clock, calendar, run, service, dir } = await setup(t);
   const log = {
     op: 'log',
     ...ref(a),
@@ -369,7 +374,7 @@ const choose = (account: CalendarAccount, ...projects: (number | undefined | fal
   })),
 });
 test('Account refresh persists rotations, rejects partial failures and disconnects without modifying tracked time', async (t) => {
-  const { run, clock, calendar, publications } = setup(t);
+  const { run, clock, calendar, publications } = await setup(t);
   let failure = false,
     rotated = false;
   const bodies: string[] = [];
@@ -422,8 +427,158 @@ test('Account refresh persists rotations, rejects partial failures and disconnec
   assert.ok((await run(sync)).error);
 });
 
+test('Calendar key creation is lazy, shared by concurrent writes and retryable after an OS failure', async (t) => {
+  const { dir, auth, run, restart } = await setup(t);
+  const cache = new DatabaseSync(join(dir, 'calendar.sqlite'));
+  t.after(() => cache.close());
+  const keyCount = () => cache.prepare('SELECT count(*) AS n FROM calendar_key').get()!.n;
+  assert.equal(keyCount(), 0);
+  const seal = auth.encrypt;
+  auth.encrypt = async () => {
+    throw Error('sensitive diagnostic');
+  };
+  assert.match((await run({ op: 'import' })).error!, /secure storage/);
+  assert.equal(keyCount(), 0);
+  assert.equal(cache.prepare('SELECT count(*) AS n FROM events').get()!.n, 0);
+  const spy = t.mock.fn(seal);
+  auth.encrypt = spy;
+  for (const reply of await Promise.all([run({ op: 'import' }), run({ op: 'import' })]))
+    assert.equal(reply.status?.pending[0].title, a.title);
+  assert.equal(spy.mock.callCount(), 1);
+  assert.equal(keyCount(), 1);
+  assert.equal((await restart()).status().upcoming, 1);
+});
+
+test('Rewrap the metadata key and account grant when requested even without provider rotation', async (t) => {
+  const { run, auth, dir, restart } = await setup(t);
+  t.mock.method(globalThis, 'fetch', async (url: string | URL) =>
+    Response.json(String(url).endsWith('/token') ? { access_token: 'transient' } : googleList),
+  );
+  const { accountId } = await run({ op: 'connect', provider: 'google', clientId: 'test-app' });
+  assert.ok(accountId);
+  await run({ op: 'import' });
+  const cache = new DatabaseSync(join(dir, 'calendar.sqlite'), { readOnly: true });
+  t.after(() => cache.close());
+  const encrypted = () => cache.prepare('SELECT wrapped, credentials FROM calendar_key, connections').get()!;
+  const original = encrypted();
+  const seal = auth.encrypt,
+    open = auth.decrypt;
+  auth.decrypt = async (bytes) => {
+    const rotated = bytes[0] === 0;
+    return { ...(await open(rotated ? bytes.subarray(1) : bytes)), shouldReEncrypt: !rotated };
+  };
+  auth.encrypt = async (data) => Buffer.concat([Buffer.of(0), await seal(data)]);
+  assert.equal((await restart()).status().pending[0].title, a.title);
+  assert.notDeepEqual(encrypted().wrapped, original.wrapped);
+  assert.deepEqual(encrypted().credentials, original.credentials);
+  const newSeal = auth.encrypt;
+  auth.encrypt = async () => {
+    throw Error('private OS error');
+  };
+  assert.match((await run({ op: 'sync', accountId })).error!, /unavailable/);
+  assert.deepEqual(encrypted().credentials, original.credentials);
+  auth.encrypt = newSeal;
+  assert.equal((await run({ op: 'sync', accountId })).error, undefined);
+  assert.notDeepEqual(encrypted().credentials, original.credentials);
+  const rotated = encrypted();
+  assert.equal((await restart()).status().accounts[0].label, 'work@example.test');
+  assert.equal((await run({ op: 'sync', accountId })).error, undefined);
+  assert.deepEqual(encrypted(), rotated);
+});
+
+test('Missing keys and swapped meeting ciphertext are rejected without exposing or replacing the cache', async (t) => {
+  const { dir, auth, run } = await setup(t);
+  await run({ op: 'import' });
+  const file = join(dir, 'calendar.sqlite');
+  const cache = new DatabaseSync(file);
+  t.after(() => cache.close());
+  const locked = async () => {
+    throw Error('private OS error');
+  };
+  await assert.rejects(CalendarStorage.open(file, { ...auth, decrypt: locked }), /Could not unlock/);
+  await assert.rejects(
+    CalendarStorage.open(file, {
+      ...auth,
+      decrypt: async () => ({ result: 'invalid', shouldReEncrypt: false }),
+    }),
+    /Could not unlock/,
+  );
+  assert.equal((await run({ op: 'status' })).status?.pending[0].title, a.title);
+  cache
+    .prepare('UPDATE events SET details=(SELECT details FROM events WHERE key=?) WHERE key=?')
+    .run(b.key, a.key);
+  const reply = await run({ op: 'status' });
+  assert.match(reply.error!, /storage unavailable/);
+  assert.equal(reply.status, undefined);
+  cache.exec('DELETE FROM calendar_key');
+  await assert.rejects(CalendarStorage.open(file, auth), /Could not unlock/);
+  assert.equal(cache.prepare('SELECT count(*) AS n FROM calendar_key').get()!.n, 0);
+});
+
+test('Preview cache upgrade is atomic and removes plaintext labels, remote IDs, titles and times', async (t) => {
+  const { dir, auth } = await setup(t);
+  const file = join(dir, 'preview.sqlite');
+  const legacy = new DatabaseSync(file);
+  const id = '6ac173f7-45fc-4b37-98da-d38c27d98d19';
+  const feed = '69166d1a-6190-40ec-9c45-a11b394f129b';
+  const remote = 'remote-key@example.test',
+    name = 'Private calendar',
+    label = 'owner@example.test';
+  const title = 'Private meeting subject';
+  const credentials = await auth.encrypt(
+    JSON.stringify({ provider: 'google', accountId: id, refresh: 'old-token' }),
+  );
+  const identity = createHash('sha256').update(remote).digest('hex');
+  legacy.exec(`CREATE TABLE connections(id TEXT PRIMARY KEY,provider TEXT,identity TEXT,label TEXT,credentials BLOB,shared INTEGER, UNIQUE(provider,identity));
+    CREATE TABLE calendars(id TEXT PRIMARY KEY,accountId TEXT REFERENCES connections(id) ON DELETE CASCADE,remote TEXT,name TEXT,isPrimary INTEGER,enabled INTEGER,projectId INTEGER,synced INTEGER,failed INTEGER,UNIQUE(accountId,remote));
+    CREATE TABLE events(source TEXT,key TEXT,series TEXT,title TEXT,start INTEGER,end INTEGER,PRIMARY KEY(source,key));
+    CREATE TRIGGER remove_events AFTER DELETE ON calendars BEGIN DELETE FROM events WHERE source=OLD.id; END;
+    CREATE TABLE decisions(key TEXT PRIMARY KEY, skipped INTEGER DEFAULT 0, later INTEGER, prompted INTEGER);`);
+  legacy.prepare("INSERT INTO connections VALUES(?,'google',?,?,?,0)").run(id, identity, label, credentials);
+  legacy.prepare('INSERT INTO calendars VALUES(?,?,?,?,1,1,2,0,0)').run(feed, id, remote, name);
+  legacy.prepare('INSERT INTO events VALUES(?,?,?,?,?,?)').run(feed, a.key, a.series, title, a.start, a.end);
+  legacy.prepare('INSERT INTO decisions VALUES(?,0,?,NULL)').run(a.key, noon + minute);
+  legacy.close();
+  const before = readFileSync(file);
+  for (const text of [remote, name, label, title, identity]) assert.ok(before.includes(text));
+  await assert.rejects(
+    CalendarStorage.open(file, {
+      ...auth,
+      encrypt: async () => {
+        throw Error('locked');
+      },
+    }),
+    /unlock/,
+  );
+  assert.deepEqual(readFileSync(file), before);
+  const store = await CalendarStorage.open(file, auth);
+  try {
+    const row = store.db.prepare('SELECT * FROM connections').get()!;
+    assert.equal(store.label(id, row.label as Uint8Array), label);
+    assert.equal(row.identity, store.identity(identity));
+    assert.deepEqual(Buffer.from(row.credentials as Uint8Array), credentials);
+    const calendar = store.db.prepare('SELECT * FROM calendars').get()!;
+    assert.equal(calendar.projectId, 2);
+    assert.equal(calendar.enabled, 1);
+    assert.deepEqual(store.feed(id, feed, calendar.details as Uint8Array), { name, remote });
+    assert.throws(() => store.feed(id, 'other', calendar.details as Uint8Array), /unlock/);
+    const event = store.db.prepare('SELECT * FROM events').get()!;
+    assert.deepEqual(Object.keys(event), ['source', 'key', 'series', 'details']);
+    assert.deepEqual(store.event(feed, a.key, a.series, event.details as Uint8Array), {
+      title,
+      start: a.start,
+      end: a.end,
+    });
+    assert.equal(store.db.prepare('SELECT later FROM decisions').get()!.later, noon + minute);
+  } finally {
+    store.close();
+  }
+  const after = readFileSync(file);
+  for (const text of [remote, name, label, title, identity]) assert.ok(!after.includes(text));
+});
+
 test('Synced backup copies keep billing labels and exclude pending invitations and credentials', async (t) => {
-  const { dir, db, run, clock, source } = setup(t);
+  const { dir, db, run, clock, source } = await setup(t);
   const external = mkdtempSync(join(tmpdir(), 'cs-calendar-copy-'));
   t.after(() => rmSync(external, { recursive: true, force: true }));
   const title = 'Pending meeting not approved';
@@ -505,7 +660,7 @@ test('Calendar discovery follows safe pages and encodes selected IDs as a single
 });
 
 test('Two accounts of each provider keep selections, secrets and projects isolated across restart', async (t) => {
-  const { auth, run, clock, calendar, restart, service, dir } = setup(t);
+  const { auth, run, clock, calendar, restart, service, dir } = await setup(t);
   clock.now = Date.parse('2026-12-14T15:35Z');
   let identity = 'google1';
   const calls: string[] = [];
@@ -607,7 +762,7 @@ test('Two accounts of each provider keep selections, secrets and projects isolat
   assert.equal(conflict.status?.pending[0].projectId, undefined);
   assert.equal(conflict.status?.pending[0].conflictingDefaults, true);
   assert.equal(service.snapshot().entries.length, 0);
-  const reopened = restart();
+  const reopened = await restart();
   assert.deepEqual(reopened.status().accounts, conflict.status?.accounts);
   assert.equal(
     (await run({ op: 'reconnect', accountId: o2.id, shared: true })).status?.accounts[3].calendars[1]
@@ -652,7 +807,7 @@ test('Two accounts of each provider keep selections, secrets and projects isolat
 });
 
 test('An inaccessible calendar does not block the others and new calendars start deselected', async (t) => {
-  const { run, clock, calendar, restart } = setup(t);
+  const { run, clock, calendar, restart } = await setup(t);
   clock.now = Date.parse('2026-12-14T15:35Z');
   let mode = 'ok',
     other = 'shared';
@@ -689,7 +844,7 @@ test('An inaccessible calendar does not block the others and new calendars start
     lost.status?.pending.map((m) => m.title),
     ['lost'],
   );
-  assert.ok(restart().status().accounts[0].error);
+  assert.ok((await restart()).status().accounts[0].error);
   other = 'replacement';
   const next = await run(sync);
   assert.equal(next.status?.accounts[0].error, undefined);
@@ -701,16 +856,18 @@ test('An inaccessible calendar does not block the others and new calendars start
   const paused = await run(choose(next.status!.accounts[0], false, false));
   assert.equal(paused.status?.pending.length, 0);
   const before = seen.length;
-  restart().tick();
+  (await restart()).tick();
   await new Promise((r) => setImmediate(r));
   assert.equal(seen.length, before);
 });
 
 test('Legacy default calendars retain their encrypted credentials and meetings until an explicit upgrade', async (t) => {
-  const { dir, run, clock, restart, auth } = setup(t);
+  const { dir, run, clock, restart, auth } = await setup(t);
   clock.now = Date.parse('2026-12-14T15:35Z');
   const cache = new DatabaseSync(join(dir, 'calendar.sqlite'));
-  cache.exec('CREATE TABLE accounts(source TEXT PRIMARY KEY,credentials BLOB,synced INTEGER)');
+  cache.exec(`DROP TABLE events; DROP TABLE calendar_key; PRAGMA user_version=0;
+    CREATE TABLE events(source TEXT,key TEXT,series TEXT,title TEXT,start INTEGER,end INTEGER,PRIMARY KEY(source,key));
+    CREATE TABLE accounts(source TEXT PRIMARY KEY,credentials BLOB,synced INTEGER)`);
   const sealed = await auth.encrypt(
     JSON.stringify({ provider: 'google', clientId: 'legacy-app', refresh: 'previous' }),
   );
@@ -719,7 +876,7 @@ test('Legacy default calendars retain their encrypted credentials and meetings u
     .prepare("INSERT INTO events VALUES('google',?,?,?,?,?)")
     .run(a.key, a.series, a.title, clock.now - 1000, clock.now);
   cache.close();
-  const migrated = restart().status();
+  const migrated = (await restart()).status();
   assert.equal(migrated.pending[0].title, a.title);
   const legacy = migrated.accounts[0];
   assert.equal(legacy.legacy, true);
@@ -745,18 +902,18 @@ test('Legacy default calendars retain their encrypted credentials and meetings u
   const denied = await run({ op: 'reconnect', accountId });
   assert.match(denied.error!, /secure credential storage/);
   assert.doesNotMatch(JSON.stringify(denied), /sensitive diagnostic/);
-  assert.equal(restart().status().accounts[0].legacy, true);
+  assert.equal((await restart()).status().accounts[0].legacy, true);
   assert.equal((await run({ op: 'sync', accountId })).status?.pending.length, 1);
   auth.encrypt = seal;
   const upgraded = await run({ op: 'reconnect', accountId });
   assert.equal(upgraded.status?.accounts[0].legacy, false);
   assert.equal(upgraded.status?.accounts[0].calendars[0].enabled, false);
   assert.equal(upgraded.status?.pending.length, 0);
-  assert.equal(restart().status().accounts.length, 1);
+  assert.equal((await restart()).status().accounts.length, 1);
 });
 
 test('Replaced credential blobs fail closed before an account can use another account’s token', async (t) => {
-  const { dir, run } = setup(t);
+  const { dir, run } = await setup(t);
   let attempt = 0;
   t.mock.method(globalThis, 'fetch', async () => {
     attempt++;
@@ -849,7 +1006,7 @@ test('A spring-forward gap only skips the nonexistent local occurrence', () => {
 });
 
 test('A snoozed reminder identifies the older meeting across later publications', async (t) => {
-  const { run, clock, calendar, publications, source } = setup(t);
+  const { run, clock, calendar, publications, source } = await setup(t);
   const newer = meeting('new', 'Newer', noon, noon + 10 * minute);
   source.batch = { events: [a, newer], remove: [], replaceSeries: [] };
   await run({ op: 'import' });
@@ -869,7 +1026,7 @@ test('A snoozed reminder identifies the older meeting across later publications'
 });
 
 test('Throttling and policy 403s retain pending meetings until a confirmed loss of access', async (t) => {
-  const { run, clock, calendar } = setup(t);
+  const { run, clock, calendar } = await setup(t);
   clock.now = Date.parse('2026-12-14T15:35Z');
   let failure: Response | undefined;
   t.mock.method(globalThis, 'fetch', async (url: string | URL) => {

@@ -6,6 +6,26 @@ import test from 'node:test';
 import { desktop } from './main-fixture.mjs';
 import { profileId } from '../src/helper-profiles.ts';
 
+test('new calendar connections require async OS encryption before browser sign-in', async (t) => {
+  const available = t.mock.fn(async () => false);
+  const encrypt = t.mock.fn(async () => {
+    throw Error('unavailable');
+  });
+  const { invoke } = await desktop(t, {
+    safeStorage: {
+      isAsyncEncryptionAvailable: available,
+      encryptStringAsync: encrypt,
+    },
+  });
+  assert.equal((await invoke('calendar', { op: 'status' })).status.accounts.length, 0);
+  assert.equal(available.mock.callCount(), 0);
+  const result = await invoke('calendar', { op: 'connect', provider: 'google', clientId: 'sample-app' });
+  assert.match(result.error, /secure credential storage/);
+  assert.equal(available.mock.callCount(), 1);
+  assert.equal(encrypt.mock.callCount(), 0);
+  assert.deepEqual((await invoke('calendar', { op: 'status' })).status.accounts, []);
+});
+
 const connect = { kind: 'connect', name: 'Desktop' };
 
 test('Windows startup isolates the browser cache and repairs only our own shortcut', async (t) => {

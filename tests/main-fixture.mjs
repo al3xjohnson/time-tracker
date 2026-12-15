@@ -8,6 +8,8 @@ import { join, resolve } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import { compileFunction } from 'node:vm';
 import { transformSync } from 'esbuild';
+import * as calendar from '../src/calendar.ts';
+import * as providers from '../src/providers.ts';
 import * as profiles from '../src/helper-profiles.ts';
 import * as assistantSetup from '../src/assistant-setup.ts';
 import * as installation from '../src/install-update.ts';
@@ -211,6 +213,7 @@ export async function desktop(t, options = {}) {
   const ipcMain = Object.assign(new EventEmitter(), { handle: (name, fn) => handlers.set(name, fn) });
   const electron = {
     app,
+    safeStorage: options.safeStorage,
     clipboard: {
       writeText(text) {
         calls.copied = text;
@@ -289,6 +292,8 @@ export async function desktop(t, options = {}) {
   const modules = {
     electron,
     './profile': profile,
+    './calendar': calendar,
+    './providers': providers,
     './helper-profiles': profiles,
     './assistant-setup': assistantSetup,
     '../skills/clockstitch/SKILL.md': readFileSync('skills/clockstitch/SKILL.md', 'utf8'),

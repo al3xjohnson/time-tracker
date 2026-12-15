@@ -86,6 +86,7 @@ let main: BrowserWindow, mini: BrowserWindow | undefined, tray: Tray;
 let service: Service, bridge: LocalBridge;
 let backups: BackupClient;
 let calendar: Calendar | undefined;
+let calendarReady: Promise<void>;
 let meetingCount = 0;
 let calendarTimer: ReturnType<typeof setInterval> | undefined;
 let backupTimer: ReturnType<typeof setInterval> | undefined;
@@ -653,18 +654,24 @@ async function importInvites(email?: string) {
   }
 }
 function createCalendar(store: Tracker) {
-  return new Calendar(join(dir, 'calendar.sqlite'), store, service, {
+  async function requireProtection() {
+    if (
+      !(await safeStorage.isAsyncEncryptionAvailable()) ||
+      (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
+    )
+      throw Error('Credential storage unavailable');
+  }
+  return Calendar.open(join(dir, 'calendar.sqlite'), store, service, {
     readFile: importInvites,
     login: (client, signal) => authorize(client, (url) => shell.openExternal(url), signal),
     encrypt: async (data) => {
-      if (
-        !safeStorage.isEncryptionAvailable() ||
-        (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
-      )
-        throw Error('Credential storage unavailable');
+      await requireProtection();
       return safeStorage.encryptStringAsync(data);
     },
-    decrypt: async (data) => (await safeStorage.decryptStringAsync(data)).result,
+    decrypt: async (data) => {
+      await requireProtection();
+      return safeStorage.decryptStringAsync(data);
+    },
     publish: (status) => {
       if (quitting || !main || main.isDestroyed()) return;
       meetingCount = status.pending.length;
@@ -688,11 +695,13 @@ function openTracker() {
   const store = new Tracker(databasePath(dir));
   try {
     service = new Service(store, broadcast, 45000, requestedTransfer);
-    try {
-      calendar = createCalendar(store);
-    } catch {
-      recordFailure('Calendar storage unavailable');
-    }
+    // A locked keychain must not block opening the tracker or its backups.
+    calendarReady = createCalendar(store)
+      .then((opened) => {
+        if (quitting) opened.close();
+        else calendar = opened;
+      })
+      .catch(() => recordFailure('Calendar storage unavailable'));
   } catch (e) {
     store.close();
     throw e;
@@ -886,8 +895,9 @@ function boot() {
     trusted(event);
     return meetingCount;
   });
-  ipcMain.handle('calendar', (event, task: unknown) => {
+  ipcMain.handle('calendar', async (event, task: unknown) => {
     trusted(event);
+    await calendarReady;
     if (event.sender !== main.webContents || quitting || !calendar)
       return { error: 'Calendar unavailable. Check your local storage and reopen Clockstitch.' };
     return calendar.handle(task);
@@ -1008,13 +1018,13 @@ function boot() {
   const checkCalendar = () => {
     if (quitting) return;
     try {
-      calendar?.tick();
+      calendar?.tick(() => recordFailure('Calendar review unavailable'));
     } catch {
       recordFailure('Calendar review unavailable');
     }
   };
   calendarTimer = setInterval(checkCalendar, 15000);
-  main.webContents.once('did-finish-load', checkCalendar);
+  main.webContents.once('did-finish-load', () => void calendarReady.then(checkCalendar));
   powerMonitor.on('resume', checkCalendar);
   tray = new Tray(trayImage(0));
   tray.on('click', () => showMini(true));

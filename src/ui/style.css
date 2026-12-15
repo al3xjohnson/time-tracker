@@ -1,9 +1,9 @@
+#root .td :is(.assistants, .calendar-settings) button {
+  /* Switch foreground and background together when the theme changes. */
+  transition-property: transform, box-shadow;
+}
 #root .td .assistants {
   container: connections / inline-size;
-  button {
-    /* Switch foreground and background together when the theme changes. */
-    transition-property: transform, box-shadow;
-  }
   .assistant-welcome {
     display: grid;
     justify-items: center;

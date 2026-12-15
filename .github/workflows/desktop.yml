@@ -134,7 +134,7 @@ jobs:
       - run: npm run build
       - if: runner.os == 'macOS'
         run: node tests/desktop-audit.mjs
-      - name: Review calendar invitations in a temporary profile
+      - name: Verify native calendar encryption and meeting review in a temporary profile
         run: node tests/desktop-calendar.mjs
       - name: Exercise desktop recovery and failure paths
         if: runner.os == 'macOS'

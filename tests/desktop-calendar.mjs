@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { writeFile, mkdir } from 'node:fs/promises';
+import { writeFile, mkdir, readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import axe from 'axe-core';
 import {
   openDesktop,
@@ -19,6 +20,11 @@ try {
   const desktop = await openDesktop(dir);
   app = desktop.app;
   const page = desktop.main;
+  assert.equal(
+    await app.evaluate(({ safeStorage }) => safeStorage.isAsyncEncryptionAvailable()),
+    true,
+    'The native credential store is required for this test',
+  );
   page.setDefaultTimeout(6000);
   const go = (name) => click(page, name);
   const file = join(dir, 'meeting.ics');
@@ -163,6 +169,61 @@ try {
   await again.main.getByText('All caught up').waitFor();
   await checkAccounts(app, again.main);
   await saveWindowCoverage(app, 'main');
+  await checkFiles(dir);
+  // Pause every feed before restarting, so the app cannot contact a real
+  // provider with a fixture token before Playwright can attach.
+  await again.main.evaluate(async () => {
+    const { status } = await window.clockstitch.calendar({ op: 'status' });
+    for (const account of status.accounts) {
+      const result = await window.clockstitch.calendar({
+        op: 'select',
+        accountId: account.id,
+        calendars: account.calendars.map(({ id }) => ({ id, enabled: false })),
+      });
+      if (result.error) throw Error(result.error);
+    }
+  });
+  await app.close();
+  app = undefined;
+  const restored = await openDesktop(dir);
+  app = restored.app;
+  const { accounts } = await restored.main.evaluate(
+    async () => (await window.clockstitch.calendar({ op: 'status' })).status,
+  );
+  assert.deepEqual(
+    accounts.map((a) => a.label),
+    ['morgan@example.test', 'morgan@studio.example.test'],
+  );
+  assert.ok(accounts[0].calendars.some((c) => c.name === 'Client meetings'));
+  const db = new DatabaseSync(join(dir, 'calendar.sqlite'), { readOnly: true });
+  try {
+    const rows = db.prepare('SELECT id,provider,credentials FROM connections ORDER BY rowid').all();
+    assert.equal(rows.length, 2);
+    for (const { id, provider, credentials } of rows) {
+      const valid = await app.evaluate(
+        async ({ safeStorage }, { id, provider, bytes }) => {
+          const { result } = await safeStorage.decryptStringAsync(Buffer.from(bytes, 'base64'));
+          const grant = JSON.parse(result);
+          return (
+            grant.provider === provider &&
+            grant.accountId === id &&
+            grant.refresh === 'fixture-refresh-' + (provider === 'google' ? '1' : '3') &&
+            (provider !== 'google' || grant.secret === 'fixture-client-secret') &&
+            !result.includes('fixture-access-')
+          );
+        },
+        { id, provider, bytes: Buffer.from(credentials).toString('base64') },
+      );
+      assert.equal(valid, true, 'Native grant recovery after restart failed for ' + provider);
+    }
+  } finally {
+    db.close();
+  }
+  console.log(
+    'Native calendar encryption, SQLite plaintext checks and restart passed on',
+    process.platform,
+    process.arch,
+  );
   console.log(
     'Multiple accounts, project defaults, calendar import, prompts, keyboard review, billing, deferral, restart and accessible layouts passed.',
   );
@@ -176,14 +237,9 @@ try {
 async function checkAccounts(app, page) {
   page.setDefaultTimeout(6000);
   const go = (name) => click(page, name);
-  // Exercise the real main process, loopback callback, IPC and SQLite. All
-  // external traffic and credential storage are stubbed in this test profile.
-  await app.evaluate(({ safeStorage, Notification, shell }) => {
+  // Keep OAuth and provider traffic local. Use the actual OS credential store.
+  await app.evaluate(({ Notification, shell }) => {
     Notification.isSupported = () => false;
-    safeStorage.isEncryptionAvailable = () => true;
-    safeStorage.getSelectedStorageBackend = () => 'test';
-    safeStorage.encryptStringAsync = async (text) => Buffer.from(text);
-    safeStorage.decryptStringAsync = async (data) => ({ result: Buffer.from(data).toString() });
     const callback = globalThis.fetch;
     let account = 0;
     shell.openExternal = async (url) => {
@@ -204,16 +260,20 @@ async function checkAccounts(app, page) {
     globalThis.fetch = async (input, options) => {
       const url = new URL(input);
       if (url.pathname.endsWith('/token')) {
-        const id = options.body.get('code') || options.body.get('refresh_token');
-        return Response.json({ access_token: id, refresh_token: id });
+        const id =
+          options.body.get('code') || options.body.get('refresh_token').replace('fixture-refresh-', '');
+        return Response.json({
+          access_token: 'fixture-access-' + id,
+          refresh_token: 'fixture-refresh-' + id,
+        });
       }
-      const work = options.headers.Authorization === 'Bearer 1';
+      const work = options.headers.Authorization === 'Bearer fixture-access-1';
       if (url.pathname.endsWith('/calendarList'))
         return Response.json({
           items: work
             ? [
                 { id: 'morgan@example.test', summary: 'Work', primary: true },
-                { id: 'clients', summary: 'Client meetings' },
+                { id: 'fixture-private-calendar-id', summary: 'Client meetings' },
                 { id: 'team', summary: 'Team events' },
                 { id: 'holidays', summary: 'Holidays' },
               ]
@@ -232,7 +292,9 @@ async function checkAccounts(app, page) {
           ],
         });
       if (url.pathname.endsWith('/events'))
-        return Response.json({ items: url.pathname.includes('/clients/') ? [event] : [] });
+        return Response.json({
+          items: url.pathname.includes('/fixture-private-calendar-id/') ? [event] : [],
+        });
       if (url.pathname.endsWith('/calendarView')) return Response.json({ value: [] });
       throw Error('Unexpected provider request');
     };
@@ -244,6 +306,7 @@ async function checkAccounts(app, page) {
   await go('Integrations');
   await go('Connect Google Calendar');
   await page.getByLabel('Application client ID').fill('google-app');
+  await page.getByLabel('Desktop client secret (if issued)').fill('fixture-client-secret');
   await go('Continue in browser');
   const pick = (name) => page.getByLabel('Default project for ' + name + ' (optional)', { exact: true });
   await pick('Work').waitFor();
@@ -335,4 +398,30 @@ async function checkAccounts(app, page) {
   await row('morgan@example.test').waitFor();
   await row('morgan@studio.example.test').waitFor();
   await page.getByText('Review meetings (1)').waitFor();
+}
+
+async function checkFiles(home) {
+  const files = (await readdir(home)).filter((file) =>
+    /^calendar\.sqlite(?:-journal|-wal|-shm)?$/.test(file),
+  );
+  assert.ok(files.includes('calendar.sqlite'));
+  for (const file of files) {
+    const bytes = await readFile(join(home, file));
+    for (const value of [
+      'fixture-refresh-',
+      'fixture-access-',
+      'fixture-client-secret',
+      'google-app',
+      'outlook-app',
+      'morgan@example.test',
+      'morgan@studio.example.test',
+      'fixture-private-calendar-id',
+      'Client meetings',
+      'Homepage design review',
+      'Client planning',
+      'Weekly check-in',
+      'Product demo',
+    ])
+      assert.ok(!bytes.includes(value), 'Unprotected calendar data in ' + file);
+  }
 }

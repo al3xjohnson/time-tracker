@@ -41,7 +41,9 @@ Clockstitch reads selected calendars at launch and every five minutes while runn
 3. Choose **Bill time** or **Log as non-billable** to create a stopped time entry. Both count toward tracked hours. Billing status is a reporting label. Clockstitch does not issue an invoice or charge anyone. **Remind in 15 min** keeps the meeting pending. **Skip meeting** dismisses that occurrence without adding time.
 4. Use **List** to edit the billing label on a classified entry. Reports split the selected period into billable, non-billable and unclassified time when any entries have a label. Unclassified includes older entries and ordinary timers.
 
-Calendar settings, connections, cached invitations and decisions stay on this device outside tracker backups. Logged time, billing labels, notes and opaque meeting identifiers are in tracker backups. CSV includes the optional `Billing` field (`billable`, `non-billable` or blank) and omits meeting identifiers. The development build upgrades the local tracker database on first open. Back up your data before switching builds because older versions cannot open an upgraded database.
+Calendar settings, connections, cached invitations and decisions stay on this device outside tracker backups. Clockstitch uses macOS Keychain or Windows DPAPI to protect credentials, account labels, calendar names and IDs, and cached meeting titles and times. If secure storage is locked, unlock it and reopen Clockstitch. Earlier copies of the calendar cache and original .ics files may still contain readable details.
+
+Review the note before logging a meeting. The title is filled in for you and will be readable in your history, backups and CSV exports if you keep it. Logged time, billing labels, notes and opaque meeting identifiers are in tracker backups. CSV includes the optional `Billing` field (`billable`, `non-billable` or blank) and omits meeting identifiers. The development build upgrades the local tracker database on first open. Back up your data before switching builds because older versions cannot open an upgraded database.
 
 ## Local backups and restore
 
