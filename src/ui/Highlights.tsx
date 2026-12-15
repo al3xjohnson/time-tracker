@@ -118,8 +118,9 @@ export function Highlights({ ui }: { ui: UI }) {
   const returnTo = useRef<number | null>(null);
   const section = useRef<HTMLDivElement>(null);
   const backLabel = 'Back to What’s new';
-  const since =
-    ui.highlights.since === latest ? -1 : releases.findIndex((item) => item.version === ui.highlights.since);
+  // Keep catch-up stable while the dot clears, then restore the overview on the next visit.
+  const [previous] = useState(() => (ui.highlights.unread ? ui.highlights.since : undefined));
+  const since = releases.findIndex((item) => item.version === previous);
   const recent = since > 0 ? releases.slice(0, since) : releases.filter((item) => !item.archive);
   // Keep setup actions together, ahead of informational changes.
   const [featured, ...others] = recent.sort((a, b) => Number(!!b.action) - Number(!!a.action));
@@ -256,11 +257,7 @@ export function Highlights({ ui }: { ui: UI }) {
         <>
           <Heading
             title="What’s new"
-            sub={
-              since > 0
-                ? 'Highlights since version ' + ui.highlights.since
-                : 'Recent highlights in Clockstitch'
-            }
+            sub={since > 0 ? 'Highlights since version ' + previous : 'Recent highlights in Clockstitch'}
           >
             <button className="ghost" onClick={() => setReleaseIndex(0)}>
               <History />

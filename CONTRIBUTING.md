@@ -30,7 +30,7 @@ For example, the following entry would add a shortcut to the existing backup set
 
 The optional `action` accepts `copies` or `assistants`. Omit it for informational entries. The optional `icon` defaults to `Sparkles`. Leave [highlight-history.json](src/ui/highlight-history.json) to the [release workflow](RELEASING.md#release-notes).
 
-**Reviewers** compare the decision with the diff. Verify the ID is new for a new feature and unchanged for an edit. Check any affected shortcut from **What’s new**, including when a feature is renamed or removed. Confirm **Release history** stays read-only. Use `npm test` to validate the catalog and `npm start` to preview pending entries under **Unreleased**.
+**Reviewers** compare the decision with the diff. Verify the ID is new for a new feature and unchanged for an edit. Check any affected shortcut from **What’s new**, including when a feature is renamed or removed. Confirm **Release history** stays read-only. Use `npm start` to preview pending entries under **Unreleased**. The PR quality job runs `npm run test:upgrades` with all stable tags to check the catalog against published history before merging.
 
 ## Prevent repeat failures
 

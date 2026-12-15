@@ -699,6 +699,15 @@ try {
   await wait('Connect multiple assistants');
   assert.equal(await button('Set up backups').count(), 0);
   await button('Settings').locator('.news-dot').waitFor({ state: 'detached' });
+  await click('Connect an assistant');
+  await click('Cancel');
+  await wait('Highlights since version 0.6.0');
+  await button('Connect an assistant').and(page.locator(':focus')).waitFor();
+  await click('Settings');
+  await click('What’s new');
+  await page.getByRole('heading', { name: 'What’s new' }).waitFor();
+  assert.equal(await button('Set up backups').count(), 1, 'Reopening restores current setup shortcuts');
+  await wait('Recent highlights in Clockstitch');
   await click('Settings');
   await page.getByRole('button', { name: 'Dark', pressed: true }).waitFor();
   await click('Timers');

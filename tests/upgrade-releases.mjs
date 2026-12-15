@@ -11,7 +11,10 @@ import { Backups, readBackup } from '../src/backups.ts';
 import { schemaVersion } from '../src/migrations.ts';
 import { databasePath, profileDir } from '../src/profile.ts';
 import pkg from '../package.json' with { type: 'json' };
-import { isNewVersion, nextVersion } from '../scripts/release-policy.mjs';
+import { isNewVersion, latestVersion, nextVersion } from '../scripts/release-policy.mjs';
+import { planHighlights, publishedHistory } from '../scripts/highlights.mjs';
+import catalog from '../src/ui/highlights.json' with { type: 'json' };
+import history from '../src/ui/highlight-history.json' with { type: 'json' };
 import { sharedUpdateKeys, supportedTags, signedManifest } from '../scripts/upgrade-policy.mjs';
 import keys from '../src/update-key.json' with { type: 'json' };
 
@@ -29,13 +32,22 @@ const root = resolve('.cache');
 mkdirSync(root, { recursive: true });
 const now = () => Date.parse('2026-12-13T12:00:00Z');
 
-// Exercise the publisher's actual manifest format with an ephemeral signer.
 const version = isNewVersion(
   pkg.version,
   tags.map((tag) => ({ ref: 'refs/tags/' + tag })),
 )
   ? pkg.version
   : nextVersion(tags, 'minor');
+
+// The quality job fetches all tags. Validate PRs against published IDs here
+// and check a staged candidate against the same plan before it ships.
+const seed = Object.fromEntries(Object.entries(history).filter(([v]) => tags.includes('v' + v)));
+const previous = publishedHistory('refs/tags/v' + latestVersion(tags), seed);
+const planned = planHighlights(catalog, previous, version);
+if (pkg.version === version) assert.deepEqual(history, planned.history, 'Staged highlight assignments');
+else assert.deepEqual(history, seed, 'Only the release planner can assign a future version');
+
+// Exercise the publisher's actual manifest format with an ephemeral signer.
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const publicKeys = [publicKey.export({ type: 'spki', format: 'pem' })];
 const hash = (name) => createHash('sha256').update(name).digest('hex');
