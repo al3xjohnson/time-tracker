@@ -541,11 +541,17 @@ async function handleBackup(task: BackupTask): Promise<BackupReply> {
         });
       }
       case 'restore': {
+        const previous = service.snapshot().projects;
         let result: BackupReply = {};
         await service.restoreWith(async (revision) => {
           result = await backups.run({ kind: 'restore', revision, token: task.token, resume: task.resume });
           if (!result.restored) throw Error(result.error || 'Restore failed.');
         });
+        // Calendar storage can still be unlocking. A failure here must not
+        // turn an already committed tracker restore into a failed restore.
+        void calendarReady
+          .then(() => calendar?.trackerRestored(previous))
+          .catch(() => recordFailure('Calendar review unavailable'));
         return result;
       }
       default:

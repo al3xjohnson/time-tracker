@@ -88,8 +88,13 @@ export function planImport(text: string, data: Data, now: number): ImportPlan {
   }
   for (const e of data.entries) {
     const name = byId.get(e.projectId)!;
-    add(name, e.start, e.end ?? Infinity, e.note, false);
+    add(name, e.start, e.end ?? Infinity, e.note, false, e.billing);
     if (e.end === null) active.set(name, e);
+  }
+  function skipDuplicate(previous: Entry['billing'], incoming: Entry['billing']) {
+    if (previous !== incoming)
+      throw Error('Conflicting billing labels for the same time entry. Check the CSV before importing.');
+    plan.skipped++;
   }
   for (const [i, row] of rows.entries()) {
     const cell = (name: string) => row[headers.indexOf(name)] ?? '';
@@ -130,7 +135,7 @@ export function planImport(text: string, data: Data, now: number): ImportPlan {
       throw bad();
     const live = active.get(k);
     if (flag === '1' && live?.start === start && live.note === note) {
-      plan.skipped++;
+      skipDuplicate(live.billing, status.data);
       continue;
     }
     add(k, start, end, note, true, status.data);
@@ -146,7 +151,7 @@ export function planImport(text: string, data: Data, now: number): ImportPlan {
         prev.end === item.end &&
         prev.note === item.note
       ) {
-        plan.skipped++;
+        skipDuplicate(prev.billing, item.billing);
         continue;
       }
       if (prev && item.start < prev.end)

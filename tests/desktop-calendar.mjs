@@ -143,6 +143,22 @@ try {
   }
   await page.getByLabel('Minutes').fill('25');
   await page.getByLabel('Time entry note').fill('Planning and next steps');
+  // A provider refresh must never replace a redacted note with the new private title.
+  await app.evaluate(
+    ({ BrowserWindow }, payload) => {
+      const main = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('#main'));
+      main.webContents.send('calendar-status', payload);
+    },
+    { ...status, pending: [{ ...first, title: 'Revised private title' }, second, ...others] },
+  );
+  await page.locator('.meeting-form h2').filter({ hasText: 'Revised private title' }).waitFor();
+  assert.equal(await page.getByLabel('Time entry note').inputValue(), 'Planning and next steps');
+  assert.equal(await page.getByLabel('Minutes').inputValue(), '25');
+  await page.evaluate(
+    (settings) => window.clockstitch.calendar({ op: 'settings', ...settings }),
+    status.settings,
+  );
+  await page.locator('.meeting-form h2').filter({ hasText: 'Client planning' }).waitFor();
   await page.getByRole('button', { name: 'Bill time', exact: true }).focus();
   await page.keyboard.press('Enter');
   await page.getByText(/logged as billable/).waitFor();
@@ -169,6 +185,7 @@ try {
   await click(again.main, 'Skip meeting');
   await again.main.getByText('All caught up').waitFor();
   await checkAccounts(app, again.main);
+  await checkRestoredMeetings(again.main);
   await saveWindowCoverage(app, 'main');
   await checkFiles(dir);
   // Pause every feed before restarting, so the app cannot contact a real
@@ -399,6 +416,55 @@ async function checkAccounts(app, page) {
   await row('morgan@example.test').waitFor();
   await row('morgan@studio.example.test').waitFor();
   await page.getByText('Review meetings (1)').waitFor();
+}
+
+async function checkRestoredMeetings(page) {
+  // Model a backup from a second tracker. The meeting is already logged
+  // there, and the same project number refers to different work.
+  const result = await page.evaluate(async () => {
+    const api = window.clockstitch;
+    const act = async (action) => {
+      const reply = await api.dispatch((await api.get()).revision, action);
+      if (reply.error) throw Error(reply.error);
+    };
+    const { pending, accounts } = (await api.calendar({ op: 'status' })).status;
+    const { key, start, end } = pending[0];
+    await act({
+      kind: 'save',
+      meeting: key,
+      projectId: 1,
+      start,
+      end,
+      note: 'Attended',
+      billing: 'billable',
+    });
+    const saved = await api.backup({ kind: 'create' });
+    const file = saved.status.items.find((item) => item.kind === 'manual').file;
+    await act({ kind: 'delete', id: (await api.get()).entries.find((e) => e.meeting === key).id });
+    await act({ kind: 'update', id: 2, name: 'Other client', pinned: false, color: 1, icon: 1 });
+    const account = accounts[0];
+    const selected = await api.calendar({
+      op: 'select',
+      accountId: account.id,
+      calendars: account.calendars.map(({ id, enabled, primary }) => ({
+        id,
+        enabled,
+        projectId: enabled ? (primary ? 1 : 2) : undefined,
+      })),
+    });
+    if (selected.error || selected.status.pending[0]?.projectId !== 2) throw Error('Missing project default');
+    const { preview } = await api.backup({ kind: 'preview', file });
+    const restored = await api.backup({ kind: 'restore', token: preview.token, resume: false });
+    if (!restored.restored) throw Error(restored.error);
+    const status = (await api.calendar({ op: 'status' })).status;
+    return {
+      count: await api.meetingCount(),
+      pending: status.pending.length,
+      defaults: status.accounts[0].calendars.filter((c) => c.enabled).map((c) => c.projectId),
+    };
+  });
+  assert.deepEqual(result, { count: 0, pending: 0, defaults: [1, undefined] });
+  await page.getByText('Review meetings (0)').waitFor();
 }
 
 async function checkFiles(home) {

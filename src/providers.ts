@@ -352,12 +352,15 @@ export async function fetchCalendar(
           e.attendees?.some((a) => a.self && a.responseStatus === 'declined')
         )
           continue;
+        const startTime = Date.parse(e.start.dateTime);
+        const endTime = Date.parse(e.end.dateTime);
+        if (startTime === endTime) continue;
         batch.push(
           meeting(
             e.iCalUID!,
             e.summary,
-            Date.parse(e.start.dateTime),
-            Date.parse(e.end.dateTime),
+            startTime,
+            endTime,
             e.originalStartTime?.dateTime ? Date.parse(e.originalStartTime.dateTime) : undefined,
           ),
         );
@@ -368,12 +371,15 @@ export async function fetchCalendar(
       const result = outlookPage.parse(data);
       for (const e of result.value) {
         if (e.isAllDay || e.isCancelled || e.responseStatus.response === 'declined') continue;
+        const startTime = utc(e.start.dateTime);
+        const endTime = utc(e.end.dateTime);
+        if (startTime === endTime) continue;
         batch.push(
           meeting(
             e.iCalUId,
             e.subject ?? undefined,
-            utc(e.start.dateTime),
-            utc(e.end.dateTime),
+            startTime,
+            endTime,
             undefined,
             e.seriesMasterId ?? e.iCalUId,
           ),

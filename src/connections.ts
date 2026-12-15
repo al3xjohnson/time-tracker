@@ -1,5 +1,6 @@
 import { randomBytes, createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { entryRow } from './rows';
 import type { Action, Activity, Client, Entry } from './model';
 
 export type Change = {
@@ -64,8 +65,9 @@ export class Connections {
   private fingerprint(projectId: number, entryId: number | null) {
     const project = this.db.prepare('SELECT * FROM projects WHERE id=?').get(projectId);
     const entry = entryId ? this.db.prepare('SELECT * FROM sessions WHERE id=?').get(entryId) : null;
+    // Empty calendar fields must hash like entries recorded before schema 5.
     return createHash('sha256')
-      .update(JSON.stringify([project, entry]))
+      .update(JSON.stringify([project, entry && entryRow(entry)]))
       .digest('hex');
   }
   record(change: Change, at: number, projectId: number, entry?: Entry) {

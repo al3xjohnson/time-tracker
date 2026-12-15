@@ -248,6 +248,48 @@ test('Meeting decisions revalidate overlaps, stale time, project, billing and du
   );
   assert.throws(() => planImport(csv.replace('non-billable', 'wrong'), data, clock.now));
 });
+test('Restoring another tracker clears stale series choices and refreshes pending meetings', async (t) => {
+  const { calendar, clock, db, run, service, publications, restart } = await setup(t);
+  clock.now = b.end;
+  await run({ op: 'import' });
+  const logged = await run({
+    op: 'log',
+    ...ref(a),
+    projectId: 1,
+    from: a.start,
+    to: a.end,
+    note: '',
+    revision: 0,
+    billing: 'billable',
+    confirmOverlap: false,
+  });
+  assert.equal(logged.status?.pending[0].projectId, 1);
+  const previous = service.snapshot().projects;
+  calendar.trackerRestored(previous);
+  assert.equal(publications.at(-1)?.pending[0].projectId, 1);
+  const data = db.snapshot();
+  data.projects[0].name = 'Another client';
+  await service.restoreWith(async () => {
+    db.replace(data, clock.now, false);
+  });
+  calendar.trackerRestored(previous);
+  assert.equal(publications.at(-1)?.pending[0].key, b.key);
+  assert.equal(publications.at(-1)?.pending[0].projectId, undefined);
+  assert.equal((await restart()).status().pending[0].projectId, undefined);
+});
+
+test('CSV deduplication distinguishes conflicting billing labels from exact duplicates', async (t) => {
+  const { db } = await setup(t);
+  const header = 'Project,Start,End,Note,Billing\n';
+  const row = 'Studio,2026-12-01T10:00:00Z,2026-12-01T11:00:00Z,Planning,';
+  const billed = row + 'billable';
+  const other = row + 'non-billable';
+  assert.throws(() => planImport(header + billed + '\n' + other, db.snapshot(), noon), /billing/i);
+  db.append(planImport(header + billed, db.snapshot(), noon));
+  assert.equal(planImport(header + billed, db.snapshot(), noon).skipped, 1);
+  assert.throws(() => planImport(header + other, db.snapshot(), noon), /billing/i);
+});
+
 test('Version one databases preserve prior unclassified sessions', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'cs-v1-'));
   const file = join(dir, 'before.sqlite');
@@ -291,6 +333,7 @@ test('Calendar API pages normalize occurrence times, skip non-meetings and restr
         google,
         { status: 'cancelled' },
         { ...google, start: {} },
+        { ...google, end: google.start },
         { ...google, attendees: [{ self: true, responseStatus: 'declined' }] },
       ],
       nextPageToken: 'second',
@@ -300,6 +343,7 @@ test('Calendar API pages normalize occurrence times, skip non-meetings and restr
       value: [
         outlook,
         { ...outlook, isAllDay: true },
+        { ...outlook, end: outlook.start },
         { ...outlook, isCancelled: true },
         { ...outlook, responseStatus: { response: 'declined' } },
       ],
@@ -425,6 +469,26 @@ test('Account refresh persists rotations, rejects partial failures and disconnec
   assert.equal(bodies.length, before + 1);
   assert.deepEqual((await run({ op: 'disconnect', accountId })).status?.accounts, []);
   assert.ok((await run(sync)).error);
+});
+
+test('Retrying a calendar selection after a failed first sync fetches meetings again', async (t) => {
+  const { clock, run } = await setup(t);
+  clock.now = Date.parse('2026-12-14T15:35Z');
+  let offline = true;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL) => {
+    if (String(url).includes('/calendarList')) return Response.json(googleList);
+    if (offline) return new Response(null, { status: 503 });
+    if (String(url).includes('/token')) return Response.json({ access_token: 'access' });
+    return Response.json({ items: [google] });
+  });
+  const connected = await run({ op: 'connect', provider: 'google', clientId: 'work-app' });
+  const selection = choose(connected.status!.accounts[0], 1);
+  assert.match((await run(selection)).error!, /unavailable/);
+  offline = false;
+  const retry = await run(selection);
+  assert.ifError(retry.error);
+  assert.equal(retry.status?.pending[0]?.title, google.summary);
+  assert.equal(retry.status?.accounts[0].error, undefined);
 });
 
 test('Calendar key creation is lazy, shared by concurrent writes and retryable after an OS failure', async (t) => {

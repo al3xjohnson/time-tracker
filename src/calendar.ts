@@ -1,7 +1,7 @@
 import { CalendarStorage, transaction } from './calendar-storage';
 import type { Tracker } from './store';
 import type { Service } from './service';
-import { ordered } from './model';
+import { ordered, projectKey, type Project } from './model';
 import { local } from './time-format';
 import {
   calendarTask,
@@ -60,6 +60,28 @@ export class Calendar {
   close() {
     this.stop.abort();
     this.storage.close();
+  }
+  trackerRestored(previous: Project[]) {
+    if (this.stop.signal.aborted) return;
+    // A backup from another device can reuse a local project number.
+    // Preserve a default only when the project ID and name still match.
+    const before = new Map(previous.map((p) => [p.id, projectKey(p.name)]));
+    const retained = this.service
+      .snapshot()
+      .projects.filter((p) => before.get(p.id) === projectKey(p.name))
+      .map((p) => p.id);
+    const ids = JSON.stringify(retained);
+    transaction(this.db, () => {
+      this.db
+        .prepare('DELETE FROM projects WHERE projectId NOT IN (SELECT value FROM json_each(?))')
+        .run(ids);
+      this.db
+        .prepare(
+          'UPDATE calendars SET projectId=NULL WHERE projectId IS NOT NULL AND projectId NOT IN (SELECT value FROM json_each(?))',
+        )
+        .run(ids);
+    });
+    this.refresh();
   }
   private activeProjects() {
     return new Set(ordered(this.service.snapshot().projects).map((p) => p.id));

@@ -198,18 +198,20 @@ export class CalendarAccounts {
     const update = this.db.prepare(
       'UPDATE calendars SET enabled=?,projectId=?,failed=CASE WHEN ? THEN failed ELSE 0 END,synced=CASE WHEN ? THEN synced ELSE 0 END WHERE id=? AND accountId=?',
     );
-    let added = false;
+    let needsSync = false;
     transaction(this.db, () => {
       for (const f of feeds) {
         const choice = choices.get(f.id)!;
         const enabled = +choice.enabled;
         update.run(enabled, choice.projectId ?? null, enabled, enabled, f.id, id);
         if (!enabled) this.db.prepare('DELETE FROM events WHERE source=?').run(f.id);
-        else if (!f.enabled) added = true;
+        // Choices commit before the network call. Saving again after an
+        // outage must retry the first sync even though the feed is enabled.
+        else if (!f.enabled || !f.synced || f.failed || this.errors.has(id)) needsSync = true;
       }
     });
     if (!task.calendars.some((c) => c.enabled)) this.errors.delete(id);
-    if (added) await this.sync(id, false);
+    if (needsSync) await this.sync(id, false);
   }
   poll(publish: () => void, onError: () => void) {
     for (const row of this.db.prepare('SELECT DISTINCT accountId FROM calendars WHERE enabled=1').all()) {

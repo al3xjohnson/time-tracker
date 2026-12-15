@@ -294,7 +294,7 @@ export function MeetingReview({ ui }: { ui: UI }) {
             ))}
           </div>
           <MeetingForm
-            key={[current.key, current.start, current.end, current.title].join('/')}
+            key={current.key}
             ui={ui}
             e={current}
             done={(text) => {
@@ -327,9 +327,14 @@ function MeetingForm({ ui, e, done }: { ui: UI; e: Suggestion; done: (message: s
   const project =
     projects.find((p) => p.id === (chosen ?? e.projectId))?.id ??
     (!chosen && !e.conflictingDefaults && projects.length === 1 ? projects[0].id : 0);
-  const [start, setStart] = useState(local(e.start));
-  const [minutes, setMinutes] = useState(String(Math.max(1, Math.round((e.end - e.start) / 60000))));
-  const [note, setNote] = useState(e.title);
+  // Refresh only untouched fields. In particular, never replace an edited
+  // or deliberately cleared note with a new title from the provider.
+  const [editedStart, setStart] = useState<string>();
+  const [editedMinutes, setMinutes] = useState<string>();
+  const [editedNote, setNote] = useState<string>();
+  const start = editedStart ?? local(e.start);
+  const minutes = editedMinutes ?? String(Math.max(1, Math.round((e.end - e.start) / 60000)));
+  const note = editedNote ?? e.title;
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [overlap, setOverlap] = useState<{ range: string; ids: number[] }>();
@@ -343,7 +348,7 @@ function MeetingForm({ ui, e, done }: { ui: UI; e: Suggestion; done: (message: s
     to > from &&
     to <= Date.now() &&
     Number.isInteger(Number(minutes));
-  const range = [from, to, ui.state.revision].join('/');
+  const range = [e.start, e.end, from, to, project, ui.state.revision].join('/');
   useEffect(() => {
     if (!valid) return;
     let active = true;

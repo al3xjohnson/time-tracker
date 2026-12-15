@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { Backups, readBackup } from '../src/backups';
 import { Tracker } from '../src/store';
+import { Connections } from '../src/connections';
 import { schemaVersion } from '../src/migrations';
 
 function profile(t: TestContext) {
@@ -122,6 +123,27 @@ test('a partial upgrade starts at schema 2 and keeps private connection data loc
   } finally {
     copy.close();
   }
+});
+
+test('schema 5 preserves undo for unchanged assistant entries and still detects billing edits', (t) => {
+  const { old, open } = profile(t);
+  // Recreate the previous release's session shape and record an automatic add.
+  open();
+  old.exec(`DROP INDEX one_meeting;
+    ALTER TABLE sessions DROP COLUMN meeting;
+    ALTER TABLE sessions DROP COLUMN billing;
+    PRAGMA user_version=4;`);
+  const connections = new Connections(old);
+  const entry = Tracker.readData(old).entries.find((e) => e.id === 40)!;
+  connections.record({ op: 'add', automatic: true, source: 'Assistant' }, 5000, 13, entry);
+  assert.equal(connections.recent()[0].canUndo, true);
+  const store = open();
+  const activity = store.connections.recent()[0];
+  assert.equal(activity.canUndo, true);
+  old.exec("UPDATE sessions SET billing='billable' WHERE id=40");
+  assert.equal(store.connections.recent()[0].canUndo, false);
+  assert.throws(() => store.apply({ kind: 'undoAutomatic', id: activity.id }), /no longer/);
+  assert.equal(store.entry(40)?.billing, 'billable');
 });
 
 test('the calendar preview schema 2 keeps logged meetings while adding named connections', (t) => {
