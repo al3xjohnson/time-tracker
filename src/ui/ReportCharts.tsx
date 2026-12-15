@@ -122,8 +122,9 @@ function TrendPlot({
     notation: 'compact',
     maximumFractionDigits: 1,
   });
+  // The axis and legend already identify currencies such as CHF. Keep point labels short.
   const pointLabel = new Intl.NumberFormat(undefined, {
-    ...currencyOptions,
+    ...(currency && compact.format(0).includes(currency) ? {} : currencyOptions),
     notation: max / unit >= 10000 ? 'compact' : 'standard',
     maximumFractionDigits: max / unit < 10 ? 2 : max / unit >= 10000 ? 1 : 0,
   });

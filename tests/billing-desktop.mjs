@@ -117,7 +117,7 @@ try {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       for (const node of document.querySelectorAll(
-        'main,dialog[open],.billing-report,.report-toolbar,.chart-navigation,.chart-views,.trend,.share-row,.pace-list,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
+        'main,dialog[open],.billing-report,.report-toolbar,.report-export,.export-status,.chart-navigation,.chart-views,.trend-panel,.trend,.project-ranking,.share-row,.pace-list,.pace-detail,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
       )) {
         if (node.scrollWidth > node.clientWidth + 1)
           throw Error(node.className + ' overflow ' + node.scrollWidth + ' > ' + node.clientWidth);
@@ -372,7 +372,7 @@ try {
   await p.locator('.review > summary').click();
   await go('Reopen review');
   await p.locator('.review-line').waitFor();
-  const exportCsv = async (hidden) => {
+  const readCsv = async (hidden) => {
     const file = join(home, hidden ? 'hours.csv' : 'billing.csv');
     await app.evaluate(({ dialog }, file) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
@@ -381,14 +381,17 @@ try {
     await p.getByText(hidden ? 'Hours CSV saved' : 'Billing CSV saved', { exact: true }).waitFor();
     const contents = await readFile(file, 'utf8');
     assert.doesNotMatch(contents, /Private planning/);
-    const lines = parse(contents, { bom: true, columns: true });
+    if (hidden) assert.doesNotMatch(contents, /rate|currency|amount|USD/i);
+    return parse(contents, { bom: true, columns: true });
+  };
+  const exportCsv = async (hidden) => {
+    const lines = await readCsv(hidden);
     assert.equal(lines.length, 4);
     assert.equal(
       lines.reduce((a, r) => a + Number(r['Billable hours']), 0),
       20.5,
     );
-    if (hidden) assert.doesNotMatch(contents, /rate|currency|amount|USD/i);
-    else {
+    if (!hidden) {
       assert.equal(
         lines.reduce((a, r) => a + Number(r['Estimated amount']), 0),
         2000,
@@ -416,7 +419,10 @@ try {
   assert.match(await p.locator('.share-center').innerText(), /20h 30m/);
   assert.equal(await p.getByRole('button', { name: 'Earnings', exact: true }).count(), 0);
   assert.doesNotMatch(await p.locator('main').innerHTML(), /\$|USD|2,000|50\.00/);
+  await p.setViewportSize({ width: 404, height: 610 });
   await exportCsv(true);
+  await snap('hours-export-compact');
+  await p.setViewportSize({ width: 1040, height: 840 });
   await go('Time entries');
   await p.getByLabel('Choose day').fill(weekDay);
   await p.locator('.entry-charge .held').first().waitFor();
@@ -640,10 +646,26 @@ try {
   await snap('monthly-dark');
   await audit('Dark and narrow monthly report');
   await go('Budget pace');
-  await p.getByLabel('Project budget', { exact: true }).selectOption('2');
+  const budgetPicker = p.getByLabel('Project budget', { exact: true });
+  await budgetPicker.selectOption('2');
   assert.match(await p.locator('.pace-caption').innerText(), /Lifetime/);
   await snap('budget-compact');
   await audit('Narrow budget chart');
+
+  // A resize switches the budget control without changing the project or report period.
+  await p.setViewportSize({ width: 1056, height: 754 });
+  assert.ok(await budgetPicker.isHidden());
+  assert.match(await p.locator('.pace-row[aria-pressed=true]').innerText(), /Studio support/);
+  const smallWindow = { width: 680, height: 520 };
+  await p.setViewportSize(smallWindow);
+  await p.locator('main').evaluate((el) => (el.scrollTop = 0));
+  await snap('budget-small-window');
+  assert.ok(await budgetPicker.isVisible());
+  assert.equal(await budgetPicker.inputValue(), '2');
+  assert.match(await p.locator('.pace-caption').innerText(), /Lifetime/);
+  const plot = await p.locator('.pace-plot').boundingBox();
+  assert.ok(plot.y + plot.height <= smallWindow.height, 'Show the budget plot without scrolling');
+
   await go('6-month trend');
   await p.getByRole('region', { name: 'Earnings trend' }).waitFor();
   assert.ok(
@@ -651,6 +673,21 @@ try {
       .getByRole('button', { name: '6-month trend', pressed: true })
       .evaluate((el) => el === document.activeElement),
   );
+  await snap('trend-small-window');
+  const trendBox = () => p.locator('.trend').boundingBox();
+  const rankingBox = () => p.locator('.project-ranking').boundingBox();
+  const trend = await trendBox();
+  assert.ok(trend.y + trend.height <= smallWindow.height, 'Show all six months without scrolling');
+  assert.ok(
+    (await rankingBox()).x >= trend.x + trend.width,
+    'Keep the project comparison alongside the graph',
+  );
+  await p.setViewportSize({ width: 404, height: 610 });
+  await snap('trend-zoomed');
+  const stacked = await trendBox();
+  assert.ok((await rankingBox()).y >= stacked.y + stacked.height, 'Stack the comparison when zoomed in');
+  assert.ok(await p.locator('.billing-line .bar-scale').isHidden());
+  await p.setViewportSize({ width: 640, height: 770 });
   await snap('trend-dark');
   await p.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await p.setViewportSize({ width: 1040, height: 840 });
@@ -670,7 +707,7 @@ try {
       });
     });
   };
-  for (const width of [1056, 680, 404, 1024]) {
+  for (const width of [1056, 900, 901, 680, 404, 1024]) {
     await p.setViewportSize({ width, height: 720 });
     await go('Month');
     const monthControls = await reportControls();
@@ -826,7 +863,9 @@ try {
   await close();
   console.log('Budget quick picks, custom alerts, limit and saved dates passed.');
   // A longer project list shares one set of figures across all graph views.
+  const swiss = 'Consulting and project development — regional account (West)';
   await dispatch(
+    project(swiss, 5, { currency: 'CHF', rate: 31578.66, rounding: rule, budget: null }),
     project('Euro account', 1, {
       currency: 'EUR',
       rate: 85,
@@ -839,6 +878,8 @@ try {
   );
   const projectsByName = new Map((await getState(p)).projects.map((q) => [q.name, q.id]));
   await dispatch(
+    entry(projectsByName.get(swiss), date(offset - 1, 2), 60),
+    entry(projectsByName.get(swiss), base, 60),
     entry(projectsByName.get('Euro account'), base, 60),
     entry(projectsByName.get('Retainer'), base, 91),
     entry(projectsByName.get('Unpriced work'), base, 15),
@@ -848,6 +889,22 @@ try {
   await go('Month');
   if (offset) await p.getByTitle('Previous month').click();
   const chartCode = p.getByRole('combobox', { name: 'Chart currency' });
+  await chartCode.selectOption('CHF');
+  await p.setViewportSize(smallWindow);
+  await snap('multi-currency-compact');
+  const multiCurrencyTrend = await trendBox();
+  assert.ok(multiCurrencyTrend.y + multiCurrencyTrend.height <= smallWindow.height);
+  assert.equal(await chartCode.inputValue(), 'CHF');
+  assert.equal((await report()).totals.earnings.CHF, 3157866);
+  assert.equal((await p.locator('.stat.earnings').innerText()).match(/CHF/g)?.length, 1);
+  assert.match(await selectedMonth.getAttribute('title'), /31,578\.66/);
+  const swissRows = (await readCsv(false)).filter((r) => r.Currency === 'CHF');
+  assert.deepEqual(
+    swissRows.map((r) => r['Estimated amount']),
+    ['31578.66'],
+  );
+  await p.setViewportSize({ width: 1056, height: 754 });
+  assert.equal(await chartCode.inputValue(), 'CHF');
   await chartCode.selectOption('EUR');
   assert.match(await selectedMonth.getAttribute('title'), /85\.00 EUR/);
   assert.equal(await p.locator('.project-ranking .rank-row').count(), 5);
@@ -930,7 +987,10 @@ try {
   await selectedMonth.waitFor();
   assert.equal((await getState(p)).billing.hideAmounts, true);
   const noAmounts = async () =>
-    assert.doesNotMatch(await p.locator('main').innerHTML(), /Estimated|\$|€|USD|EUR|85\.00|2,000/);
+    assert.doesNotMatch(
+      await p.locator('main').innerHTML(),
+      /Estimated|\$|€|USD|EUR|CHF|85\.00|2,000|31,578/,
+    );
   await noAmounts();
   await go('Project mix');
   await noAmounts();

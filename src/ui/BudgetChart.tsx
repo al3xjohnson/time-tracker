@@ -166,18 +166,6 @@ export function BudgetChart({
   const { used, limit } = usage(current, through);
   return (
     <div className="budget-pace">
-      <select
-        className="pace-picker"
-        aria-label="Project budget"
-        value={current.projectId}
-        onChange={(e) => choose(Number(e.target.value))}
-      >
-        {budgets.map((m) => (
-          <option key={m.projectId} value={m.projectId}>
-            {projects.get(m.projectId)!.name} · {usage(m, through).percent.toLocaleString()}%
-          </option>
-        ))}
-      </select>
       <div className="pace-list" role="group" aria-label="Inspect a project budget">
         <div className="spread chart-caption">
           <h2>Hour budgets</h2>
@@ -213,6 +201,18 @@ export function BudgetChart({
       </div>
       <div className="project pace-detail" style={style(p.color)} aria-live="polite">
         <div className="spread chart-caption">
+          <select
+            className="pace-picker"
+            aria-label="Project budget"
+            value={current.projectId}
+            onChange={(e) => choose(Number(e.target.value))}
+          >
+            {budgets.map((m) => (
+              <option key={m.projectId} value={m.projectId}>
+                {projects.get(m.projectId)!.name} · {usage(m, through).percent.toLocaleString()}%
+              </option>
+            ))}
+          </select>
           <h2>{p.name}</h2>
           <small>Completed work</small>
           <strong className={used > limit ? 'beyond' : ''}>

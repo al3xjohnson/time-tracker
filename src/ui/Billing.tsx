@@ -17,7 +17,9 @@ export function moneyValue(amount: number, currency: string, rate = false) {
   }).format(rate ? amount : amount / 10 ** currencyDigits(currency));
 }
 export function money(amount: number, currency: string, rate = false) {
-  return moneyValue(amount, currency, rate) + ' ' + currency;
+  const value = moneyValue(amount, currency, rate);
+  // Some currencies use their ISO code as the narrow symbol.
+  return value.includes(currency) ? value : value + ' ' + currency;
 }
 export function moneyList(amounts: Money) {
   return (

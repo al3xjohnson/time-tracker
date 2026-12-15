@@ -252,6 +252,7 @@ export function ReportExport({ ui }: { ui: UI }) {
   const [status, setStatus] = useState('');
   const busy = status === 'Saving…';
   const hidden = !!ui.state.billing?.hideAmounts;
+  const exportLabel = hidden ? 'Export hours CSV' : 'Export billing CSV';
   async function save() {
     setStatus('Saving…');
     try {
@@ -262,28 +263,32 @@ export function ReportExport({ ui }: { ui: UI }) {
     }
   }
   return (
-    <div className="report-export">
-      <small role="status">{status}</small>
-      {ui.state.billing?.policies.some((p) => p.terms.billable) && (
-        <button
-          className="ghost privacy-control"
-          disabled={busy}
-          title={
-            hidden
-              ? 'Show rates and earnings and include them in CSV exports'
-              : 'Hide rates and earnings and export hours only'
-          }
-          onClick={() => ui.act({ kind: 'hideAmounts', value: !hidden })}
-        >
-          {hidden ? <Eye /> : <EyeOff />}
-          {hidden ? 'Show amounts' : 'Hide amounts'}
+    <>
+      <div className="report-export">
+        {ui.state.billing?.policies.some((p) => p.terms.billable) && (
+          <button
+            className="ghost privacy-control"
+            disabled={busy}
+            title={
+              hidden
+                ? 'Show rates and earnings and include them in CSV exports'
+                : 'Hide rates and earnings and export hours only'
+            }
+            onClick={() => ui.act({ kind: 'hideAmounts', value: !hidden })}
+          >
+            {hidden ? <Eye /> : <EyeOff />}
+            {hidden ? 'Show amounts' : 'Hide amounts'}
+          </button>
+        )}
+        <button className="outline" title={exportLabel} disabled={busy} onClick={save}>
+          <Download />
+          {exportLabel}
         </button>
-      )}
-      <button className="outline" disabled={busy} onClick={save}>
-        <Download />
-        {hidden ? 'Export hours CSV' : 'Export billing CSV'}
-      </button>
-    </div>
+      </div>
+      <small className="export-status" role="status">
+        {status}
+      </small>
+    </>
   );
 }
 
