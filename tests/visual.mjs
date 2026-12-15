@@ -1,7 +1,14 @@
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mkdir, copyFile, writeFile } from 'node:fs/promises';
-import { launchElectron, backgroundTests, tempHome, clean, click } from './desktop-fixture.mjs';
+import {
+  captureFailure,
+  launchElectron,
+  backgroundTests,
+  tempHome,
+  clean,
+  click,
+} from './desktop-fixture.mjs';
 import assert from 'node:assert/strict';
 const update = process.argv.includes('--update');
 const hosted = process.argv.includes('--macos-15-runner');
@@ -180,6 +187,9 @@ try {
   assert.equal(await page.locator('button.action.stop').count(), 0);
   console.log('Rapid clicks across committed revisions passed with the first reply still pending.');
   console.log(update ? 'Generated eight fixtures for review.' : 'Eight renderer comparisons passed.');
+} catch (error) {
+  await captureFailure('visual', app, error);
+  throw error;
 } finally {
   await clean(home, app);
 }

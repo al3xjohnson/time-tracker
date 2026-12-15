@@ -1,8 +1,5 @@
 // Exercise the built app and real preload with controlled native dialogs.
 import { checkHistoricalEdits, checkUnavailableServices } from './desktop-renderer.mjs';
-import electronPath from 'electron';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, realpath, utimes, writeFile } from 'node:fs/promises';
@@ -10,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import {
   launchElectron,
-  desktopArgs,
+  runElectron,
   tempHome,
   clean,
   click,
@@ -396,10 +393,7 @@ async function checkAbandonedRecovery(file, profile) {
       RECOVERY_DECISION: '0',
     };
     delete env.ELECTRON_RUN_AS_NODE;
-    await promisify(execFile)(electronPath, desktopArgs([resolve('tests/desktop-host.cjs')]), {
-      env,
-      timeout: 15000,
-    });
+    await runElectron([resolve('tests/desktop-host.cjs')], env);
     assert.deepEqual(await readFile(path), before);
     assert.ok(!(await readdir(home)).some((name) => name.startsWith('Recovery-')));
     const prompts = JSON.parse(await readFile(join(home, 'prompts.json'), 'utf8'));

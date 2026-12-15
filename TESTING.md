@@ -6,7 +6,22 @@ On a Mac, local tests of a development build run in the background by default. E
 
 To watch a run for debugging, use `CLOCKSTITCH_TEST_HEADED=1 npm run desktop:test`. The same setting works with `npm run test:all`, `npm run test:coverage:app` and individual test scripts. CI, tests of packaged executables and Windows runs keep their usual window behavior.
 
-[Local checks](#what-the-checks-cover) · [Performance limits](#measuring-responsiveness) · [Release test results](#release-test-results) · [Visual changes](#visual-changes) · [Direct upgrades](#direct-upgrades) · [CI and native installation](#ci-and-native-installation)
+[Verify one feature](#verify-one-feature) · [Local checks](#what-the-checks-cover) · [Performance limits](#measuring-responsiveness) · [Release test results](#release-test-results) · [Visual changes](#visual-changes) · [Direct upgrades](#direct-upgrades) · [CI and native installation](#ci-and-native-installation)
+
+## Verify one feature
+
+After the development setup, run one command from the repository root. Each command builds the app, runs the relevant Node suites and exercises the real desktop UI with an isolated profile. A graphical session is required.
+
+| Command | Desktop checks |
+| --- | --- |
+| `npm run verify -- timers` | Choose how to handle overlapping timers, run both and stop both. |
+| `npm run verify -- backups` | Create a manual backup, change projects, restore the saved state and undo with the safety copy. |
+| `npm run verify -- assistants` | Confirm a change in assistant permissions and revoke access. No live account is used. |
+| `npm run verify -- updates` | Reject an expired offer and accept a fresh one in a temporary app copy. Both are signed locally with a test key and use inert installer bytes. |
+
+Open the printed `index.html` path under `.cache/verify/`. Each run gets a new directory with a JSON report, step timings, test counts, logs and screenshots. Failures return a nonzero status. A failed build blocks the UI check so it cannot exercise stale output. If a test fails, the UI check still runs after a successful build. A desktop failure saves the error and captures available windows before cleanup. Check logs and images for local paths before sharing.
+
+These commands complement `npm run test:all` and the native installer checks in CI. They do not install an update, access a personal profile or verify public downloads.
 
 ## What the checks cover
 
@@ -24,7 +39,7 @@ Run `npm run build` before running the visual, crash or performance checks indiv
 
 [Billing desktop tests](tests/billing-desktop.mjs) are part of `npm run desktop:test`, `npm run test:all` and application coverage. After a build, run `node tests/billing-desktop.mjs` for just these flows. A disposable profile exercises duration corrections, rounding previews, budget warnings in both windows, monthly estimates, chart navigation, project shares, budget progress, currency selection, table sorting, review decisions, CSV reconciliation and hidden financial amounts. The test resizes an open report to check navigation alignment, graph visibility, budget selection and zoomed layouts. It captures screenshots in `.cache/billing/` and checks layout and accessibility. On macOS the default background run also checks that both windows are transparent and cannot take focus. Electron still needs a graphical session.
 
-Coverage gates require 95% lines, 85% branches and 95% functions across the core modules loaded by the Node tests. Coverage is source-mapped. The Node suite covers the standalone TypeScript modules under `src/`. It runs `backup-worker.ts` in a worker thread against a temporary SQLite database and launches `connector.ts` as both a desktop helper and an MCP server. The connector tests use a temporary local socket or Windows named pipe. The Node percentages exclude the Electron entry point compiled by the platform fixture, the isolated preload and the renderer. Use the application report for those modules.
+Coverage gates require 95% lines, 85% branches and 95% functions across the core modules loaded by the Node tests. Coverage is source-mapped. The Node suite covers the standalone TypeScript modules under `src/`. It runs `backup-worker.ts` in a worker thread against a temporary SQLite database and launches `connector.ts` as both a desktop helper and an MCP server. The connector tests use a temporary local socket or Windows named pipe. The integration test launches six desktop helper processes and one MCP server, pairing independent commands within its 20-second limit. On failure it reports the active phase before cleanup. The Node percentages exclude the Electron entry point compiled by the platform fixture, the isolated preload and the renderer. Use the application report for those modules.
 
 The [timer model test](tests/timer-model.test.ts) checks 13 commands against all eight combinations of running and stopped timers across three projects. Each case starts with completed entries and a gap. An independent minute-by-minute model checks entry counts, time per project and elapsed time, counting overlapping minutes only once for elapsed time. Run it alone with `node --import tsx --test tests/timer-model.test.ts`.
 
@@ -38,7 +53,7 @@ The application report includes child processes, the backup worker, Electron mai
 
 The [desktop audit](tests/desktop-audit.mjs) runs axe on the main views and mini timer. It selects WCAG 2.0 and 2.1 A and AA rules, WCAG 2.2 AA rules and best practices. It checks keyboard focus during note entry, backup navigation and deletion recovery, date and month field sizing, parallel timer and calendar labels, and project colors and switches under forced colors. In the mini timer, the audit checks that cancelling Stop all returns focus to the button and confirming it moves focus to the visible timer status. The deletion check uses 12 entries and advances the renderer clock by 15 seconds before restoring an entry with the keyboard. It also checks that consecutive deletes update the live region and Undo restores only the latest entry.
 
-When the desktop audit, recovery scenarios or delayed renderer tests fail, look in `.cache/test-failures/` for the error log and available window screenshots. The audit also saves the first view with axe violations before continuing to the remaining views. The Mac visual job keeps these files in the `desktop-test-failures` artifact for five days.
+When the desktop audit, recovery scenarios, visual comparisons or delayed renderer tests fail, look in `.cache/test-failures/` for the error log and available window screenshots. The audit also saves the first view with axe violations before continuing to the remaining views. Visual jobs keep these files for five days in `desktop-test-failures` on Mac and `desktop-test-failures-windows` on Windows. See [desktop test requirements](CONTRIBUTING.md#desktop-tests) for new suites.
 
 The audit uses a temporary copy of the application with an ephemeral Ed25519 public key, mock responses and intercepted OS callbacks. It pauses a download to verify that Settings shows progress and timers remain interactive. It checks the restart banner, keyboard activation, duplicate requests, failed installation, expiry and sender rejection without launching an installer, changing login settings or connecting to a real bot. The visual test also checks timeline label separation at 404, 680, 900 and 1,024 pixels. Review keyboard and screen reader behavior on the target OS separately.
 
@@ -121,6 +136,8 @@ Add new schema changes at the end of `src/migrations.ts`. Keep each step synchro
 ## Security checks
 
 After `npm ci --ignore-scripts --include=dev`, run `npm audit signatures --include=dev` to check registry signatures and available provenance attestations. CI checks each runner's installation before using the packages. Keep development dependencies in scope because the desktop build bundles packages from that group.
+
+The visual jobs request JSON so an attestation failure includes npm’s reason. Check the error code, package, version and integrity against the lockfile and a fresh install on the same Node and npm versions. Missing signatures or invalid attestations still fail the job. Keep the original failure log when comparing results.
 
 On Linux x64 or Apple silicon, run the [pinned scanners](scripts/security-scan.sh) from the repository root. The script checks each download against its SHA-256 digest before running it. When updating a scanner, review its release and refresh both platform hashes.
 

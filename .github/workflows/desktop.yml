@@ -118,7 +118,8 @@ jobs:
         run: node scripts/stage-release.mjs
       - run: npm ci --ignore-scripts --include=dev
       - name: Verify npm signatures
-        run: npm audit signatures --include=dev
+        # Keep the reason for a rejected attestation in the visual job log.
+        run: npm audit signatures --include=dev --json
       - name: Resolve Electron version
         id: electron
         shell: bash
@@ -146,9 +147,9 @@ jobs:
       - if: runner.os == 'Windows'
         run: npm run test:visual
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: failure() && runner.os == 'macOS'
+        if: failure()
         with:
-          name: desktop-test-failures
+          name: ${{ runner.os == 'macOS' && 'desktop-test-failures' || 'desktop-test-failures-windows' }}
           path: |
             .cache/test-failures/*.log
             .cache/test-failures/*.png

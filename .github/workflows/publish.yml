@@ -106,3 +106,12 @@ jobs:
           CLOCKSTITCH_UPDATE_PRIVATE_KEY: ${{ secrets.CLOCKSTITCH_UPDATE_PRIVATE_KEY }}
           CLOCKSTITCH_PUBLISH_PASSPHRASE: ${{ secrets.CLOCKSTITCH_PUBLISH_PASSPHRASE }}
         run: node scripts/publish-update.mjs "$GITHUB_RUN_ID" --publish
+
+  public-downloads:
+    needs: [plan, publish]
+    if: inputs.operation == 'Publish'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/public-downloads.yml
+    with:
+      tag: v${{ needs.plan.outputs.version }}
