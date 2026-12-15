@@ -10,7 +10,13 @@ const query = { period: 'month', day: new Date(2026, 10, 1).getTime() };
 test('report IPC checks revisions, input and cancellation before showing an export destination', async (t) => {
   const { calls, invoke, act, dialog } = await desktop(t);
   assert.equal(invoke('budgets'), undefined);
-  act(create);
+  act({
+    ...create,
+    billing: {
+      effective: '2020-01-01',
+      terms: { billable: true, rate: null, currency: 'USD', rounding: exact, budget: null },
+    },
+  });
   assert.throws(() => invoke('edit-bounds', 1, 1, 0, 10, 0), /changed/);
   for (const args of [
     [1, 1, 80, 10],
@@ -53,9 +59,14 @@ test('report IPC checks revisions, input and cancellation before showing an expo
   assert.deepEqual(await invoke('billing-csv', query, 3), {});
   act({ kind: 'hideAmounts', value: true });
   assert.deepEqual(await invoke('billing-csv', query, 4), {});
+  assert.equal(jobs[0].trackingOnly, false);
   assert.equal(jobs[0].hidden, false);
   assert.equal(jobs[1].hidden, true);
   assert.match(jobs[1].file, /hours-month-2026-11-01/);
+  await assert.rejects(invoke('billing-csv', { ...query, trackingOnly: 'yes' }, 4));
+  assert.deepEqual(await invoke('billing-csv', { ...query, trackingOnly: true }, 4), {});
+  assert.equal(jobs[2].trackingOnly, true);
+  assert.match(jobs[2].file, /time-month-2026-11-01/);
   calls.worker.reply = () => ({ error: 'Drive unavailable.' });
   assert.equal((await invoke('billing-csv', query, 4)).error, 'Drive unavailable.');
   dialog.showSaveDialog = async () => {
@@ -65,6 +76,23 @@ test('report IPC checks revisions, input and cancellation before showing an expo
   await calls.service.restoreWith(async () =>
     assert.throws(() => calls.service.claimBudgetAlerts(['test']), /Restore/),
   );
+});
+
+test('the export dialog offers only tracked time when no billable project is active', async (t) => {
+  const { calls, invoke, act, dialog } = await desktop(t);
+  act(create);
+  const jobs = [];
+  calls.worker.reply = (job) => {
+    jobs.push(job);
+    return {};
+  };
+  dialog.showSaveDialog = async (_win, opts) => {
+    assert.equal(opts.title, 'Export tracked time');
+    assert.match(opts.defaultPath, /time-month-2026-11-01/);
+    return { filePath: opts.defaultPath };
+  };
+  assert.deepEqual(await invoke('billing-csv', { ...query, trackingOnly: false }, 1), {});
+  assert.equal(jobs.find((job) => job.kind === 'billing-csv').trackingOnly, true);
 });
 
 test('desktop budget delivery is opt-in, masks rates and cannot stop a replacement timer', async (t) => {

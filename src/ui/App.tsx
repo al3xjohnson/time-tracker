@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { monthStart, type Period } from '../billing';
+import { hasBillableProject, monthStart, type Period } from '../billing';
 import { createRoot } from 'react-dom/client';
 import { CircleArrowUp, RotateCw, TriangleAlert } from 'lucide-react';
 import {
@@ -193,6 +193,10 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       page === 'projects');
   const now = useClock(state, visibleClock, page === 'reports' && weekly),
     today = dayStart(now);
+  const billingEnabled = useMemo(
+    () => hasBillableProject(state, today),
+    [state.projects, state.billing, today],
+  );
   const date = past ?? today;
   const week = weekStart(date, sundayStart);
   const since = state.since ?? -Infinity;
@@ -426,6 +430,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     act({ kind: live(state, p) ? 'stop' : 'start', id: p.id });
   }
   const ui: UI = {
+    billingEnabled,
     budgets,
     theme,
     setTheme: async (next) => {

@@ -57,6 +57,15 @@ test('billing worker reads historical terms and enforces export privacy at write
   assert.deepEqual(await client.run(job), {});
   assert.match(readFileSync(file, 'utf8'), /135.50/);
   assert.match((await client.run({ ...job, file: db })).error!, /Could not save the billing CSV/);
+  // The save dialog opened in tracking-only mode. A newly effective policy
+  // must not add any financial information, even when the new rate is visible.
+  const timeJob = { ...job, trackingOnly: true };
+  assert.deepEqual(await client.run(timeJob), {});
+  assert.equal(
+    readFileSync(file, 'utf8').trim(),
+    '"Project","Local date","Tracked hours"\r\n"Client","2021-12-15",2',
+  );
+  assert.match((await client.run({ ...timeJob, file: db })).error!, /Could not save the time CSV/);
   store.commit({ kind: 'hideAmounts', value: true });
   assert.deepEqual(await client.run(job), {});
   assert.doesNotMatch(readFileSync(file, 'utf8'), /Private note|135|USD|rate|amount/i);

@@ -45,8 +45,8 @@ import { LocalBridge } from './bridge';
 import { BackupClient } from './backup-client';
 import { BudgetMonitor } from './budget-monitor';
 import type { AlertDelivery } from './budget';
-import { billingQuerySchema } from './billing-model';
-import { dateKey } from './billing';
+import { billingQuerySchema, reportExportSchema } from './billing-model';
+import { dateKey, hasBillableProject } from './billing';
 import { InstallError, ManualInstallError, Updates, releases } from './updates';
 import { macUpdate, windowsUpdate } from './install-update';
 import { publicKeys } from './update-key.json';
@@ -914,15 +914,21 @@ function boot() {
     const state = service.snapshot();
     if (transferring || quitting || state.pending) return { error: 'Finish the current request first.' };
     if (state.revision !== revision) return { error: 'The report changed. Try again.' };
-    const query = billingQuerySchema.parse(request);
+    const { trackingOnly: requestedTime, ...query } = reportExportSchema.parse(request);
+    // Never expand the export chosen in the window if a policy changes at midnight.
+    const trackingOnly = requestedTime || !hasBillableProject(state, Date.now());
     const hidden = !!state.billing?.hideAmounts;
     transferring = true;
     try {
       const result = await dialog.showSaveDialog(main, {
-        title: hidden ? 'Export billing hours only' : 'Export billing hours, rates and amounts',
+        title: trackingOnly
+          ? 'Export tracked time'
+          : hidden
+            ? 'Export billing hours only'
+            : 'Export billing hours, rates and amounts',
         defaultPath:
           'Clockstitch-' +
-          (hidden ? 'hours-' : 'billing-') +
+          (trackingOnly ? 'time-' : hidden ? 'hours-' : 'billing-') +
           query.period +
           '-' +
           dateKey(query.day) +
@@ -932,7 +938,13 @@ function boot() {
       if (result.canceled || !result.filePath || quitting) return { canceled: true };
       if (service.snapshot().revision !== revision)
         return { error: 'The report changed. Review it and try again.' };
-      const reply = await backups.run({ kind: 'billing-csv', query, file: result.filePath, hidden });
+      const reply = await backups.run({
+        kind: 'billing-csv',
+        query,
+        file: result.filePath,
+        hidden,
+        trackingOnly,
+      });
       return reply.error ? { error: reply.error } : {};
     } catch {
       return { error: 'Could not export this report. Try another folder.' };

@@ -64,7 +64,9 @@ Choose **Day**, **Week** or **Month**. In **Week** and **Month**, switch between
 
 ### Set a project rate or hour budget
 
-In **Projects**, choose a project’s **Billing** cell to set an hourly rate and rounding rule. Select its **Hour budget** cell to set an allowance and alerts. Each project can use different rules. Tracking stays exact, even when five minutes rounds up to half an hour or down to zero.
+If no active project is billable today, Clockstitch shows tracked time only. Use **Projects → Set budget** for hour limits and alerts. **Export time CSV** in Reports gives you tracked hours by project and date.
+
+To start billing, select a project’s name in **Projects**, open **Billing** and turn on **Billable project**. Save to show billing across the app from the effective date. Each project can have its own rate and rounding rule. Tracking stays exact, even when five minutes rounds up to half an hour or down to zero.
 
 Use **Reports → Month** to compare estimated earnings, see a month-end projection and review extra hours. For screen sharing, turn on **Settings → Billing → Hide financial amounts**. The [billing guide](docs/guide.md#project-billing-and-hour-budgets) explains effective dates, caps, privacy and exports.
 

@@ -86,7 +86,8 @@ function Segment({
   );
 }
 export function Projects({ ui }: { ui: UI }) {
-  const { state, now, open, act } = ui;
+  const { state, now, open, act, billingEnabled } = ui;
+  const columns = 'project-columns' + (billingEnabled ? '' : ' tracking-only');
   const [archived, setArchived] = useState(() => !!state.projects.length && !ordered(state.projects).length);
   const projects = archived ? state.projects.filter((p) => p.archived) : ordered(state.projects);
   const data = summary(state.entries, dayStart(now), now, now);
@@ -101,15 +102,15 @@ export function Projects({ ui }: { ui: UI }) {
           {projects.length} {projects.length === 1 ? 'project' : 'projects'}
         </small>
       </div>
-      <div className="groupname project-columns">
+      <div className={'groupname ' + columns}>
         <span>Project</span>
-        <span>Billing</span>
+        {billingEnabled && <span className="billing-heading">Billing</span>}
         <span>Hour budget</span>
       </div>
       {projects.map((p) => {
         const edit = () => open({ kind: 'project', project: p });
         return (
-          <div className="project entry project-columns" key={p.id} style={style(p.color)}>
+          <div className={'project entry ' + columns} key={p.id} style={style(p.color)}>
             <div className="project-identity">
               <Name p={p} onClick={edit} />
               <small>
@@ -118,7 +119,7 @@ export function Projects({ ui }: { ui: UI }) {
                   : duration(data.totals.get(p.id) ?? 0, state.settings.seconds) + ' today'}
               </small>
             </div>
-            <ProjectRate p={p} ui={ui} />
+            {billingEnabled && <ProjectRate p={p} ui={ui} />}
             <ProjectBudget p={p} ui={ui} />
             <div className="row project-actions">
               {!archived && (
@@ -227,7 +228,7 @@ export function History({ ui }: { ui: UI }) {
     until = addDays(date, 1);
   const es = state.entries.filter((e) => e.start < until && (e.end ?? now) > date);
   const total = summary(es, date, until, now);
-  const billing = !!state.billing?.policies.some((p) => p.terms.billable);
+  const billing = ui.billingEnabled;
   const ledgerClass = billing ? ' ledger-row' : '';
   const { report, failed, retry } = useReport(ui, 'day', billing);
   const [expanded, setExpanded] = useState<string>();
@@ -335,7 +336,7 @@ export function Day({ ui }: { ui: UI }) {
     hour = 3600000;
   const es = state.entries.filter((e) => e.start < until && (e.end ?? now) > date);
   const data = summary(es, date, until, now);
-  const { report } = useReport(ui, 'day', !!state.billing?.policies.some((p) => p.terms.billable));
+  const { report } = useReport(ui, 'day', ui.billingEnabled);
   const projects = [
     ...ordered(state.projects),
     ...state.projects.filter((p) => p.archived && data.totals.has(p.id)),
@@ -512,7 +513,7 @@ export function Reports({ ui }: { ui: UI }) {
   }
   const week = ui.period === 'week';
   const monthly = ui.period === 'month';
-  const billing = !!ui.state.billing?.policies.length;
+  const hasBudgets = ui.state.billing?.policies.some((p) => p.terms.budget?.basis === 'tracked');
   const { now, state, date } = ui,
     from = week ? weekStart(date, state.settings.sundayStart) : date,
     until = addDays(from, week ? 7 : 1);
@@ -536,17 +537,17 @@ export function Reports({ ui }: { ui: UI }) {
     </div>
   );
   const picker = monthly ? <MonthPicker ui={ui} /> : <Picker ui={ui} weekly={week} />;
-  const showBilling = monthly || billing;
+  const detailed = monthly || ui.billingEnabled || hasBudgets;
   return (
     <>
       <div className="report-toolbar">
         <h1 tabIndex={-1}>{pages.reports[0]}</h1>
         {picker}
         {periods}
-        <ReportExport key={ui.period + ':' + date} ui={ui} />
+        <ReportExport key={ui.period + ':' + date + ':' + ui.billingEnabled} ui={ui} />
       </div>
       <HistoryStatus ui={ui} />
-      {showBilling ? (
+      {detailed ? (
         <BillingReportView ui={ui} openDay={openDay} charts={charts} />
       ) : (
         ui.historyStatus !== 'loading' &&
@@ -699,7 +700,7 @@ export function Settings({ ui }: { ui: UI }) {
     <>
       <Heading title={pages.settings[0]} />
       <div className="preferences">
-        <SettingsNavigation />
+        <SettingsNavigation billingEnabled={ui.billingEnabled} />
         <div className="settings-groups">
           <section aria-labelledby="general">
             <h2 tabIndex={-1} id="general">
@@ -800,20 +801,22 @@ export function Settings({ ui }: { ui: UI }) {
             )}
             <div role="alert">{loginError}</div>
           </section>
-          <section aria-labelledby="billing">
-            <h2 tabIndex={-1} id="billing">
-              Billing
-            </h2>
-            <BillingSettings ui={ui} />
-            <Setting
-              label="Project rules"
-              sub="Set hourly rates, rounding and hour budgets for each project."
-            >
-              <button className="outline" onClick={() => ui.go('projects')}>
-                Manage projects <ChevronRight />
-              </button>
-            </Setting>
-          </section>
+          {ui.billingEnabled && (
+            <section aria-labelledby="billing">
+              <h2 tabIndex={-1} id="billing">
+                Billing
+              </h2>
+              <BillingSettings ui={ui} />
+              <Setting
+                label="Project rules"
+                sub="Set hourly rates, rounding and hour budgets for each project."
+              >
+                <button className="outline" onClick={() => ui.go('projects')}>
+                  Manage projects <ChevronRight />
+                </button>
+              </Setting>
+            </section>
+          )}
           <section aria-labelledby="tracking">
             <h2 tabIndex={-1} id="tracking">
               Time tracking
@@ -935,7 +938,7 @@ const preferenceLinks = [
   ['connections', 'Connections', Plug],
 ] as const;
 
-function SettingsNavigation() {
+function SettingsNavigation({ billingEnabled }: { billingEnabled: boolean }) {
   const nav = useRef<HTMLElement>(null);
   const [active, setActive] = useState<string>('general');
   useLayoutEffect(() => {
@@ -958,25 +961,27 @@ function SettingsNavigation() {
       root.removeEventListener('scroll', markSection);
       window.removeEventListener('resize', markSection);
     };
-  }, []);
+  }, [billingEnabled]);
   return (
     <nav ref={nav} className="settings-navigation" aria-label="Settings sections">
-      {preferenceLinks.map(([id, title, Icon]) => (
-        <button
-          type="button"
-          key={id}
-          aria-current={active === id ? 'location' : undefined}
-          onClick={() => {
-            const target = document.getElementById(id)!;
-            target.focus({ preventScroll: true });
-            target.scrollIntoView({ block: 'start' });
-            setActive(id);
-          }}
-        >
-          <Icon />
-          {title}
-        </button>
-      ))}
+      {preferenceLinks
+        .filter(([id]) => billingEnabled || id !== 'billing')
+        .map(([id, title, Icon]) => (
+          <button
+            type="button"
+            key={id}
+            aria-current={active === id ? 'location' : undefined}
+            onClick={() => {
+              const target = document.getElementById(id)!;
+              target.focus({ preventScroll: true });
+              target.scrollIntoView({ block: 'start' });
+              setActive(id);
+            }}
+          >
+            <Icon />
+            {title}
+          </button>
+        ))}
     </nav>
   );
 }

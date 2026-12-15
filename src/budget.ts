@@ -1,4 +1,4 @@
-import { hour, dateKey, policyAt, rounded, budgetPeriod } from './billing';
+import { hour, dateKey, policyAt, rounded, budgetPeriod, hasBillableProject } from './billing';
 import type { BillingChange, Rounding } from './billing-model';
 import { type Meter, ledger } from './ledger';
 import { addDays, dayStart } from './model';
@@ -32,6 +32,7 @@ export function loadMeters(store: Pick<Tracker, 'current' | 'entriesBetween'>, n
   const meters: LiveMeter[] = [];
   const active = new Set<number>();
   const overnight = new Set<number>();
+  const billingEnabled = hasBillableProject(data, day);
   const running = new Map(data.entries.filter((e) => e.end === null).map((e) => [e.projectId, e]));
   let first = day;
   for (const p of data.projects) {
@@ -39,7 +40,7 @@ export function loadMeters(store: Pick<Tracker, 'current' | 'entriesBetween'>, n
     // Entry rounding keeps charging the start date even after a reset.
     // Show its own meter alongside the fresh period until the timer stops.
     const entry = running.get(p.id);
-    if (entry && entry.start < day) {
+    if (billingEnabled && entry && entry.start < day) {
       const origin = policyAt(data.billing, p.id, dateKey(entry.start));
       if (origin.rounding.scope === 'entry' && origin.budget?.basis === 'billable') {
         const previous = budgetPeriod(origin.budget, entry.start, data.settings.sundayStart);

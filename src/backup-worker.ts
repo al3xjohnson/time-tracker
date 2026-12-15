@@ -7,7 +7,7 @@ import type { Data } from './model';
 import type { BackupJob, Request, WorkerReply } from './backup-client';
 import { loadPeriod, report } from './billing-report';
 import { loadMeters } from './budget';
-import { billingCsv } from './billing-csv';
+import { reportCsv } from './billing-csv';
 
 const dir: string = workerData;
 const store = new Tracker(databasePath(dir));
@@ -34,7 +34,7 @@ function execute(job: BackupJob): WorkerReply {
       return { report: report(loadPeriod(store, job.query), job.query, Date.now()) };
     case 'billing-csv': {
       const data = loadPeriod(store, job.query);
-      transfers.writeCsv(job.file, billingCsv(data, job.query, Date.now(), job.hidden));
+      transfers.writeCsv(job.file, reportCsv(data, job.query, Date.now(), job.hidden, job.trackingOnly));
       return {};
     }
     case 'csv-write':
@@ -85,9 +85,14 @@ port.on('message', ({ id, job }: Request) => {
   } catch (error) {
     reply =
       job.kind === 'billing-report' || job.kind === 'meters'
-        ? { error: 'Could not calculate billing. Try again.' }
+        ? { error: 'Could not calculate this report. Try again.' }
         : job.kind === 'billing-csv'
-          ? { error: 'Could not save the billing CSV. Check the file name and folder permissions.' }
+          ? {
+              error:
+                'Could not save the ' +
+                (job.trackingOnly ? 'time' : 'billing') +
+                ' CSV. Check the file name and folder permissions.',
+            }
           : backups.failure(error);
   }
   if (job.kind === 'close') store.close();

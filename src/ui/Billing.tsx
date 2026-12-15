@@ -225,7 +225,8 @@ export function ProjectBudget({ p, ui }: { p: Project; ui: UI }) {
   const meters = ui.budgets?.meters.filter((x) => x.projectId === p.id) ?? [];
   const manage = ui.page === 'projects';
   if (!meters.length && !manage) return null;
-  const budget = policyAt(ui.state.billing, p.id, dateKey(ui.now)).budget;
+  const configured = policyAt(ui.state.billing, p.id, dateKey(ui.now)).budget;
+  const budget = !ui.billingEnabled && configured?.basis === 'billable' ? null : configured;
   return (
     <button
       className="edit-terms project-budget"
@@ -444,7 +445,7 @@ export function BillableField({
 }) {
   const { billable, rounding, budget } = policyAt(ui.state.billing, project, dateKey(range?.start ?? day));
   const manual = draft !== null;
-  if (!billable && !manual) return null;
+  if (!ui.billingEnabled || (!billable && !manual)) return null;
   const daily = rounding.mode !== 'off' && rounding.scope === 'day';
   const amount = range && (manual ? Number(draft) * minute : rounded(range.end - range.start, rounding));
   const invalid = invalidMinutes(draft);

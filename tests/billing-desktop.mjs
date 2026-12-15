@@ -142,42 +142,8 @@ try {
   await p.setViewportSize({ width: 1040, height: 840 });
   await p.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await go('Settings');
-  await go('Billing');
-  await p.getByRole('heading', { name: 'Billing', exact: true }).evaluate((el) => {
-    if (
-      document.activeElement !== el ||
-      el.getBoundingClientRect().top < el.closest('main').getBoundingClientRect().top
-    )
-      throw Error('The settings link should reveal and focus Billing');
-  });
-  await go('Edit default rounding');
-  await dialog.getByLabel('Effective from').fill(effective);
-  const rounding = dialog.getByRole('combobox', { name: 'Rounding', exact: true });
-  await p.emulateMedia({ forcedColors: 'active' });
-  try {
-    assert.ok(
-      await rounding.evaluate((el) => {
-        const style = getComputedStyle(el);
-        return style.appearance !== 'none' && style.backgroundImage === 'none';
-      }),
-      'Use the system dropdown arrow in forced colors',
-    );
-  } finally {
-    await p.emulateMedia({ forcedColors: 'none' });
-  }
-  await rounding.selectOption('up');
-  const increment = dialog.getByRole('combobox', { name: 'Increment', exact: true });
-  await increment.selectOption('custom');
-  await dialog.getByLabel('Custom minutes').fill('0');
-  assert.ok(await dialog.getByRole('button', { name: 'Save rounding' }).isDisabled());
-  await increment.selectOption('30');
-  await dialog.getByLabel('Round each').selectOption('entry');
-  assert.match(await dialog.innerText(), /Per day\s+30 min/);
-  assert.match(await dialog.innerText(), /Per entry\s+90 min/);
-  await snap('rounding');
-  await go('Save rounding');
-  await close();
-  assert.deepEqual((await getState(p)).billing.defaults, [{ effective, rounding: rule }]);
+  assert.equal(await p.getByRole('button', { name: 'Billing', exact: true }).count(), 0);
+  assert.equal(await p.getByRole('button', { name: 'Export CSV', exact: true }).count(), 1);
   await go('Timers');
   await go('Create your first project');
   await dialog.getByLabel('Project name').fill('Design studio');
@@ -331,6 +297,44 @@ try {
   await go('Create project');
   await close();
   assert.deepEqual((await getState(p)).billing.policies[0], { projectId: 1, effective, terms });
+  await go('Settings');
+  await go('Billing');
+  await p.getByRole('heading', { name: 'Billing', exact: true }).evaluate((el) => {
+    if (
+      document.activeElement !== el ||
+      el.getBoundingClientRect().top < el.closest('main').getBoundingClientRect().top
+    )
+      throw Error('The settings link should reveal and focus Billing');
+  });
+  await go('Edit default rounding');
+  await dialog.getByLabel('Effective from').fill(effective);
+  const rounding = dialog.getByRole('combobox', { name: 'Rounding', exact: true });
+  await p.emulateMedia({ forcedColors: 'active' });
+  try {
+    assert.ok(
+      await rounding.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return style.appearance !== 'none' && style.backgroundImage === 'none';
+      }),
+      'Use the system dropdown arrow in forced colors',
+    );
+  } finally {
+    await p.emulateMedia({ forcedColors: 'none' });
+  }
+  await rounding.selectOption('up');
+  const increment = dialog.getByRole('combobox', { name: 'Increment', exact: true });
+  await increment.selectOption('custom');
+  await dialog.getByLabel('Custom minutes').fill('0');
+  assert.ok(await dialog.getByRole('button', { name: 'Save rounding' }).isDisabled());
+  await increment.selectOption('30');
+  await dialog.getByLabel('Round each').selectOption('entry');
+  assert.match(await dialog.innerText(), /Per day\s+30 min/);
+  assert.match(await dialog.innerText(), /Per entry\s+90 min/);
+  await snap('rounding');
+  await go('Save rounding');
+  await close();
+  assert.deepEqual((await getState(p)).billing.defaults, [{ effective, rounding: rule }]);
+  await go('Timers');
   const calls = [entry(1, base, 1140), ...[1, 2, 3].map((n) => entry(1, base + (1140 + n * 10) * minute, 6))];
   const history = Array.from({ length: 5 }, (_, i) =>
     entry(1, date(offset - 5 + i, 10, 8), [360, 720, 480, 645, 840][i]),

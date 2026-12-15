@@ -80,6 +80,7 @@ type Decide = (row: Charge, decision: 'bill' | 'exclude' | null) => void;
 function Review({ row, ui, decide }: { row: Charge; ui: UI; decide: Decide }) {
   const tracked = row.basis === 'tracked';
   const value =
+    ui.billingEnabled &&
     !ui.state.billing?.hideAmounts &&
     !tracked &&
     row.rate !== null &&
@@ -95,7 +96,7 @@ function Review({ row, ui, decide }: { row: Charge; ui: UI; decide: Decide }) {
         </strong>
         <small>
           {span(row.over)} {row.basis} over{value && ' · ' + value} · {statuses[row.status!]}
-          {tracked && ' · Charges unchanged'}
+          {tracked && ui.billingEnabled && ' · Charges unchanged'}
         </small>
       </div>
       {row.reviewKey && (
@@ -135,6 +136,7 @@ function ProjectLine({
   item,
   maxHours,
   showMoney,
+  showBudget,
   decide,
   openDay,
 }: {
@@ -142,6 +144,7 @@ function ProjectLine({
   item: ReportRow;
   maxHours: number;
   showMoney: boolean;
+  showBudget: boolean;
   decide: Decide;
   openDay: (day: number) => void;
 }) {
@@ -151,15 +154,17 @@ function ProjectLine({
     r.rate === null ? 'Rate not set' : money(r.rate, r.currency, true) + '/hr',
   );
   const pending = item.overages.filter((r) => r.status === 'pending').length;
-  const status = item.rates.length
-    ? hidden
-      ? 'Billable'
-      : rates.join(' · ')
-    : item.running
-      ? 'Running'
-      : item.continued
-        ? 'Billed on start date'
-        : 'Nonbillable';
+  const status = !ui.billingEnabled
+    ? ''
+    : item.rates.length
+      ? hidden
+        ? 'Billable'
+        : rates.join(' · ')
+      : item.running
+        ? 'Running'
+        : item.continued
+          ? 'Billed on start date'
+          : 'Nonbillable';
   return (
     <details
       className={'project billing-project' + (item.overages.length ? ' review' : '')}
@@ -170,30 +175,37 @@ function ProjectLine({
           <Tile p={p} />
           <span className="stack">
             <strong>{p.name}</strong>
-            <small>
-              {status}
-              {p.archived && ' · Archived'}
-            </small>
+            {(status || p.archived) && (
+              <small>{[status, p.archived && 'Archived'].filter(Boolean).join(' · ')}</small>
+            )}
           </span>
         </span>
-        <HourBars row={item} max={maxHours} />
+        <HourBars row={item} max={maxHours} compare={ui.billingEnabled} />
         <span className="amount-cell">
           <small>Tracked</small>
           {ui.period === 'month' ? span(item.tracked) : duration(item.tracked, ui.state.settings.seconds)}
         </span>
-        <span className="amount-cell">
-          <small>Billable</small>
-          {span(item.billable)}
-        </span>
+        {ui.billingEnabled && (
+          <span className="amount-cell">
+            <small>Billable</small>
+            {span(item.billable)}
+          </span>
+        )}
         {!hidden && (
           <span className="amount-cell estimate">
             <small>Estimated</small>
             <Amounts totals={item.earnings} />
           </span>
         )}
-        <span className="balance">
-          {item.meter ? <MeterBar meter={item.meter} name={p.name} now={ui.now} /> : <small>No budget</small>}
-        </span>
+        {showBudget && (
+          <span className="balance">
+            {item.meter ? (
+              <MeterBar meter={item.meter} name={p.name} now={ui.now} />
+            ) : (
+              <small>No budget</small>
+            )}
+          </span>
+        )}
         <span className="line-state">
           {pending ? (
             <span className="needs-review">{pending} pending</span>
@@ -208,7 +220,8 @@ function ProjectLine({
       <div className="project-breakdown">
         <div className="spread">
           <small>
-            {item.count} {item.count === 1 ? 'entry' : 'entries'} · {span(item.eligible)} eligible
+            {item.count} {item.count === 1 ? 'entry' : 'entries'}
+            {ui.billingEnabled && ' · ' + span(item.eligible) + ' eligible'}
             {item.pending > 0 && ' · ' + span(item.pending) + ' pending review'}
             {item.capped > 0 && ' · ' + span(item.capped) + ' beyond cap'}
             {item.excluded > 0 && ' · ' + span(item.excluded) + ' excluded'}
@@ -232,8 +245,8 @@ function ProjectLine({
                   {dateLabel(d.day, true)}
                 </button>
                 <small>
-                  {span(d.tracked + (d.day === dayStart(ui.now) ? extra : 0))} tracked · {span(d.billable)}{' '}
-                  billable
+                  {span(d.tracked + (d.day === dayStart(ui.now) ? extra : 0))} tracked
+                  {ui.billingEnabled && ' · ' + span(d.billable) + ' billable'}
                 </small>
               </div>
             ))}
@@ -248,20 +261,28 @@ export function ReportExport({ ui }: { ui: UI }) {
   const [status, setStatus] = useState('');
   const busy = status === 'Saving…';
   const hidden = !!ui.state.billing?.hideAmounts;
-  const exportLabel = hidden ? 'Export hours CSV' : 'Export billing CSV';
+  const exportLabel = !ui.billingEnabled
+    ? 'Export time CSV'
+    : hidden
+      ? 'Export hours CSV'
+      : 'Export billing CSV';
+  const saved = !ui.billingEnabled ? 'Time CSV saved' : hidden ? 'Hours CSV saved' : 'Billing CSV saved';
   async function save() {
     setStatus('Saving…');
     try {
-      const result = await api.billingCsv({ day: ui.date, period: ui.period }, ui.state.revision);
-      setStatus(result.error ?? (result.canceled ? '' : hidden ? 'Hours CSV saved' : 'Billing CSV saved'));
+      const result = await api.billingCsv(
+        { day: ui.date, period: ui.period, trackingOnly: !ui.billingEnabled },
+        ui.state.revision,
+      );
+      setStatus(result.error ?? (result.canceled ? '' : saved));
     } catch {
-      setStatus('Could not save billing CSV. Try again.');
+      setStatus('Could not save the report CSV. Try again.');
     }
   }
   return (
     <>
       <div className="report-export">
-        {ui.state.billing?.policies.some((p) => p.terms.billable) && (
+        {ui.billingEnabled && (
           <button
             className="ghost privacy-control"
             disabled={busy}
@@ -350,23 +371,32 @@ export function BillingReportView({
   // Only open timers keep advancing between commits. Completed charges stay
   // fixed while the displayed project hours follow the same clock as Timers.
   const extra = summary(ui.state.entries, Math.max(at, from), until, ui.now);
-  const financial = ui.state.billing?.policies.some((x) => x.terms.billable);
+  const financial = ui.billingEnabled;
   const monthly = ui.period === 'month';
   const running = t.running + extra.total;
-  const showMoney = !hidden && !!financial;
-  const hasReviews = t.flagged > 0 || t.pending > 0;
+  const showMoney = !hidden && financial;
+  const hasReviews = t.flagged > 0 || (financial && t.pending > 0);
   const formatTime = (ms: number) => (monthly ? span(ms) : duration(ms, ui.state.settings.seconds));
   const tracked = t.tracked + extra.total;
   const wallTime = elapsed + extra.elapsed;
   const byId = new Map(ui.state.projects.map((p) => [p.id, p]));
   const rows = projects.map((item) => {
     const live = extra.totals.get(item.projectId) ?? 0;
-    return { ...item, project: byId.get(item.projectId)!, tracked: item.tracked + live, extra: live };
+    const row = { ...item, project: byId.get(item.projectId)!, tracked: item.tracked + live, extra: live };
+    if (!financial) {
+      // Previous policies still exist for historical entries. Only expose
+      // tracked budgets and their review actions while billing is inactive.
+      if (row.meter?.budget.basis !== 'tracked') row.meter = undefined;
+      row.overages = row.overages.filter((r) => r.basis === 'tracked');
+      row.pending = row.capped = row.excluded = 0;
+    }
+    return row;
   });
-  const maxHours = rows.reduce((max, r) => Math.max(max, r.tracked, r.billable), 1);
+  const showBudget = financial || rows.some((r) => r.meter || r.overages.length);
+  const maxHours = rows.reduce((max, r) => Math.max(max, r.tracked, financial ? r.billable : 0), 1);
   const codes = showMoney ? Object.keys(t.earnings).sort() : [];
   const currency = sort.currency && codes.includes(sort.currency) ? sort.currency : codes[0];
-  const metric = sort.metric === 'earnings' && !codes.length ? 'tracked' : sort.metric;
+  const metric = !financial || (sort.metric === 'earnings' && !codes.length) ? 'tracked' : sort.metric;
   const sorted = rankProjects(rows, metric, currency, sort.descending);
   const chooseSort = (value: Metric, label: string) => {
     const selected = value === metric;
@@ -410,7 +440,15 @@ export function BillingReportView({
     ui.setDate(month === monthStart(ui.now) ? dayStart(ui.now) : month);
   };
   return (
-    <div className={'billing-report' + (showMoney ? '' : ' hours-only')} ref={container}>
+    <div
+      className={
+        'billing-report' +
+        (showMoney ? '' : ' hours-only') +
+        (financial ? '' : ' tracking-only') +
+        (showBudget ? '' : ' no-budget')
+      }
+      ref={container}
+    >
       <div className="reporthead billing-totals">
         {(!monthly || !showMoney) && (
           <div className="stat">
@@ -422,10 +460,12 @@ export function BillingReportView({
           <small>Tracked hours</small>
           <strong>{formatTime(tracked)}</strong>
         </div>
-        <div className="stat">
-          <small>Billable hours</small>
-          <strong>{span(t.billable)}</strong>
-        </div>
+        {financial && (
+          <div className="stat">
+            <small>Billable hours</small>
+            <strong>{span(t.billable)}</strong>
+          </div>
+        )}
         {showMoney && (
           <div className="stat earnings">
             <small>Estimated earnings</small>
@@ -467,7 +507,7 @@ export function BillingReportView({
       {hasReviews && (
         <div className="spread review-callout">
           <div className="stack">
-            {t.pending > 0 && (
+            {financial && t.pending > 0 && (
               <p className="review-note">
                 <strong>{span(t.pending)} pending review</strong>
                 {!hidden && Object.keys(t.held).length > 0 && ' · ' + moneyList(t.held)} · Excluded from
@@ -475,7 +515,9 @@ export function BillingReportView({
               </p>
             )}
             {t.flagged > 0 && (
-              <p className="review-note">{span(t.flagged)} tracked over budget · Charges unchanged</p>
+              <p className="review-note">
+                {span(t.flagged)} tracked over budget{financial && ' · Charges unchanged'}
+              </p>
             )}
           </div>
           <button className="outline" onClick={reviewNext}>
@@ -484,14 +526,17 @@ export function BillingReportView({
         </div>
       )}
       <div className="report-flags">
-        {running > 0 && <p>{span(running)} still running. Billable hours update when timers stop.</p>}
-        {hidden && <p>Financial amounts are hidden. The CSV includes hours only.</p>}
-        {!financial && <p>To estimate earnings, turn on Billing in a project and set an hourly rate.</p>}
-        {!hidden && t.unpriced > 0 && <p>{span(t.unpriced)} has no rate and is excluded from earnings.</p>}
-        {!hidden && report.missingFutureRate && (
+        {running > 0 && (
+          <p>
+            {span(running)} still running.{financial && ' Billable hours update when timers stop.'}
+          </p>
+        )}
+        {financial && hidden && <p>Financial amounts are hidden. The CSV includes hours only.</p>}
+        {showMoney && t.unpriced > 0 && <p>{span(t.unpriced)} has no rate and is excluded from earnings.</p>}
+        {showMoney && report.missingFutureRate && (
           <p>Some upcoming work has no rate and is excluded from the projection.</p>
         )}
-        {(t.capped > 0 || t.excluded > 0) && (
+        {financial && (t.capped > 0 || t.excluded > 0) && (
           <p>
             <strong>{span(t.eligible)} eligible</strong>
             {t.capped > 0 && ' · ' + span(t.capped) + ' beyond cap'}
@@ -502,9 +547,9 @@ export function BillingReportView({
       <div className="report-actions">
         <div className="row">
           <h2 id="hours-compared" tabIndex={-1}>
-            Hours compared
+            {financial ? 'Hours compared' : 'Tracked time by project'}
           </h2>
-          <HoursKey />
+          {financial && <HoursKey />}
           {metric === 'earnings' && (
             <CurrencyPicker
               codes={codes}
@@ -522,10 +567,12 @@ export function BillingReportView({
               {tracked > wallTime &&
                 ' Overlapping timers add ' + formatTime(tracked - wallTime) + ' to tracked hours.'}
             </p>
-            <p>
-              Billable hours reflect rounding, manual overrides and caps. {span(t.eligible)} is eligible after
-              reviews and exclusions.
-            </p>
+            {financial && (
+              <p>
+                Billable hours reflect rounding, manual overrides and caps. {span(t.eligible)} is eligible
+                after reviews and exclusions.
+              </p>
+            )}
             {showMoney && (
               <p>
                 Estimates include eligible completed work with a rate.
@@ -545,9 +592,9 @@ export function BillingReportView({
             0 <span>{budgetTime(maxHours)}</span>
           </span>
           {chooseSort('tracked', 'Tracked')}
-          {chooseSort('billable', 'Billable')}
+          {financial && chooseSort('billable', 'Billable')}
           {showMoney && (codes.length ? chooseSort('earnings', 'Estimated') : <span>Estimated</span>)}
-          <span>Hour budget</span>
+          {showBudget && <span>Hour budget</span>}
           <span>Details</span>
         </div>
       )}
@@ -558,6 +605,7 @@ export function BillingReportView({
           ui={ui}
           maxHours={maxHours}
           showMoney={showMoney}
+          showBudget={showBudget}
           decide={decide}
           openDay={openDay}
         />

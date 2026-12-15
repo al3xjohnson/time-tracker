@@ -1,12 +1,35 @@
 import { stringify } from 'csv-stringify/sync';
-import { currencyDigits, dateKey, hour, price } from './billing';
-import { reportRows, type BillingQuery } from './billing-report';
+import { currencyDigits, dateKey, hasBillableProject, hour, price } from './billing';
+import { report, reportRows, type BillingQuery } from './billing-report';
 import type { Data } from './model';
 import { safeCell } from './transfers';
 import { billableHoursMs } from './ledger';
 
 const hours = (ms: number) => Number((ms / hour).toFixed(10));
 const decimal = (minor: number, digits: number) => (minor / 10 ** digits).toFixed(digits);
+
+// A time-only report uses the same project-day totals as the on-screen
+// breakdown. Preserve that choice if a policy starts while a save dialog is open.
+export function reportCsv(
+  data: Data,
+  query: BillingQuery,
+  now: number,
+  hidden: boolean,
+  trackingOnly = false,
+) {
+  if (!trackingOnly && hasBillableProject(data, now)) return billingCsv(data, query, now, hidden);
+  const names = new Map(data.projects.map((p) => [p.id, safeCell(p.name)]));
+  const rows = report(data, query, now).projects.flatMap((p) =>
+    p.days
+      .filter((d) => d.tracked > 0)
+      .map((d) => [names.get(p.projectId), dateKey(d.day), hours(d.tracked)]),
+  );
+  return stringify([['Project', 'Local date', 'Tracked hours'], ...rows], {
+    bom: true,
+    record_delimiter: 'windows',
+    quoted_string: true,
+  });
+}
 
 // Intentionally separate from the round-trip transfer format. Use exactly
 // the rows that Reports adds up, and never export notes or review keys.

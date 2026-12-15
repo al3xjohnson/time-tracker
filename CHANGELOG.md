@@ -4,6 +4,7 @@
 
 ### Added
 
+- See tracked hours, budgets and time exports without billing controls when no active project is billable. Enable billing in a project to reveal rates, earnings and billing exports.
 - Choose a rate, currency and rounding rule for each billable project. Set effective dates, preview billable time and override individual charges without changing your time entries.
 - Set an hour budget, see remaining time while a timer runs and choose whether to warn, flag extra hours for review or cap billable hours.
 - Switch between bars and lines in Week and Month. Each remembers its own graph style. Compare tracked and billable hours, explore earnings by project or select a day or month for details.

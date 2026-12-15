@@ -475,23 +475,24 @@ function BudgetFields({
         </small>
       )}
       <div className="billing-pair budget-options">
-        <label>
-          Count toward limit
-          <select
-            disabled={!billable}
-            value={value.basis}
-            onChange={(e) => {
-              const basis = e.target.value as Budget['basis'];
-              update({
-                basis,
-                overage: basis === 'tracked' && value.overage === 'cap' ? 'review' : value.overage,
-              });
-            }}
-          >
-            <option value="tracked">Tracked hours</option>
-            {billable && <option value="billable">Billable hours</option>}
-          </select>
-        </label>
+        {billable && (
+          <label>
+            Count toward limit
+            <select
+              value={value.basis}
+              onChange={(e) => {
+                const basis = e.target.value as Budget['basis'];
+                update({
+                  basis,
+                  overage: basis === 'tracked' && value.overage === 'cap' ? 'review' : value.overage,
+                });
+              }}
+            >
+              <option value="tracked">Tracked hours</option>
+              <option value="billable">Billable hours</option>
+            </select>
+          </label>
+        )}
         <label>
           When over budget
           <select
@@ -703,7 +704,11 @@ export function BillingFields({
               {billable && (
                 <>
                   {hidden ? (
-                    <small>Hourly rates are hidden. Show financial amounts in Settings to edit them.</small>
+                    <small>
+                      {ui.billingEnabled
+                        ? 'Hourly rates are hidden. Show financial amounts in Settings to edit them.'
+                        : 'Save this billable project, then show financial amounts in Settings to edit rates.'}
+                    </small>
                   ) : (
                     <>
                       <div className="billing-pair">
@@ -762,9 +767,7 @@ export function BillingFields({
                 </p>
               )}
               {!billable && enabled && budget.basis === 'tracked' && (
-                <small>
-                  Only tracked hours count until you turn on Billing. A hard cap requires billable hours.
-                </small>
+                <small>This budget counts tracked time.</small>
               )}
               {!billable && enabled && budget.basis === 'billable' && (
                 <small role="status">

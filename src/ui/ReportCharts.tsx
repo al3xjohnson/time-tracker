@@ -62,11 +62,11 @@ function Bar({ value, max }: { value: number; max: number }) {
   );
 }
 
-export function HourBars({ row, max }: { row: RankRow; max: number }) {
+export function HourBars({ row, max, compare = true }: { row: RankRow; max: number; compare?: boolean }) {
   return (
     <span className="hour-bars" aria-hidden>
       <Bar value={row.tracked} max={max} />
-      <Bar value={row.billable} max={max} />
+      {compare && <Bar value={row.billable} max={max} />}
     </span>
   );
 }
@@ -468,8 +468,10 @@ export function ReportCharts(props: Props) {
   const weekly = 'days' in props;
   const period = weekly ? 'week' : 'month';
   const graph = options[period];
-  const view = weekly ? 'trend' : (options.view ?? 'trend');
-  const billable = !!state.billing?.policies.some((p) => p.terms.billable);
+  const billable = ui.billingEnabled;
+  const budgets = weekly ? [] : props.report.budgets.filter((m) => billable || m.budget.basis === 'tracked');
+  const showPace = billable || budgets.length > 0;
+  const view = weekly || (options.view === 'pace' && !showPace) ? 'trend' : (options.view ?? 'trend');
   const points = plotDates(props);
   const codes =
     !billable || state.billing?.hideAmounts
@@ -533,12 +535,14 @@ export function ReportCharts(props: Props) {
           <h2>By day</h2>
         ) : (
           <div className="chart-views" role="group" aria-label="Report graph">
-            {views.map(([value, label, Icon]) => (
-              <button key={value} aria-pressed={view === value} onClick={() => change({ view: value })}>
-                <Icon aria-hidden />
-                {label}
-              </button>
-            ))}
+            {views
+              .filter(([value]) => showPace || value !== 'pace')
+              .map(([value, label, Icon]) => (
+                <button key={value} aria-pressed={view === value} onClick={() => change({ view: value })}>
+                  <Icon aria-hidden />
+                  {label}
+                </button>
+              ))}
           </div>
         )}
         {view === 'mix' && picker}
@@ -643,7 +647,7 @@ export function ReportCharts(props: Props) {
           />
         ) : (
           <BudgetChart
-            budgets={props.report.budgets}
+            budgets={budgets}
             projects={projects}
             through={dayStart(Math.min(props.report.at, props.report.until - 1))}
             selected={options.budget}

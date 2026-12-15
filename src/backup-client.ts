@@ -8,7 +8,7 @@ export type WorkerReply = BackupReply & { report?: BillingReport; meters?: LiveM
 
 export type BackupJob =
   | { kind: 'billing-report'; query: BillingQuery }
-  | { kind: 'billing-csv'; query: BillingQuery; file: string; hidden: boolean }
+  | { kind: 'billing-csv'; query: BillingQuery; file: string; hidden: boolean; trackingOnly?: boolean }
   | { kind: 'meters'; now: number }
   | { kind: 'csv-read' | 'csv-write'; file: string }
   | { kind: 'csv-commit' | 'csv-cancel' }

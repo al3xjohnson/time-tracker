@@ -10,9 +10,13 @@ Find the copy in [**Settings → Manage backups**](../screenshots/backups.png). 
 
 ## Project billing and hour budgets
 
-In **Projects**, select a rate or **Set up billing** to open [**Billing**](../screenshots/project-billing.png). Select the budget meter or **Set budget** to open [**Budget**](../screenshots/project-budget.png). These sections sit next to **Details** in the project editor. You can switch between sections and save once.
+Clockstitch shows tracked time only when no active project is billable today. You can set tracked budgets, receive alerts and review extra time. Rates, billing comparisons, earnings and billing exports stay hidden, even when you look at older reports.
 
-Turn on **Billable project** to set your rate and rounding. You can track hours without billing, make a project billable without a rate, or enter an hourly rate and currency to see estimated earnings. An empty rate leaves those hours unpriced. A zero rate is an explicit price.
+To start billing, select a project’s name in **Projects**, open [**Billing**](../screenshots/project-billing.png) and turn on **Billable project**. Save your changes. When the effective date arrives, the **Billing** column in Projects and **Settings → Billing** appear automatically. Turning off billing for the last billable project or archiving it hides these views. Your time entries and saved rules stay intact.
+
+Select the budget meter or **Set budget** to open [**Budget**](../screenshots/project-budget.png). You can switch between sections in the project editor and save once.
+
+You can make a project billable without a rate or enter an hourly rate and currency to see estimated earnings. An empty rate leaves those hours unpriced. A zero rate is an explicit price.
 
 Choose **Effective from** before changing the terms. Billing and Budget share this date. Earlier work keeps its previous settings. Choose a future date to schedule a new rate, or an earlier date to apply settings to work you already recorded. **Saved dates** shows previous and scheduled changes. Saving on an existing date replaces that version until the next saved date. Shared rounding defaults have their own history.
 
@@ -56,7 +60,7 @@ For example, 19 hours plus three six-minute calls gives 19h 18m tracked. Roundin
 
 ### Read and share a report
 
-Choose **Day**, **Week** or **Month** in **Reports**, then pick a date. When a project has billing or a budget, Reports opens on **Month** by default. Under **Hours compared**, select **Tracked**, **Billable** or **Estimated** to sort projects. Select the same heading again to reverse the order. Open a project row to see its budget period, eligible time and review decisions. In a weekly or monthly report, expand **Daily breakdown** and select a date to see its day report. Open **How totals are calculated** to check how overlap, rounding and budgets affect the totals.
+Choose **Day**, **Week** or **Month** in **Reports**, then pick a date. When a project has billing or a budget, Reports opens on **Month** by default. With billing active, use **Tracked**, **Billable** or **Estimated** under **Hours compared** to sort projects. Select the same heading again to reverse the order. Open a project row to see its budget period, eligible time and review decisions. In a weekly or monthly report, expand **Daily breakdown** and select a date to see its day report. Open **How totals are calculated** to check how overlap, rounding and budgets affect the totals.
 
 **Week** starts with **Bars** for each day. **Month** starts with **Lines** for the last six months. Switch styles on either graph. Clockstitch remembers a separate choice for each view. Select a day to open its report, then select **Week** to return. Select a month on the graph to update the totals and project list.
 
@@ -65,12 +69,14 @@ Choose **Day**, **Week** or **Month** in **Reports**, then pick a date. When a p
 - When multiple projects contribute, the graph shows up to five by default, ranked across the full week or six months. Select a project name to show or hide its contribution, or use **Total only** and **Show all**. The total always includes all projects. When some projects are hidden, their share of each bar appears in gray.
 - Hover over a day or month, or focus it with the keyboard, to see its project breakdown. Use a project’s arrow to open its details in the selected report.
 
-On **Month**, two other views sit beside **6-month trend**.
+On **Month**, look beside **6-month trend** for more views.
 
 - **Project mix** shows each project’s share of tracked hours, billable hours or earnings. Select a slice or a project name to see its share. Select it again to return to the total.
-- **Budget pace** shows completed work in each project’s budget period as of today or the end of the selected month. Select a project to see when usage reached each percentage of the displayed limit. A weekly budget may include work from the previous month. Usage includes time beyond a billing cap.
+- **Budget pace** shows completed work in each project’s budget period as of today or the end of the selected month. Select a project to see when usage reached each percentage of the displayed limit. A weekly budget may include work from the previous month. Usage includes time beyond a billing cap. In time-only reports, this view appears when the period has a tracked budget.
 
 Earnings charts compare one currency at a time. Running timers contribute tracked time. Unpriced work and pending billable overages stay out of earnings. Estimates do not record payments. For the current month, the projection uses each active project’s average calculated hours per calendar day through today, then applies scheduled rates and available billable allowances to the remaining days. There is no currency conversion.
+
+When billing is inactive, **Export time CSV** saves tracked hours by project and local date for the selected day, week or month. Overnight work splits at midnight. This summary leaves out notes. Use **Settings → Data & backups → Export CSV** for all entries with timestamps and notes.
 
 **Export billing CSV** uses the same calculations as the selected report. Calculated hours show time before a hard cap. Eligible hours are the portion included after caps, exclusions and pending billable reviews. Daily rounding produces a project-day row. Notes stay out of this export.
 

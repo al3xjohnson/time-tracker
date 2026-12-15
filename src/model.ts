@@ -153,7 +153,7 @@ export type UpdateStatus = {
 };
 export type Bridge = {
   billingReport: (query: BillingQuery, revision: number) => Promise<BillingReport>;
-  billingCsv: (query: BillingQuery, revision: number) => Promise<TransferResult>;
+  billingCsv: (query: BillingQuery & { trackingOnly: boolean }, revision: number) => Promise<TransferResult>;
   budgets: () => Promise<BudgetUpdate | undefined>;
   testBudgetAlert: () => Promise<AlertDelivery>;
   onBudgets: (listener: (update: BudgetUpdate) => void) => () => void;

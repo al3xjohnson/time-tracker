@@ -83,6 +83,7 @@ try {
   run('tests/desktop-audit.mjs');
   run('tests/desktop-edges.mjs');
   run('tests/billing-desktop.mjs');
+  run('tests/tracking-only.mjs');
 
   for (const file of await readdir(raw)) map.merge(JSON.parse(await readFile(join(raw, file), 'utf8')));
   const context = report.createContext({ dir: output, coverageMap: map });

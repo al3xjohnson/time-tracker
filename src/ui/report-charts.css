@@ -193,7 +193,7 @@
       .report-bar:first-child i {
         background: var(--tracked);
       }
-      .report-bar:last-child i {
+      .report-bar:nth-child(2) i {
         background: var(--billable);
       }
     }
@@ -1315,7 +1315,7 @@
         forced-color-adjust: none;
         background: Highlight;
       }
-      .hour-bars .report-bar:last-child i,
+      .hour-bars .report-bar:nth-child(2) i,
       .billable-color {
         forced-color-adjust: none;
         background: CanvasText;

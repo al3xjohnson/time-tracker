@@ -5,6 +5,7 @@ export const billingQuerySchema = z.strictObject({
   day: z.number().int().min(-86400000).max(253402214400000),
   period: z.enum(['day', 'week', 'month']),
 });
+export const reportExportSchema = billingQuerySchema.extend({ trackingOnly: z.boolean().optional() });
 const date = z.iso.date().refine((v) => v >= '1970-01-01');
 const currencies = new Set(Intl.supportedValuesOf('currency'));
 export const roundingSchema = z.strictObject({

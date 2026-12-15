@@ -243,6 +243,15 @@ try {
   await p.getByRole('switch', { name: 'Show seconds' }).click();
   await p.locator('.csv-help summary').click();
   await audit('Settings');
+  assert.equal(await p.locator('#billing').count(), 0);
+  await go('Projects');
+  await p.getByTitle('Edit Studio', { exact: true }).last().click();
+  await go('Billing');
+  await p.getByLabel('Billable project').check();
+  await go('Save');
+  await p.getByTitle('Edit billing for Studio').waitFor();
+  await go('Settings');
+  await audit('Settings with billing');
   await go('Edit default rounding');
   await audit('Default rounding');
   await go('Cancel');

@@ -6,7 +6,7 @@ import {
   type Budget,
   type Rounding,
 } from './billing-model';
-import { addDays, dayStart, weekStart } from './model';
+import { addDays, dayStart, weekStart, type Data } from './model';
 import { minute } from './duration';
 import { pad } from './time-format';
 
@@ -50,6 +50,19 @@ function effective<T extends { effective: string }>(rows: T[] | undefined, day: 
 export function defaultAt(data: BillingData | undefined, day: string): Rounding {
   return effective(data?.defaults, day)?.rounding ?? exact;
 }
+// Project settings have effective dates. A previous rate, an archived project
+// or a tracked-hour budget alone should not switch on billing throughout the app.
+export function hasBillableProject(data: Pick<Data, 'projects' | 'billing'>, now: number) {
+  if (!data.billing?.policies.length) return false;
+  const today = dateKey(now);
+  const current = new Map<number, BillingData['policies'][number]>();
+  for (const rule of data.billing.policies) {
+    if (rule.effective <= today && rule.effective > (current.get(rule.projectId)?.effective ?? ''))
+      current.set(rule.projectId, rule);
+  }
+  return data.projects.some((p) => !p.archived && current.get(p.id)?.terms.billable);
+}
+
 export function termsAt(data: BillingData | undefined, projectId: number, day: string): BillingTerms {
   return (
     effective(

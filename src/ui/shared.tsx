@@ -76,6 +76,7 @@ export type Editor =
   | { kind: 'stopAll' }
   | { kind: 'delete'; id: number };
 export type UI = {
+  billingEnabled: boolean;
   budgets?: BudgetUpdate;
   update?: UpdateStatus;
   updateBannerVisible: boolean;

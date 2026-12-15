@@ -3,11 +3,21 @@ import assert from 'node:assert/strict';
 import { parse } from 'csv-parse/sync';
 import { schema, dayStart, addDays, type Data, type Entry, type State, type Project } from '../src/model';
 import { initialTerms, emptyBilling, exact, type BillingTerms, type Budget } from '../src/billing-model';
-import { dateKey, budgetPeriod, monthStart, policyAt, price, credit, rounded, hour } from '../src/billing';
+import {
+  hasBillableProject,
+  dateKey,
+  budgetPeriod,
+  monthStart,
+  policyAt,
+  price,
+  credit,
+  rounded,
+  hour,
+} from '../src/billing';
 import { minute } from '../src/duration';
 import { historyStart, ledger } from '../src/ledger';
 import { report, reportRows, loadPeriod, type BillingQuery } from '../src/billing-report';
-import { billingCsv } from '../src/billing-csv';
+import { billingCsv, reportCsv } from '../src/billing-csv';
 import {
   budgetAlerts,
   budgetTime,
@@ -961,4 +971,75 @@ test('monitor discards stale work, retries errors, stops on close and handles da
   monitor.close();
   await monitor.tick();
   assert.equal(loads, 4);
+});
+
+test('Billing views follow active, effective policies without changing history', () => {
+  const data = fixture([]);
+  assert.equal(hasBillableProject({ projects: data.projects }, now), false);
+  data.billing!.policies = [
+    policy(terms, 1, '2026-12-16'),
+    policy(initialTerms, 1, '2026-12-14'),
+    policy(terms),
+  ];
+  assert.equal(hasBillableProject(data, earlier), true);
+  assert.equal(hasBillableProject(data, now), false);
+  assert.equal(hasBillableProject(data, addDays(day, 2)), true);
+  data.projects[0].archived = true;
+  assert.equal(hasBillableProject(data, earlier), false);
+  data.projects.push(project(2));
+  data.billing!.policies.push(policy({ ...initialTerms, budget: { ...allowance, basis: 'tracked' } }, 2));
+  assert.equal(hasBillableProject(data, now), false);
+  data.billing!.policies.push(policy({ ...initialTerms, billable: true }, 2, '2026-12-12'));
+  assert.equal(hasBillableProject(data, now), true);
+});
+
+test('time-only budgets across midnight omit the previous billable alert and preserve the start-date charge', () => {
+  const boundary = monthStart(day);
+  const start = boundary - 5 * minute;
+  const stop = boundary + 5 * minute;
+  const data = fixture([{ ...entry(start, 10), end: null }]);
+  data.billing!.policies.push(
+    policy(
+      {
+        ...initialTerms,
+        budget: { ...allowance, basis: 'tracked', minutes: 5 },
+      },
+      1,
+      dateKey(boundary),
+    ),
+  );
+  const meters = loadMeters(meterStore(data), stop);
+  assert.deepEqual(
+    meters.map((m) => m.budget.basis),
+    ['tracked'],
+  );
+  assert.equal(usage(meters[0], stop).used, 5 * minute);
+  assert.match(budgetAlerts(meters[0], stop).at(-1)!.message, /tracked/);
+  data.entries[0].end = stop;
+  const before = report(data, { period: 'day', day: start }, stop).totals;
+  const after = report(data, { period: 'day', day: stop }, stop).totals;
+  assert.deepEqual([before.tracked, after.tracked], [5 * minute, 5 * minute]);
+  assert.deepEqual([before.billable, after.billable], [30 * minute, 0]);
+});
+
+test('Time-only report CSV totals match the local work days and contain no historical charges', () => {
+  const data = fixture([entry(day - 5 * minute, 10), entry(day + hour, 21, 2), entry(day + 2 * hour, 4, 3)]);
+  data.billing!.policies.push(policy(initialTerms, 1, dateKey(day)));
+  const csv = reportCsv(data, month, now, false);
+  const asRows = (text: string) => parse<Record<string, string>>(text, { bom: true, columns: true });
+  const rows = asRows(csv);
+  assert.deepEqual(Object.keys(rows[0]), ['Project', 'Local date', 'Tracked hours']);
+  assert.deepEqual(
+    rows.map((r) => [r['Local date'], Math.round(Number(r['Tracked hours']) * 60)]),
+    [
+      [dateKey(earlier), 5],
+      [dateKey(day), 30],
+    ],
+  );
+  assert.doesNotMatch(csv, /bill|rate|currency|amount|override|USD|Private details/i);
+  assert.deepEqual(asRows(reportCsv(data, { period: 'day', day }, now, true)), rows.slice(1));
+  data.billing!.policies.pop();
+  assert.match(reportCsv(data, month, now, false), /Estimated amount/);
+  assert.doesNotMatch(reportCsv(data, month, now, true), /Estimated amount/);
+  assert.equal(reportCsv(data, month, now, false, true), csv);
 });
