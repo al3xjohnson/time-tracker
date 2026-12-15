@@ -522,6 +522,27 @@ test('claim each crossed threshold only once, combine jumps, and reset by period
   assert.equal(budgetAlerts(empty, now).length, 1);
 });
 
+test('adding 85% and 95% keeps existing alert receipts and fires at 17h and 19h', () => {
+  const meter = loadMeters(meterStore(fixture(calls)), now)[0];
+  const seen = new Set<string>();
+  const notify = (used: number) => claimAlerts([{ ...meter, used }], now, seen, (keys) => keys);
+  assert.match(notify(16 * hour)[0].message, /80% threshold/);
+  meter.budget = { ...meter.budget, thresholds: [80, 85, 90, 95, 100] };
+  for (const [hours, percentage] of [
+    [17, 85],
+    [18, 90],
+    [19, 95],
+  ]) {
+    assert.deepEqual(notify(hours * hour - 1), []);
+    const fresh = notify(hours * hour);
+    assert.equal(fresh.length, 1);
+    assert.ok(fresh[0].message.includes(percentage + '% threshold'));
+    assert.deepEqual(notify(hours * hour), []);
+  }
+  assert.match(notify(20 * hour)[0].message, /Limit reached/);
+  assert.match(notify(20 * hour + 1)[0].message, /over budget/);
+});
+
 test('a new allowance announces the most urgent crossing once and keeps later thresholds armed', () => {
   const original = { ...allowance, basis: 'tracked' as const, minutes: 180 };
   const meter = loadMeters(meterStore(fixture([entry(day, 205)], { budget: original })), now)[0];

@@ -166,11 +166,35 @@ try {
   await dialog.getByLabel('Hourly rate').fill('100');
   await go('Budget');
   await dialog.getByLabel('Hour budget').check();
+  const picker = dialog.getByRole('group', { name: 'Alert me at' });
+  const point = (n) => picker.getByRole('button', { name: new RegExp('^' + n + '%') });
+  const selections = () => picker.getByRole('button', { pressed: true }).allInnerTexts();
+  const verifyAlerts = async (times) => {
+    assert.deepEqual(
+      (await selections()).map((t) => t.replace(/\s+/g, ' ')),
+      times,
+    );
+  };
+  // Percentages can be picked before the duration is known. Selecting the
+  // matching preset should finish the pending alert without duplicating it.
+  await go('Custom');
+  await picker.getByText('Set a budget to see alert times.').waitFor();
+  await picker.getByLabel('Custom alert percentage').fill('75');
+  await point(75).click();
+  await verifyAlerts(['75%', '80%', '90%', '100%']);
+  assert.equal(await picker.getByLabel('Custom alert percentage').count(), 0);
+  await point(75).click();
   await dialog.getByLabel('Extra minutes').fill('1');
-  await dialog.getByText(/Alerts at 48s, 54s, 1 min/).waitFor();
+  await verifyAlerts(['80% 48s', '90% 54s', '100% 1 min']);
   await dialog.getByLabel('Extra minutes').fill('0');
   await dialog.getByLabel('Budget hours').fill('20');
-  await dialog.getByText(/Alerts at 16h, 18h, 20h/).waitFor();
+  const defaults = ['80% 16h', '90% 18h', '100% 20h'];
+  await verifyAlerts(defaults);
+  await point(50).click();
+  await point(75).click();
+  await verifyAlerts(['50% 10h', '75% 15h', ...defaults]);
+  await point(75).click();
+  await point(50).click();
   const sendDesktop = dialog.getByLabel('Send desktop alerts');
   assert.equal(await dialog.getByRole('button', { name: 'Test alert' }).count(), 0);
   await sendDesktop.check();
@@ -192,15 +216,88 @@ try {
   await dialog.getByText(/Test alert sent/).waitFor();
   assert.deepEqual(await getState(p), beforeTest);
   await sendDesktop.uncheck();
-  await dialog.getByLabel('Alert thresholds (%)').fill('');
-  await dialog.getByText(/Only the first overage/).waitFor();
-  await dialog.getByLabel('Alert thresholds (%)').fill('80,80');
-  assert.ok(await dialog.getByRole('button', { name: 'Create project' }).isDisabled());
+  const custom = picker.getByLabel('Custom alert percentage');
+  const customButton = picker.getByRole('button', { name: 'Custom', exact: true });
+  const addAlert = picker.getByRole('button', { name: 'Add', exact: true });
+  const createProject = dialog.getByRole('button', { name: 'Create project' });
+  await go('Custom');
+  assert.equal(await custom.inputValue(), '85');
+  await picker.getByText('17h used · 3h left').waitFor();
+  await custom.fill('83');
+  await point(50).click();
+  await point(50).click();
+  await go('Custom');
+  assert.equal(await custom.count(), 1);
+  assert.equal(await custom.inputValue(), '83');
+  assert.ok(
+    await custom.evaluate((el) => document.activeElement === el && el.selectionEnd - el.selectionStart === 2),
+  );
+  await custom.press('Escape');
+  assert.ok(await customButton.evaluate((el) => document.activeElement === el));
+  assert.ok(await createProject.isEnabled());
+  await verifyAlerts(defaults);
+  await go('Custom');
+  for (const bad of ['', '0', '101', '5.5', '1e1']) {
+    await custom.fill(bad);
+    assert.ok(await addAlert.isDisabled());
+    assert.ok(await createProject.isDisabled());
+  }
+  await custom.fill('80');
+  await picker.getByText(/already set for 80%/).waitFor();
+  await custom.press('Enter');
+  assert.ok(await createProject.isDisabled());
   await go('Billing');
   assert.equal(await dialog.getByLabel('Hourly rate').inputValue(), '100');
-  assert.ok(await dialog.getByRole('button', { name: 'Create project' }).isDisabled());
+  assert.ok(await createProject.isDisabled());
+  await dialog.getByText(/Add or cancel the custom alert/).waitFor();
   await go('Budget');
-  await dialog.getByLabel('Alert thresholds (%)').fill('80, 90, 100');
+  assert.equal(await custom.inputValue(), '80');
+  await custom.fill('85');
+  await go('Add');
+  await go('Custom');
+  assert.equal(await custom.inputValue(), '95');
+  await picker.getByText('19h used · 1h left').waitFor();
+  await audit('Custom alerts');
+  await snap('second-custom-alert');
+  await custom.press('Enter');
+  const five = ['80% 16h', '85% 17h', '90% 18h', '95% 19h', '100% 20h'];
+  await verifyAlerts(five);
+  assert.ok(await createProject.isEnabled());
+  // The presets don't reserve slots. All ten alerts can be custom percentages.
+  for (const n of [80, 90, 100]) await point(n).click();
+  for (const n of [40, 55, 60, 65, 70, 1, 42, 99]) {
+    await go('Custom');
+    await custom.fill(String(n));
+    await go('Add');
+  }
+  assert.equal((await selections()).length, 10);
+  assert.ok(await customButton.isDisabled());
+  const title = await picker.getByText('Alert me at', { exact: true }).boundingBox();
+  const trigger = await customButton.boundingBox();
+  assert.ok(
+    trigger.y <= title.y && trigger.y + trigger.height >= title.y + title.height,
+    'Custom stays beside the heading when choices wrap',
+  );
+  assert.ok(await point(50).isDisabled());
+  await point(40).click();
+  assert.equal(await point(40).count(), 0);
+  assert.ok(await customButton.isEnabled());
+  // A quick pick can consume the last slot while a draft is still open.
+  await go('Custom');
+  await point(50).click();
+  assert.ok(await addAlert.isDisabled());
+  await go('Cancel custom alert');
+  assert.ok(await createProject.isEnabled());
+  await go('Overages only');
+  await verifyAlerts([]);
+  await dialog.getByText(/Only the first overage/).waitFor();
+  await go('Use defaults');
+  await verifyAlerts(defaults);
+  await go('Custom');
+  await custom.fill('1');
+  await picker.getByText('12 min used · 19h 48m left').waitFor();
+  await go('Cancel custom alert');
+  await verifyAlerts(defaults);
   await dialog.getByLabel('When over budget').selectOption('cap');
   await dialog.getByLabel('Count toward limit').selectOption('tracked');
   assert.equal(await dialog.locator('option[value="cap"]').count(), 0);
@@ -631,6 +728,35 @@ try {
         el.querySelector('.range').getBoundingClientRect().top,
     ),
   );
+  await go('Projects');
+  const openBudget = () => p.getByTitle('Edit budget for Design studio').click();
+  await openBudget();
+  await go('Custom');
+  await go('Reset edits');
+  assert.equal(await custom.count(), 0);
+  assert.ok(await savedDates.isEnabled());
+  await savedDates.selectOption(effective);
+  await go('Custom');
+  await custom.fill('95');
+  await go('Add');
+  await go('Custom');
+  await custom.fill('85');
+  await snap('compact-custom-alert');
+  await go('Add');
+  await verifyAlerts(five);
+  await saveTerms();
+  const policy = (await getState(p)).billing.policies.find(
+    (row) => row.projectId === 1 && row.effective === effective,
+  );
+  assert.deepEqual(policy.terms.budget.thresholds, [80, 85, 90, 95, 100]);
+  await openBudget();
+  await savedDates.selectOption(effective);
+  await verifyAlerts(five);
+  await savedDates.selectOption(scheduled);
+  await verifyAlerts(defaults);
+  await go('Cancel');
+  await close();
+  console.log('Budget quick picks, custom alerts, limit and saved dates passed.');
   await saveWindowCoverage(app);
   assert.deepEqual(errors, []);
   console.log(

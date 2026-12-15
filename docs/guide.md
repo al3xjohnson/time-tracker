@@ -35,7 +35,9 @@ In **Time entries**, select **By day** in the **Billable** column to see the cal
 
 In the project’s **Budget** section, enable **Hour budget** for a weekly, monthly, quarterly, custom or lifetime allowance. Custom ranges include both dates. Weeks use your week-start preference. Recurring budgets restart automatically. **Tracked hours** counts actual work. **Billable hours** measures calculated time before any cap so you can see how far over you went.
 
-Enter warning percentages to preview the times they correspond to. For a 20-hour budget, 80%, 90% and 100% mean 16, 18 and 20 hours. Leave the field blank to get only the first overage alert. While a timer runs, the meter previews what stopping now would use and can warn about the next billing increment. You decide whether to stop or keep running.
+Under **Alert me at**, select a percentage to turn its alert on or off. Each choice shows when it will fire. For a 20-hour budget, the defaults of 80%, 90% and 100% mean 16, 18 and 20 hours. Choose **+ Custom**, enter a whole percentage from 1 to 100 and select **Add**. Repeat for up to ten different percentages in total. **Overages only** clears the percentages and keeps the first alert after you exceed the budget. **Use defaults** restores the three starting alerts.
+
+While a timer runs, the meter previews what stopping now would use and can warn about the next billing increment. You decide whether to stop or keep running.
 
 Changing the limit starts a new set of alerts. If you’ve passed several thresholds, Clockstitch sends the most urgent alert once, then watches for later crossings. Editing a rate or reopening the app keeps the alert history for that period.
 

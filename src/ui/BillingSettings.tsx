@@ -1,7 +1,8 @@
 import { useId, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { dateKey, defaultAt, rounded, termsAt } from '../billing';
-import { thresholdTime, type AlertDelivery } from '../budget';
+import type { AlertDelivery } from '../budget';
+import { defaultThresholds, ThresholdPicker } from './ThresholdPicker';
 import {
   billingChangeSchema,
   exact,
@@ -322,7 +323,7 @@ export function BillingSettings({ ui }: { ui: UI }) {
   );
 }
 
-type BudgetDraft = Omit<Budget, 'minutes' | 'thresholds'> & DurationFields & { thresholds: string };
+type BudgetDraft = Omit<Budget, 'minutes'> & DurationFields;
 type ProjectDraft = {
   billable: boolean;
   currency: string;
@@ -341,14 +342,14 @@ function draftProject(saved: BillingTerms, fallback: Rounding): ProjectDraft {
     rule: draftRule(rounding, fallback),
     enabled: !!budget,
     budget: budget
-      ? { ...budget, ...splitDuration(budget.minutes * minute), thresholds: budget.thresholds.join(', ') }
+      ? { ...budget, ...splitDuration(budget.minutes * minute) }
       : {
           hours: '',
           minutes: '',
           period: 'month',
           basis: billable ? 'billable' : 'tracked',
           overage: 'review',
-          thresholds: '80, 90, 100',
+          thresholds: defaultThresholds,
           desktop: false,
         },
   };
@@ -366,12 +367,7 @@ function budgetValue(draft: BudgetDraft): Budget {
     ...rest,
     minutes: (durationMs({ hours, minutes }) ?? 0) / minute,
     ...(draft.period === 'custom' ? { start, end } : {}),
-    thresholds: thresholds.trim()
-      ? thresholds
-          .split(',')
-          .map((s) => (/^\d+$/.test(s.trim()) ? Number(s) : NaN))
-          .sort((a, b) => a - b)
-      : [],
+    thresholds: thresholds.toSorted((a, b) => a - b),
   };
 }
 
@@ -416,26 +412,24 @@ function BudgetFields({
   effective,
   value,
   change,
+  custom,
+  onCustom,
 }: {
   billable: boolean;
   effective: string;
   value: BudgetDraft;
-  change: (value: BudgetDraft) => void;
+  change: (value: BudgetDraft, pending?: string | null) => void;
+  custom: string | null;
+  onCustom: (value: string | null) => void;
 }) {
   const budget = budgetValue(value);
   const timeError = useId();
-  const alertHint = useId();
   const overageHelp = useId();
   const invalidTime = !budget.minutes || budget.minutes > 60_000_000;
-  const points = budget.thresholds;
-  const invalidPoints =
-    points.length > 10 ||
-    new Set(points).size !== points.length ||
-    points.some((n) => !Number.isInteger(n) || n < 1 || n > 100);
   const update = (patch: Partial<BudgetDraft>) => change({ ...value, ...patch });
   return (
     <>
-      <div className="billing-pair">
+      <div className="billing-pair budget-amount">
         <label>
           Budget hours
           <input
@@ -458,13 +452,6 @@ function BudgetFields({
             onChange={(e) => update({ minutes: e.target.value })}
           />
         </label>
-      </div>
-      {invalidTime && (
-        <small id={timeError} className="error" role="alert">
-          Enter 1 minute to 1,000,000 hours. Use whole hours with 0–59 extra minutes, or decimal hours alone.
-        </small>
-      )}
-      <div className="billing-pair">
         <label>
           Budget period
           <select
@@ -480,6 +467,13 @@ function BudgetFields({
             <option value="lifetime">Project lifetime</option>
           </select>
         </label>
+      </div>
+      {invalidTime && (
+        <small id={timeError} className="error" role="alert">
+          Enter 1 minute to 1,000,000 hours. Use whole hours with 0–59 extra minutes, or decimal hours alone.
+        </small>
+      )}
+      <div className="billing-pair">
         <label>
           Count toward limit
           <select
@@ -497,7 +491,22 @@ function BudgetFields({
             {billable && <option value="billable">Billable hours</option>}
           </select>
         </label>
+        <label>
+          When over budget
+          <select
+            value={value.overage}
+            aria-describedby={overageHelp}
+            onChange={(e) => update({ overage: e.target.value as Budget['overage'] })}
+          >
+            <option value="warn">Warn only</option>
+            <option value="review">Flag for review</option>
+            {value.basis === 'billable' && <option value="cap">Cap billable hours</option>}
+          </select>
+        </label>
       </div>
+      <small id={overageHelp} aria-live="polite">
+        {overageHint(value, billable)}
+      </small>
       {value.period === 'custom' && (
         <>
           <div className="billing-pair">
@@ -536,52 +545,13 @@ function BudgetFields({
           )}
         </>
       )}
-      <div className="billing-pair overage-options">
-        <div className="stack">
-          <label>
-            When over budget
-            <select
-              value={value.overage}
-              aria-describedby={overageHelp}
-              onChange={(e) => update({ overage: e.target.value as Budget['overage'] })}
-            >
-              <option value="warn">Warn only</option>
-              <option value="review">Flag for review</option>
-              {value.basis === 'billable' && <option value="cap">Cap billable hours</option>}
-            </select>
-          </label>
-          <small id={overageHelp} aria-live="polite">
-            {overageHint(value, billable)}
-          </small>
-        </div>
-        <div className="stack">
-          <label>
-            Alert thresholds (%)
-            <input
-              value={value.thresholds}
-              placeholder="80, 90, 100"
-              aria-invalid={invalidPoints}
-              aria-describedby={alertHint}
-              onChange={(e) => update({ thresholds: e.target.value })}
-            />
-          </label>
-          {invalidPoints ? (
-            <small id={alertHint} className="error" role="alert">
-              Use up to 10 different whole percentages from 1 to 100, separated by commas.
-            </small>
-          ) : (
-            <small id={alertHint} aria-live="polite">
-              {!points.length
-                ? 'Only the first overage will trigger a notification.'
-                : invalidTime
-                  ? 'Separate percentages with commas.'
-                  : 'Alerts at ' +
-                    points.map((p) => thresholdTime((budget.minutes * minute * p) / 100)).join(', ') +
-                    '. Clear for overages only.'}
-            </small>
-          )}
-        </div>
-      </div>
+      <ThresholdPicker
+        thresholds={value.thresholds}
+        budgetMs={invalidTime ? undefined : budget.minutes * minute}
+        custom={custom}
+        onCustom={onCustom}
+        onChange={(thresholds, pending) => change({ ...value, thresholds }, pending)}
+      />
       <div className="desktop-alerts">
         <label className="check">
           <input
@@ -634,6 +604,8 @@ export function BillingFields({
   const rateError = useId();
   const [date, setDate] = useState(() => dateKey(ui.now));
   const [draft, setDraft] = useState<ProjectDraft>();
+  // Keep an unconfirmed percentage across tabs without writing it into the budget.
+  const [custom, setCustom] = useState<string | null>(null);
   const savedAt = (day: string) => (project ? termsAt(data, project.id, day) : initialTerms);
   const saved = savedAt(date);
   const fallback = defaultAt(data, date);
@@ -642,9 +614,12 @@ export function BillingFields({
   const result = projectValue(date, fields, saved, hidden);
   const invalidRate = result.error?.issues.some((issue) => issue.path.includes('rate'));
 
-  function edit(next: ProjectDraft | undefined, day = date) {
+  function edit(next: ProjectDraft | undefined, day = date, pending = custom) {
     setDate(day);
     setDraft(next);
+    if (next && !next.enabled) pending = null;
+    setCustom(pending);
+    if (pending !== null) return onChange(null);
     if (!next) return onChange(validDate(day) ? undefined : null);
     const change = projectValue(day, next, savedAt(day), hidden);
     onChange(change.success ? change.data : null);
@@ -666,7 +641,7 @@ export function BillingFields({
   const tabs = [
     ['details', 'Details', false],
     ['billing', 'Billing', invalidBilling],
-    ['budget', 'Budget', invalidBudget],
+    ['budget', 'Budget', invalidBudget || (custom !== null && section !== 'budget')],
   ] as const;
 
   return (
@@ -699,10 +674,10 @@ export function BillingFields({
           <EffectiveDate
             date={date}
             history={data?.policies.filter((row) => row.projectId === project?.id) ?? []}
-            onDate={(day) => edit(draft, day)}
+            onDate={(day) => edit(custom === null ? draft : fields, day)}
             reset={
-              draft || !validDate(date)
-                ? () => edit(undefined, validDate(date) ? date : dateKey(ui.now))
+              draft || custom !== null || !validDate(date)
+                ? () => edit(undefined, validDate(date) ? date : dateKey(ui.now), null)
                 : undefined
             }
           />
@@ -801,21 +776,29 @@ export function BillingFields({
                   effective={date}
                   value={availableBudget(fields)}
                   billable={billable}
-                  change={(budget) => edit({ ...fields, budget })}
+                  custom={custom}
+                  onCustom={(value) => edit(draft, date, value)}
+                  change={(budget, pending) => edit({ ...fields, budget }, date, pending)}
                 />
               )}
             </div>
           )}
         </div>
       )}
-      {!result.success &&
+      {custom !== null && section !== 'budget' ? (
+        <small role="alert" className="error">
+          Add or cancel the custom alert in Budget before saving.
+        </small>
+      ) : (
+        !result.success &&
         ((section === 'details' && !validDate(date)) ||
           (section !== 'billing' && invalidBilling) ||
           (section !== 'budget' && invalidBudget)) && (
           <small role="alert" className="error">
             Check {invalidBudget && section !== 'budget' ? 'Budget' : 'Billing'} before saving.
           </small>
-        )}
+        )
+      )}
     </>
   );
 }

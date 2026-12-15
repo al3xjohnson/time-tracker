@@ -13,6 +13,7 @@ export const roundingSchema = z.strictObject({
   scope: z.enum(['day', 'entry']),
 });
 export type Rounding = z.infer<typeof roundingSchema>;
+export const maxAlertThresholds = 10;
 export const budgetSchema = z
   .strictObject({
     minutes: z.number().int().min(1).max(60_000_000),
@@ -21,7 +22,7 @@ export const budgetSchema = z
     end: date.optional(),
     basis: z.enum(['tracked', 'billable']),
     overage: z.enum(['warn', 'review', 'cap']),
-    thresholds: z.array(z.number().int().min(1).max(100)).max(10),
+    thresholds: z.array(z.number().int().min(1).max(100)).max(maxAlertThresholds),
     desktop: z.boolean(),
   })
   .refine(
