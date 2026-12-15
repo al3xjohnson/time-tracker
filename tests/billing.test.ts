@@ -219,6 +219,129 @@ test('the 20-hour example separates billable excess, tracked reviews and caps', 
   assert.deepEqual(reviewed.totals.earnings, flagged.totals.earnings);
 });
 
+test('trend follows the same local-day split, caps and currency totals as each report', () => {
+  const dec = monthStart(day);
+  const data = fixture([
+    entry(dec - 5 * minute, 10),
+    entry(dec + hour, 31, 2),
+    { ...entry(now - 5 * minute, 1, 3), end: null },
+    entry(dec, 23, 4, 2),
+  ]);
+  data.projects.push(project(2));
+  data.billing!.policies.push(
+    policy(
+      {
+        ...terms,
+        currency: 'EUR',
+        budget: { ...allowance, overage: 'cap', minutes: 45 },
+      },
+      1,
+      dateKey(dec),
+    ),
+  );
+  const result = report(data, month, now);
+  assert.equal(result.trend.length, 6);
+  assert.deepEqual(result.trend.at(-3), {
+    month: monthStart(dec, -2),
+    tracked: 0,
+    billable: 0,
+    earnings: {},
+  });
+  assert.deepEqual(result.trend.at(-2), {
+    month: monthStart(dec, -1),
+    tracked: 5 * minute,
+    billable: 30 * minute,
+    earnings: { USD: 5000 },
+  });
+  assert.deepEqual(result.trend.at(-1), {
+    month: dec,
+    tracked: 64 * minute,
+    billable: 45 * minute,
+    earnings: { EUR: 7500 },
+  });
+  for (const point of result.trend) {
+    const { tracked, billable, earnings } = report(data, { ...month, day: point.month }, now).totals;
+    assert.deepEqual({ ...point, tracked, billable, earnings }, point);
+  }
+  assert.deepEqual(result.budgets[0].days, [{ day: dec, used: hour }]);
+  assert.equal(result.budgets[0].used, hour);
+});
+
+test('budget pace uses the actual reset day, pre-cap hours and earlier work across a month boundary', () => {
+  const dec = monthStart(day);
+  const first = addDays(dec, -1);
+  const data = fixture(
+    [
+      entry(addDays(first, -1), 65),
+      entry(first, 52, 2),
+      entry(dec, 50, 3),
+      entry(dec + 2 * hour, 10, 4),
+      { ...entry(dec + 4 * hour, 60, 5), end: null },
+    ],
+    { budget: { ...allowance, minutes: 90, period: 'week', overage: 'cap', thresholds: [45, 68, 100] } },
+  );
+  const asOf = dec + 5 * hour;
+  const result = report(data, month, asOf);
+  const pace = result.budgets[0];
+  assert.equal(pace.from, first);
+  assert.deepEqual(pace.days, [
+    { day: first, used: hour },
+    { day: dec, used: 150 * minute },
+  ]);
+  assert.equal(pace.days.at(-1)!.used, result.projects[0].meter!.used);
+  assert.equal(result.totals.billable, 30 * minute);
+  assert.equal(result.totals.tracked, 120 * minute);
+  data.settings.sundayStart = true;
+  data.billing!.policies[0].terms.budget = { ...allowance, period: 'week', basis: 'tracked' };
+  assert.deepEqual(
+    report(data, month, asOf).budgets[0].days.map((d) => d.used / minute),
+    [65, 117, 177],
+  );
+  assert.deepEqual(report(data, month, now).budgets[0].days, []);
+  for (const period of ['day', 'week'] as const) {
+    const r = report(data, { day: dec, period }, asOf);
+    assert.deepEqual(r.budgets, []);
+    assert.deepEqual(r.trend, []);
+  }
+});
+
+test('monthly budget charts include unused budgets, respect effective dates and keep lifetime history sparse', () => {
+  const year = new Date(2026, 0, 1).getTime();
+  const data = fixture([entry(year, 55), entry(earlier, 12, 2), entry(day, 13, 3)], {
+    budget: { ...allowance, period: 'lifetime' },
+  });
+  data.projects.push(project(2), { ...project(3), archived: true }, project(4), project(5));
+  data.billing!.policies.push(
+    policy(terms, 2),
+    policy(terms, 3),
+    policy(terms, 4, '2027-01-01'),
+    policy(
+      { ...terms, budget: { ...allowance, period: 'custom', start: '2026-11-30', end: '2026-12-07' } },
+      5,
+    ),
+  );
+  const r = report(data, month, now);
+  assert.deepEqual(
+    r.projects.map((p) => p.projectId),
+    [1],
+  );
+  assert.deepEqual(
+    r.budgets.map((p) => p.projectId),
+    [1, 2],
+  );
+  assert.deepEqual(r.budgets[1].days, []);
+  assert.deepEqual(
+    r.budgets[0].days.map((d) => d.used / minute),
+    [60, 90, 120],
+  );
+  const nov = report(data, { ...month, day: monthStart(day, -1) }, now);
+  assert.deepEqual(
+    nov.budgets.map((p) => p.projectId),
+    [1, 2, 5],
+  );
+  assert.deepEqual(nov.budgets[0].days, [{ day: year, used: hour }]);
+});
+
 test('partial caps and prior weeks carry into a new month without repricing earlier work', () => {
   const dec = monthStart(day);
   const data = fixture([entry(dec - hour, 60), entry(dec, 60, 2)], {

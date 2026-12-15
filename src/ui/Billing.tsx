@@ -8,14 +8,16 @@ import { dayStart, type Project, type State } from '../model';
 import { minute, type TimeRange } from '../duration';
 import { api, compact, live, span, type UI } from './shared';
 
-export function money(amount: number, currency: string, rate = false) {
-  const formatted = new Intl.NumberFormat(undefined, {
+export function moneyValue(amount: number, currency: string, rate = false) {
+  return new Intl.NumberFormat(undefined, {
     style: 'currency',
     currency,
     currencyDisplay: 'narrowSymbol',
     ...(rate && { maximumFractionDigits: 4 }),
   }).format(rate ? amount : amount / 10 ** currencyDigits(currency));
-  return formatted + ' ' + currency;
+}
+export function money(amount: number, currency: string, rate = false) {
+  return moneyValue(amount, currency, rate) + ' ' + currency;
 }
 export function moneyList(amounts: Money) {
   return (
@@ -121,7 +123,7 @@ export function periodName(m: Meter) {
       return new Date(m.from).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
   }
 }
-const cadence = {
+export const cadence = {
   week: 'Weekly',
   month: 'Monthly',
   quarter: 'Quarterly',

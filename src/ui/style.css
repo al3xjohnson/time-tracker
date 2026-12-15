@@ -1,5 +1,6 @@
 @import './billing-settings.css';
 @import './billing.css';
+@import './report-charts.css';
 
 #root .td .assistants {
   container: connections / inline-size;

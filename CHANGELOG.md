@@ -6,7 +6,7 @@
 
 - Choose a rate, currency and rounding rule for each billable project. Set effective dates, preview billable time and override individual charges without changing your time entries.
 - Set an hour budget, see remaining time while a timer runs and choose whether to warn, flag extra hours for review or cap billable hours.
-- Review monthly earnings, projections and overages. Export a billing CSV or hide financial amounts to share hours only.
+- Compare six months of earnings or hours, see each project’s share and check budget progress alongside monthly projections and overages. Export a billing CSV or hide financial amounts to share hours only.
 - Skip releases and keep your time entries. Clockstitch saves a verified **Before update** backup before upgrading the database and rolls back the changes if an upgrade fails. (#27)
 
 ### Changed

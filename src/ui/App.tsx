@@ -179,7 +179,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [login, setLogin] = useState(!!setup.login);
   const [csv, setCsv] = useState({ busy: false, failed: false, message: '' });
   const [preferencesVisit, visitPreferences] = useState(0);
-  const [period, setPeriod] = useState<Period>('day');
+  const [selectedPeriod, setPeriod] = useState<Period>();
+  const period = selectedPeriod ?? (state.billing?.policies.length ? 'month' : 'day');
   const weekly = period === 'week';
   const [past, setPast] = useState<number | null>(null);
   const { sundayStart } = state.settings;

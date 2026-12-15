@@ -32,6 +32,7 @@ export type ProjectSummary = Totals & {
   count: number;
   days: { day: number; billable: number; tracked: number }[];
 };
+export type BudgetPace = Meter & { days: { day: number; used: number }[] };
 export type BillingReport = {
   at: number;
   from: number;
@@ -39,7 +40,8 @@ export type BillingReport = {
   elapsed: number;
   totals: Totals;
   projects: ProjectSummary[];
-  trend: { month: number; earnings: Money }[];
+  trend: { month: number; earnings: Money; tracked: number; billable: number }[];
+  budgets: BudgetPace[];
   projection?: Money;
   missingFutureRate?: boolean;
   entries: Record<number, Charge>;
@@ -113,30 +115,37 @@ export function reportWindow(data: Pick<Data, 'settings' | 'billing'>, { day, pe
 }
 export function reportRows(data: Data, query: BillingQuery, now: number) {
   const { from, until, first } = reportWindow(data, query);
-  const { rows, meter } = ledger(
+  const { rows, meter, usageByDay } = ledger(
     data,
     first,
     until,
     now,
     query.period === 'month' ? monthStart(from, -5) : from,
   );
-  return { from, until, rows, meter };
+  return { from, until, rows, meter, usageByDay };
 }
 export function report(data: Data, query: BillingQuery, now: number): BillingReport {
-  const { from, until, rows, meter } = reportRows(data, query, now);
+  const { from, until, rows, meter, usageByDay } = reportRows(data, query, now);
   const { counts, elapsed } = summary(data.entries, from, until, now);
   const totals = blank();
   const byProject = new Map<number, ProjectSummary>();
   const trend =
     query.period === 'month'
-      ? Array.from({ length: 6 }, (_, i) => ({ month: monthStart(from, i - 5), earnings: {} as Money }))
+      ? Array.from({ length: 6 }, (_, i) => ({
+          month: monthStart(from, i - 5),
+          earnings: {} as Money,
+          tracked: 0,
+          billable: 0,
+        }))
       : [];
   const entries: Record<number, Charge> = {};
   const asOf = Math.max(from, Math.min(until - 1, now));
   for (const r of rows) {
-    if (trend.length && r.amount !== null && r.day >= trend[0].month) {
+    if (trend.length && r.day >= trend[0].month) {
       const month = trend.findLast((t) => t.month <= r.day)!;
-      credit(month.earnings, r.currency, r.amount);
+      month.tracked += r.tracked;
+      month.billable += billableHoursMs(r);
+      if (r.amount !== null) credit(month.earnings, r.currency, r.amount);
     }
     if (r.day < from) continue;
     if (
@@ -180,6 +189,16 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
     add(totals, r);
   }
   const projects = [...byProject.values()].sort((a, b) => b.tracked - a.tracked || a.projectId - b.projectId);
+  // Include unused budgets without adding zero-hour projects to the report.
+  const budgets: BudgetPace[] = [];
+  if (query.period === 'month') {
+    const ids = new Set(data.billing?.policies.filter((p) => p.terms.budget).map((p) => p.projectId));
+    for (const { id, archived } of data.projects) {
+      if (!ids.has(id) || (archived && !byProject.has(id))) continue;
+      const m = byProject.get(id)?.meter ?? meter(id, asOf);
+      if (m) budgets.push({ ...m, days: usageByDay(m, asOf) });
+    }
+  }
   const projected =
     query.period === 'month' && from === monthStart(now)
       ? forecast(data, projects, totals, now, until, meter)
@@ -191,6 +210,7 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
     totals,
     projects,
     trend,
+    budgets,
     ...projected,
     entries,
     elapsed,

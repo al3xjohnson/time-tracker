@@ -1,20 +1,25 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ChartColumn, ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Eye, EyeOff } from 'lucide-react';
 import { monthStart, dateKey, price, type Money } from '../billing';
-import { type BillingReport, type ProjectSummary } from '../billing-report';
+import type { BillingReport } from '../billing-report';
 import type { Charge } from '../ledger';
 import { dayStart, summary } from '../model';
 import { api, clock, dateLabel, duration, span, style, Tile, type UI } from './shared';
 import { usage, budgetTime } from '../budget';
 import { minute } from '../duration';
 import { MeterBar, money, moneyList, useReport, periodName } from './Billing';
+import {
+  type ChartOptions,
+  CurrencyPicker,
+  HourBars,
+  HoursKey,
+  type Metric,
+  monthName,
+  rankProjects,
+  ReportCharts,
+  type ReportRow,
+} from './ReportCharts';
 
-function monthName(t: number, short = false) {
-  return new Date(t).toLocaleDateString(
-    undefined,
-    short ? { month: 'short' } : { year: 'numeric', month: 'long' },
-  );
-}
 export function MonthPicker({ ui }: { ui: UI }) {
   const month = monthStart(ui.date),
     latest = monthStart(ui.now),
@@ -60,46 +65,6 @@ export function MonthPicker({ ui }: { ui: UI }) {
         </button>
       )}
     </div>
-  );
-}
-
-function Trend({ ui, trend }: { ui: UI; trend: BillingReport['trend'] }) {
-  const currencies = [...new Set(trend.flatMap((m) => Object.keys(m.earnings)))].sort();
-  if (!currencies.length) return null;
-  return (
-    <section aria-label="Earnings trend" className="earnings-trend" tabIndex={-1}>
-      <div className="spread">
-        <h2>Monthly earnings</h2>
-        <small>Estimated from completed work</small>
-      </div>
-      {currencies.map((code) => {
-        const max = Math.max(1, ...trend.map((t) => t.earnings[code] ?? 0));
-        return (
-          <div className="trend" key={code} role="group" aria-label={'Monthly estimates in ' + code}>
-            {trend.map(({ month, earnings }) => {
-              const amount = earnings[code] ?? 0,
-                label = earnings[code] === undefined ? '—' : money(amount, code);
-              return (
-                <button
-                  key={month}
-                  title={monthName(month) + ' · ' + label}
-                  aria-description={monthName(month)}
-                  aria-pressed={month === monthStart(ui.date)}
-                  disabled={month < 0}
-                  onClick={() => ui.setDate(month === monthStart(ui.now) ? dayStart(ui.now) : month)}
-                >
-                  <span className="trend-value">{label} </span>
-                  <span className="bar-track">
-                    <span style={{ blockSize: (100 * amount) / max + '%' }} />
-                  </span>
-                  <span>{monthName(month, true)}</span>
-                </button>
-              );
-            })}
-          </div>
-        );
-      })}
-    </section>
   );
 }
 
@@ -168,16 +133,18 @@ function Amounts({ totals }: { totals: Money }) {
 function ProjectLine({
   ui,
   item,
-  extra,
+  maxHours,
+  showMoney,
   decide,
 }: {
   ui: UI;
-  item: ProjectSummary;
-  extra: number;
+  item: ReportRow;
+  maxHours: number;
+  showMoney: boolean;
   decide: Decide;
 }) {
-  const p = ui.state.projects.find((p) => p.id === item.projectId)!;
-  const hidden = !!ui.state.billing?.hideAmounts;
+  const { project: p, extra } = item;
+  const hidden = !showMoney;
   const rates = item.rates.map((r) =>
     r.rate === null ? 'Rate not set' : money(r.rate, r.currency, true) + '/hr',
   );
@@ -207,14 +174,10 @@ function ProjectLine({
             </small>
           </span>
         </span>
-        <span className="balance">
-          {item.meter ? <MeterBar meter={item.meter} name={p.name} now={ui.now} /> : <small>No budget</small>}
-        </span>
+        <HourBars row={item} max={maxHours} />
         <span className="amount-cell">
           <small>Tracked</small>
-          {ui.period === 'month'
-            ? span(item.tracked + extra)
-            : duration(item.tracked + extra, ui.state.settings.seconds)}
+          {ui.period === 'month' ? span(item.tracked) : duration(item.tracked, ui.state.settings.seconds)}
         </span>
         <span className="amount-cell">
           <small>Billable</small>
@@ -226,6 +189,9 @@ function ProjectLine({
             <Amounts totals={item.earnings} />
           </span>
         )}
+        <span className="balance">
+          {item.meter ? <MeterBar meter={item.meter} name={p.name} now={ui.now} /> : <small>No budget</small>}
+        </span>
         <span className="line-state">
           {pending ? (
             <span className="needs-review">{pending} pending</span>
@@ -298,6 +264,21 @@ export function ReportExport({ ui }: { ui: UI }) {
   return (
     <div className="report-export">
       <small role="status">{status}</small>
+      {ui.state.billing?.policies.some((p) => p.terms.billable) && (
+        <button
+          className="ghost privacy-control"
+          disabled={busy}
+          title={
+            hidden
+              ? 'Show rates and earnings and include them in CSV exports'
+              : 'Hide rates and earnings and export hours only'
+          }
+          onClick={() => ui.act({ kind: 'hideAmounts', value: !hidden })}
+        >
+          {hidden ? <Eye /> : <EyeOff />}
+          {hidden ? 'Show amounts' : 'Hide amounts'}
+        </button>
+      )}
       <button className="outline" disabled={busy} onClick={save}>
         <Download />
         {hidden ? 'Export hours CSV' : 'Export billing CSV'}
@@ -309,6 +290,21 @@ export function ReportExport({ ui }: { ui: UI }) {
 export function BillingReportView({ ui }: { ui: UI }) {
   const { report, failed, retry } = useReport(ui, ui.period);
   const container = useRef<HTMLDivElement>(null);
+  const [charts, setCharts] = useState<ChartOptions>({});
+  const [sort, setSort] = useState<{ metric: Metric; descending: boolean; currency?: string }>({
+    metric: 'tracked',
+    descending: true,
+  });
+  // Clicking a plotted month updates the report below it, without moving the
+  // other five points. Never re-use that window after a data or date change.
+  const [pinned, setPinned] = useState<{ trend: BillingReport['trend']; revision: number; day: number }>();
+  const focusMonth = useRef(false);
+  useLayoutEffect(() => {
+    if (!report || !focusMonth.current) return;
+    if (document.activeElement === document.body)
+      container.current?.querySelector<HTMLElement>('.trend button[aria-pressed=true]')?.focus();
+    focusMonth.current = false;
+  }, [report]);
   const [review, setReview] = useState<{ projectId: number; revision: number; height: number }>();
   const decide: Decide = async ({ projectId, reviewKey }, decision) => {
     // The worker rebuilds totals after a decision. Preserve space for the
@@ -349,21 +345,60 @@ export function BillingReportView({ ui }: { ui: UI }) {
   const financial = ui.state.billing?.policies.some((x) => x.terms.billable);
   const monthly = ui.period === 'month';
   const running = t.running + extra.total;
-  const showMoney = !hidden && financial;
+  const showMoney = !hidden && !!financial;
   const hasReviews = t.flagged > 0 || t.pending > 0;
   const formatTime = (ms: number) => (monthly ? span(ms) : duration(ms, ui.state.settings.seconds));
   const tracked = t.tracked + extra.total;
   const wallTime = elapsed + extra.elapsed;
-  const reviewNext = () => {
-    const next = container.current?.querySelector<HTMLElement>('summary[data-pending]');
-    if (next) {
-      next.closest('details')!.open = true;
-      next.focus({ preventScroll: true });
-      next.scrollIntoView({ block: 'center' });
-    }
+  const byId = new Map(ui.state.projects.map((p) => [p.id, p]));
+  const rows = projects.map((item) => {
+    const live = extra.totals.get(item.projectId) ?? 0;
+    return { ...item, project: byId.get(item.projectId)!, tracked: item.tracked + live, extra: live };
+  });
+  const maxHours = rows.reduce((max, r) => Math.max(max, r.tracked, r.billable), 1);
+  const codes = showMoney ? Object.keys(t.earnings).sort() : [];
+  const currency = sort.currency && codes.includes(sort.currency) ? sort.currency : codes[0];
+  const metric = sort.metric === 'earnings' && !codes.length ? 'tracked' : sort.metric;
+  const sorted = rankProjects(rows, metric, currency, sort.descending);
+  const chooseSort = (value: Metric, label: string) => {
+    const selected = value === metric;
+    const Icon = sort.descending ? ArrowDown : ArrowUp;
+    return (
+      <button
+        aria-label={'Sort by ' + (value === 'earnings' ? 'estimated earnings' : value + ' hours')}
+        aria-pressed={selected}
+        aria-description={selected ? (sort.descending ? 'Highest first' : 'Lowest first') : undefined}
+        onClick={() => setSort({ ...sort, metric: value, descending: !selected || !sort.descending })}
+      >
+        {label}
+        {selected && <Icon aria-hidden />}
+      </button>
+    );
+  };
+  const openProject = (id?: number) => {
+    const row = document.getElementById(id === undefined ? 'hours-compared' : 'overages-' + id);
+    if (!row) return;
+    if (id !== undefined) row.closest('details')!.open = true;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: id === undefined ? 'start' : 'center' });
+  };
+  const reviewNext = () => openProject(sorted.find((r) => r.flagged || r.pending)?.projectId);
+  const timeline =
+    pinned &&
+    pinned.revision === ui.state.revision &&
+    pinned.day === dayStart(at) &&
+    pinned.trend.some((m) => m.month === from)
+      ? pinned.trend
+      : trend;
+  const points = timeline.map((m) => (m.month === from ? { ...m, tracked } : m));
+  const selectMonth = (month: number) => {
+    if (month === from) return;
+    setPinned({ trend: points, revision: ui.state.revision, day: dayStart(at) });
+    focusMonth.current = true;
+    ui.setDate(month === monthStart(ui.now) ? dayStart(ui.now) : month);
   };
   return (
-    <div className={'billing-report' + (hidden ? ' hours-only' : '')} ref={container}>
+    <div className={'billing-report' + (showMoney ? '' : ' hours-only')} ref={container}>
       <div className="reporthead billing-totals">
         {(!monthly || !showMoney) && (
           <div className="stat">
@@ -396,6 +431,20 @@ export function BillingReportView({ ui }: { ui: UI }) {
           </div>
         )}
       </div>
+      {monthly && (
+        <ReportCharts
+          projects={byId}
+          rows={rows}
+          report={report}
+          trend={points}
+          now={ui.now}
+          hidden={!showMoney}
+          options={charts}
+          change={(updates) => setCharts({ ...charts, ...updates })}
+          select={selectMonth}
+          open={openProject}
+        />
+      )}
       {hasReviews && (
         <div className="spread review-callout">
           <div className="stack">
@@ -433,19 +482,17 @@ export function BillingReportView({ ui }: { ui: UI }) {
       </div>
       <div className="report-actions">
         <div className="row">
-          <h2>Projects</h2>
-          {!hidden && trend.some((t) => Object.keys(t.earnings).length > 0) && (
-            <button
-              className="tlink"
-              onClick={() => {
-                const chart = container.current?.querySelector<HTMLElement>('.earnings-trend');
-                chart?.focus({ preventScroll: true });
-                chart?.scrollIntoView({ block: 'start' });
-              }}
-            >
-              <ChartColumn />
-              6-month trend
-            </button>
+          <h2 id="hours-compared" tabIndex={-1}>
+            Hours compared
+          </h2>
+          <HoursKey />
+          {metric === 'earnings' && (
+            <CurrencyPicker
+              codes={codes}
+              selected={currency}
+              label="Sort currency"
+              change={(currency) => setSort({ ...sort, currency })}
+            />
           )}
         </div>
         <details className="billing-notes">
@@ -473,26 +520,29 @@ export function BillingReportView({ ui }: { ui: UI }) {
         </details>
       </div>
       {!!projects.length && (
-        <div className="billing-line groupname" aria-hidden>
+        <div className="billing-line groupname" role="group" aria-label="Sort projects">
           <span>Project</span>
+          <span className="bar-scale">
+            0 <span>{budgetTime(maxHours)}</span>
+          </span>
+          {chooseSort('tracked', 'Tracked')}
+          {chooseSort('billable', 'Billable')}
+          {showMoney && (codes.length ? chooseSort('earnings', 'Estimated') : <span>Estimated</span>)}
           <span>Hour budget</span>
-          <span>Tracked</span>
-          <span>Billable</span>
-          {!hidden && <span>Estimated</span>}
           <span>Details</span>
         </div>
       )}
-      {projects.map((item) => (
+      {sorted.map((item) => (
         <ProjectLine
           key={item.projectId}
           item={item}
           ui={ui}
-          extra={extra.totals.get(item.projectId) ?? 0}
+          maxHours={maxHours}
+          showMoney={showMoney}
           decide={decide}
         />
       ))}
       {!projects.length && <div className="blank">No time tracked in this period</div>}
-      {!hidden && <Trend trend={trend} ui={ui} />}
     </div>
   );
 }

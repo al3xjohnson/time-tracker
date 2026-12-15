@@ -38,7 +38,7 @@ The duration preview keeps the original start when possible. If the new end woul
 
 Use the arrows to move one day, week or month. Select the date range to [choose a week](screenshots/week-picker.png). If three projects run from 9 to 10, the report shows one hour elapsed and three project hours.
 
-Choose [Billing or Budget](docs/guide.md#project-billing-and-hour-budgets) in the project editor, or go straight to either section from the project list. Timers show remaining time and the mini timer flags warnings. Month shows estimated earnings, a projection for the current month and a six-month comparison by currency. Select a project row to see its daily breakdown and overages. **Review overages** takes you to the first unresolved decision.
+Choose [Billing or Budget](docs/guide.md#project-billing-and-hour-budgets) in the project editor, or go straight to either section from the project list. Timers show remaining time and the mini timer flags warnings. Month shows a six-month trend, project shares and budget usage. Compare tracked and billable hours or select a currency for estimated earnings. The current month also includes a month-end projection. Select a project row to see its daily breakdown and overages. **Review overages** takes you to the first unresolved decision.
 
 ## Settings and local access
 

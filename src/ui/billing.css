@@ -642,12 +642,35 @@
   }
   .billing-report .billing-line {
     display: grid;
-    --duration-columns: repeat(2, minmax(79px, 10%));
-    grid-template-columns: minmax(0, 1fr) minmax(170px, 23%) var(--duration-columns) minmax(110px, 15%) 101px;
+    --duration-columns: repeat(2, minmax(70px, 8%));
+    grid-template-columns:
+      minmax(160px, 1.55fr) minmax(98px, 1fr) var(--duration-columns) minmax(108px, 13%)
+      minmax(156px, 18%) 96px;
     gap: 12px;
     align-items: center;
-    &.groupname > :nth-child(n + 3) {
-      text-align: right;
+    &.groupname {
+      padding-block: 6px;
+      .bar-scale {
+        display: flex;
+        justify-content: space-between;
+        font-size: 11px;
+        font-weight: 650;
+      }
+      button {
+        min-height: 28px;
+        justify-content: flex-end;
+        gap: 2px;
+        &[aria-pressed='true'] {
+          color: var(--brand);
+        }
+        svg {
+          width: 13px;
+          height: 13px;
+        }
+      }
+      > :last-child {
+        text-align: right;
+      }
     }
     .project-title {
       display: flex;
@@ -703,7 +726,9 @@
     }
   }
   .billing-report.hours-only .billing-line {
-    grid-template-columns: minmax(0, 1fr) minmax(170px, 24%) repeat(2, minmax(79px, 11%)) 101px;
+    grid-template-columns:
+      minmax(170px, 1.2fr) minmax(98px, 1fr) var(--duration-columns) minmax(170px, 21%)
+      96px;
   }
   .billing-project {
     font-size: 13px;
@@ -753,7 +778,7 @@
       }
     }
   }
-  @container stage (width < 935px) {
+  @container stage (width < 820px) {
     .billing-report:not(.hours-only) .billing-totals {
       grid-auto-flow: row;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -761,8 +786,18 @@
         border: 0;
       }
     }
+  }
+  @container stage (width < 935px) {
     .billing-report .billing-line.groupname {
-      display: none;
+      display: flex;
+      justify-content: flex-start;
+      flex-wrap: wrap;
+      > span {
+        display: none;
+      }
+      &::before {
+        content: 'Sort by';
+      }
     }
     .billing-report .billing-project .billing-line {
       grid-template-columns: repeat(3, minmax(0, 1fr)) 100px;
@@ -772,7 +807,13 @@
       }
       .balance {
         grid-column: 3 / -1;
+        grid-row: 1;
       }
+      .hour-bars {
+        grid-column: 1/-1;
+        grid-row: 2;
+      }
+
       .amount-cell {
         text-align: left;
         gap: 3px;
@@ -786,6 +827,13 @@
     }
   }
   @container stage (width < 515px) {
+    .billing-report .report-actions {
+      grid-template-columns: 1fr;
+      gap: 3px;
+    }
+    .billing-report .billing-notes summary {
+      margin-left: 0;
+    }
     .billing-report .review-callout {
       flex-wrap: wrap;
     }
@@ -802,99 +850,23 @@
         grid-column: 1/-1;
         grid-row: 2;
       }
+      .hour-bars {
+        grid-row: 3;
+      }
     }
     .billing-report.hours-only .billing-totals {
       grid-auto-flow: row;
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
-  .earnings-trend {
-    display: grid;
-    gap: 16px;
-    margin: 26px 0 12px;
-  }
-  .earnings-trend .spread {
-    flex-wrap: wrap;
-  }
-  .trend {
-    display: grid;
-    gap: 6px;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-  .trend button {
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    min-width: 0;
-    white-space: normal;
-    padding: 8px 3px;
-    font-size: 12px;
-    color: var(--dim);
-  }
-  .trend-value {
-    overflow-wrap: anywhere;
-    max-width: 100%;
-  }
-  .trend button[aria-pressed='true'] {
-    color: var(--brand);
-    background: var(--tint);
-  }
-  .bar-track {
-    display: flex;
-    height: 78px;
-    width: min(100%, 40px);
-    align-items: flex-end;
-    background: var(--shade);
-    border-radius: 5px;
-  }
-  .bar-track > span {
-    background: var(--brand);
-    width: 100%;
-    border-radius: 5px;
-  }
   @container stage (width < 680px) {
     .budget-warning .row {
       margin-left: auto;
-    }
-    .trend {
-      grid-template-columns: 1fr;
-      gap: 0;
-    }
-    .trend button {
-      display: grid;
-      grid-template-columns: 3em 1fr minmax(8em, auto);
-      padding: 7px 5px;
-    }
-    .trend button > span:first-child {
-      grid-column: 3;
-      grid-row: 1;
-      text-align: right;
-    }
-    .trend button > span:last-child {
-      grid-column: 1;
-      grid-row: 1;
-      text-align: left;
-    }
-    .bar-track {
-      grid-column: 2;
-      grid-row: 1;
-      width: 100%;
-      height: 10px;
-      writing-mode: vertical-lr;
-      align-items: flex-start;
-    }
-    .bar-track > span {
-      width: auto;
-      height: 100%;
     }
   }
   @media (forced-colors: active) {
     .meter progress {
       appearance: auto;
-    }
-    .bar-track > span {
-      forced-color-adjust: none;
-      background: Highlight;
     }
   }
 }

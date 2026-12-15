@@ -212,6 +212,15 @@ export function ledger(data: Data, from: number, until: number, now: number, cha
   return {
     rows: result,
     meter,
+    // Use the same gross prefix sums as the meter, including days before the
+    // report window. A cap or a review changes the invoice, never the pace.
+    usageByDay({ projectId, budget: { basis }, from }: Meter, asOf: number) {
+      const history = balances.get(projectId) ?? [];
+      const prior = before(history, from)[basis];
+      return history
+        .filter(({ day }) => day >= from && day <= asOf)
+        .map((row) => ({ day: row.day, used: row[basis] - prior }));
+    },
     dailyTracked: (id: number, day: number) => days.get(id + ':' + day)?.tracked ?? 0,
   };
 }

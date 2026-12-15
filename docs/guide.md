@@ -52,13 +52,19 @@ For example, 19 hours plus three six-minute calls gives 19h 18m tracked. Roundin
 
 ### Read and share a report
 
-Choose a date and **Day**, **Week** or **Month** in **Reports**. Select a project row to see the budget period, eligible time and review decisions. In a weekly or monthly report, expand **Daily breakdown** and select a date to see its day report. Open **How totals are calculated** to check how overlap, rounding and budgets affect the totals.
+Choose **Day**, **Week** or **Month** in **Reports**, then pick a date. When a project has billing or a budget, Reports opens on **Month** by default. Under **Hours compared**, select **Tracked**, **Billable** or **Estimated** to sort projects. Select the same heading again to reverse the order. Open a project row to see its budget period, eligible time and review decisions. In a weekly or monthly report, expand **Daily breakdown** and select a date to see its day report. Open **How totals are calculated** to check how overlap, rounding and budgets affect the totals.
 
-**Reports → Month** shows estimated earnings from completed work. Select **6-month trend** to compare months by currency, then choose a bar to open that month. Running timers contribute tracked time. Unpriced work and pending billable overages stay out of earnings. Estimates do not record payments. For the current month, the projection uses each active project’s average calculated hours per calendar day through today, then applies scheduled rates and available billable allowances to the remaining days. There is no currency conversion.
+On **Month**, use the three views to explore the same report.
+
+- **6-month trend** compares estimated earnings or tracked and billable hours. Choose a month on the graph to update the totals and project list. Choose a project in the ranking to open its details.
+- **Project mix** shows each project’s share of tracked hours, billable hours or earnings. Select a slice or a project name to see its share. Select it again to return to the total.
+- **Budget pace** shows completed work in each project’s budget period as of today or the end of the selected month. Select a project to see when usage reached each percentage of the displayed limit. A weekly budget may include work from the previous month. Usage includes time beyond a billing cap.
+
+Earnings charts compare one currency at a time. Running timers contribute tracked time. Unpriced work and pending billable overages stay out of earnings. Estimates do not record payments. For the current month, the projection uses each active project’s average calculated hours per calendar day through today, then applies scheduled rates and available billable allowances to the remaining days. There is no currency conversion.
 
 **Export billing CSV** uses the same calculations as the selected report. Calculated hours show time before a hard cap. Eligible hours are the portion included after caps, exclusions and pending billable reviews. Daily rounding produces a project-day row. Notes stay out of this export.
 
-Turn on **Settings → Billing → Hide financial amounts** before screen sharing. Rate fields, earnings and charts disappear. **Export hours CSV** omits rates, currencies and monetary values. Turn amounts back on for a priced file. Full backups still contain rates. The ordinary [transfer CSV](#move-projects-and-entries-with-csv) keeps original timestamps and notes and omits billing details. Connected assistants do not receive rates, estimates or billing overrides.
+Select **Hide amounts** on Reports before screen sharing. This also turns on **Settings → Billing → Hide financial amounts**. Rates and earnings disappear, and you can still compare hours and budgets. **Export hours CSV** omits rates, currencies and monetary values. Turn amounts back on for a priced file. Full backups still contain rates. The ordinary [transfer CSV](#move-projects-and-entries-with-csv) keeps original timestamps and notes and omits billing details. Connected assistants do not receive rates, estimates or billing overrides.
 
 ## Local backups and restore
 

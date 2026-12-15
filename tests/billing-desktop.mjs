@@ -117,7 +117,7 @@ try {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       for (const node of document.querySelectorAll(
-        'main,dialog[open],.billing-report,.trend,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
+        'main,dialog[open],.billing-report,.monthly-toolbar,.chart-navigation,.chart-views,.trend,.share-row,.pace-list,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
       )) {
         if (node.scrollWidth > node.clientWidth + 1)
           throw Error(node.className + ' overflow ' + node.scrollWidth + ' > ' + node.clientWidth);
@@ -322,8 +322,34 @@ try {
   assert.deepEqual(t.earnings, { USD: 200000 });
   assert.deepEqual(t.held, { USD: 5000 });
   await go('Reports');
+  await p.getByRole('button', { name: 'Month', exact: true, pressed: true }).waitFor();
   await go('Month');
   if (offset) await p.getByTitle('Previous month').click();
+  const months = p.locator('.trend button');
+  const selectedMonth = p.locator('.trend button[aria-pressed=true]');
+  await selectedMonth.waitFor();
+  assert.equal(await months.count(), 6);
+  assert.match(await selectedMonth.getAttribute('title'), /2,?000\.00 USD/);
+  await snap('monthly-trend');
+  await go('Hours');
+  assert.equal(await p.locator('.trend-bars').count(), 6);
+  assert.match(await selectedMonth.getAttribute('title'), /19h 18m tracked, 20h 30m billable/);
+  const labels = await p.locator('.trend-label').allTextContents();
+  await months.first().press('Enter');
+  await p.locator('.trend button[aria-pressed=true]').filter({ hasText: labels[0] }).waitFor();
+  assert.equal(
+    await p.getByLabel('Choose month', { exact: true }).inputValue(),
+    local(date(offset - 5)).slice(0, 7),
+  );
+  assert.deepEqual(await p.locator('.trend-label').allTextContents(), labels);
+  assert.ok(await selectedMonth.evaluate((el) => el === document.activeElement));
+  assert.match(await p.locator('.billing-totals').innerText(), /6h 00m/);
+  await months.last().click();
+  await p.locator('.trend button[aria-pressed=true]').filter({ hasText: labels[5] }).waitFor();
+  await go('Earnings');
+  await p.getByTitle('Show details for Design studio').press('Enter');
+  await p.locator('.review[open] > summary').waitFor();
+  await p.locator('.review > summary').click();
   await go('Review overages');
   await p.locator('.review-line').waitFor();
   assert.match(await p.locator('.billing-totals').innerText(), /19h 18m/);
@@ -383,6 +409,12 @@ try {
   await go('Review overages');
   await p.locator('.review-line').waitFor();
   assert.equal(await p.locator('.earnings-trend').count(), 0);
+  assert.doesNotMatch(await p.locator('main').innerHTML(), /\$|USD|2,000|50\.00/);
+  assert.equal(await p.locator('.trend-bars').count(), 6);
+  await go('Project mix');
+  await go('Billable');
+  assert.match(await p.locator('.share-center').innerText(), /20h 30m/);
+  assert.equal(await p.getByRole('button', { name: 'Earnings', exact: true }).count(), 0);
   assert.doesNotMatch(await p.locator('main').innerHTML(), /\$|USD|2,000|50\.00/);
   await exportCsv(true);
   await go('Time entries');
@@ -607,12 +639,22 @@ try {
   await p.setViewportSize({ width: 640, height: 770 });
   await snap('monthly-dark');
   await audit('Dark and narrow monthly report');
+  await go('Budget pace');
+  await p.getByLabel('Project budget', { exact: true }).selectOption('2');
+  assert.match(await p.locator('.pace-caption').innerText(), /Lifetime/);
+  await snap('budget-compact');
+  await audit('Narrow budget chart');
   await go('6-month trend');
-  assert.ok(await p.locator('.earnings-trend').evaluate((el) => document.activeElement === el));
+  await p.getByRole('region', { name: 'Earnings trend' }).waitFor();
+  assert.ok(
+    await p
+      .getByRole('button', { name: '6-month trend', pressed: true })
+      .evaluate((el) => el === document.activeElement),
+  );
   await snap('trend-dark');
   await p.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await p.setViewportSize({ width: 1040, height: 840 });
-  await p.locator('main').evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await p.locator('main').evaluate((el) => (el.scrollTop = 0));
   await snap('trend');
   await go('Week');
   await p.locator('.billing-totals').waitFor();
@@ -757,6 +799,128 @@ try {
   await go('Cancel');
   await close();
   console.log('Budget quick picks, custom alerts, limit and saved dates passed.');
+  // A longer project list shares one set of figures across all graph views.
+  await dispatch(
+    project('Euro account', 1, {
+      currency: 'EUR',
+      rate: 85,
+      rounding: rule,
+      budget: { ...budget, thresholds: [], period: 'week' },
+    }),
+    project('Retainer', 2, { budget: { ...budget, overage: 'cap', minutes: 60 } }),
+    project('Unpriced work', 3, { rate: null, budget: null }),
+    project('Unused budget', 4, { budget: { ...budget, basis: 'tracked', period: 'quarter' } }),
+  );
+  const projectsByName = new Map((await getState(p)).projects.map((q) => [q.name, q.id]));
+  await dispatch(
+    entry(projectsByName.get('Euro account'), base, 60),
+    entry(projectsByName.get('Retainer'), base, 91),
+    entry(projectsByName.get('Unpriced work'), base, 15),
+  );
+  await p.setViewportSize({ width: 1056, height: 754 });
+  await go('Reports');
+  await go('Month');
+  if (offset) await p.getByTitle('Previous month').click();
+  const chartCode = p.getByRole('combobox', { name: 'Chart currency' });
+  await chartCode.selectOption('EUR');
+  assert.match(await selectedMonth.getAttribute('title'), /85\.00 EUR/);
+  assert.equal(await p.locator('.project-ranking .rank-row').count(), 5);
+  assert.match(await p.locator('.rank-row').first().innerText(), /Euro account/);
+  await chartCode.selectOption('USD');
+  assert.match(await p.locator('.rank-row').first().innerText(), /Design studio/);
+  await p.getByRole('button', { name: /See all \d+ projects/ }).click();
+  assert.ok(await p.locator('#hours-compared').evaluate((el) => el === document.activeElement));
+  const visibleRows = p.locator('.billing-project > summary');
+  const reportData = await report();
+  assert.equal(await visibleRows.count(), reportData.projects.length);
+  assert.equal(await visibleRows.locator('.hour-bars .report-bar').count(), 2 * reportData.projects.length);
+  await go('Sort by billable hours');
+  const order = () => visibleRows.evaluateAll((els) => els.map((el) => Number(el.id.split('-')[1])));
+  assert.deepEqual(
+    await order(),
+    reportData.projects.toSorted((a, b) => b.billable - a.billable).map((r) => r.projectId),
+  );
+  await go('Sort by billable hours');
+  assert.deepEqual(
+    await order(),
+    reportData.projects.toSorted((a, b) => a.billable - b.billable).map((r) => r.projectId),
+  );
+  await go('Sort by estimated earnings');
+  const sortCode = p.getByLabel('Sort currency');
+  await sortCode.selectOption('EUR');
+  assert.match(await visibleRows.first().innerText(), /Euro account/);
+  await sortCode.selectOption('USD');
+  assert.match(await visibleRows.first().innerText(), /Design studio/);
+  await snap('hours-compared');
+  await go('Sort by tracked hours');
+  await go('Project mix');
+  const shareRows = p.locator('button.share-row');
+  await go('Earnings');
+  await chartCode.selectOption('EUR');
+  const ring = p.locator('.share-ring');
+  assert.equal(await ring.locator('circle.project').count(), 1);
+  assert.match(await shareRows.first().innerText(), /Euro account[\s\S]*100%/);
+  assert.match(await p.locator('.share-center').innerText(), /85\.00/);
+  const rect = await ring.boundingBox();
+  await p.mouse.click(rect.x + rect.width * 0.92, rect.y + rect.height * 0.5);
+  assert.equal(await shareRows.first().getAttribute('aria-pressed'), 'true');
+  assert.match(await p.locator('.share-center').innerText(), /Euro account/);
+  await shareRows.first().press('Space');
+  assert.equal(await shareRows.first().getAttribute('aria-pressed'), 'false');
+  await chartCode.selectOption('USD');
+  await shareRows.filter({ hasText: 'Unpriced work' }).click();
+  assert.match(await p.locator('.share-center').innerText(), /No estimate in USD/);
+  await go('Tracked');
+  assert.ok((await ring.locator('circle.project').count()) > 5);
+  await snap('project-mix');
+  await audit('Project mix with multiple currencies and unpriced work');
+  await go('Budget pace');
+  const inspectBudget = async (name) => p.locator('.pace-row').filter({ hasText: name }).click();
+  await inspectBudget('Design studio');
+  assert.deepEqual(await p.locator('.pace-crossings strong').allTextContents(), [
+    '80%',
+    '85%',
+    '90%',
+    '95%',
+    '100%',
+  ]);
+  await inspectBudget('Retainer');
+  assert.match(await p.locator('.pace-caption').innerText(), /Billable hours before cap/);
+  const retainer = reportData.budgets.find((b) => b.projectId === projectsByName.get('Retainer'));
+  assert.ok(retainer.used > 60 * minute);
+  assert.equal(reportData.projects.find((q) => q.projectId === retainer.projectId).billable, 60 * minute);
+  await inspectBudget('Unused budget');
+  assert.match(await p.locator('.pace-caption').innerText(), /Tracked hours .*Q[1-4]/);
+  assert.match(await p.locator('.pace-detail').innerText(), /0 min of 20h/);
+  await inspectBudget('Euro account');
+  assert.match(await p.locator('.pace-note').innerText(), /only when usage goes over budget/);
+  await snap('budget-pace');
+  await audit('Budget chart with overage-only alerts');
+  await go('6-month trend');
+  await go('Hide amounts');
+  await selectedMonth.waitFor();
+  assert.equal((await getState(p)).billing.hideAmounts, true);
+  const noAmounts = async () =>
+    assert.doesNotMatch(await p.locator('main').innerHTML(), /Estimated|\$|€|USD|EUR|85\.00|2,000/);
+  await noAmounts();
+  await go('Project mix');
+  await noAmounts();
+  await go('Budget pace');
+  await noAmounts();
+  await go('Show amounts');
+  await p.locator('.pace-detail').waitFor();
+  assert.equal((await getState(p)).billing.hideAmounts, false);
+  await p.getByLabel('Choose month', { exact: true }).fill(local(date(-14)).slice(0, 7));
+  await p.getByText(/No active budgets/).waitFor();
+  await go('Project mix');
+  await p.getByText(/No projects recorded/).waitFor();
+  await go('6-month trend');
+  assert.equal(await p.locator('.trend-bars').count(), 6);
+  await go('This month');
+  await selectedMonth.waitFor();
+  console.log(
+    'Report graphs, table sorting, price privacy, project selection, threshold dates and currency separation passed.',
+  );
   await saveWindowCoverage(app);
   assert.deepEqual(errors, []);
   console.log(
