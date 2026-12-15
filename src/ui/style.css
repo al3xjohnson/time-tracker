@@ -1688,41 +1688,15 @@ select {
     width: 31px;
     height: 31px;
   }
-  .picker.weekly {
-    gap: 3px;
-    flex-wrap: wrap;
-  }
-  .weekly > .iconbutton {
-    height: 36px;
-    width: 34px;
-    color: var(--ink);
-  }
-  .weekly .ghost {
-    margin-left: 9px;
-    color: var(--brand);
-  }
   .weekrange {
-    padding: 0 10px;
-    min-height: 38px;
-    gap: 10px;
-    border-radius: 9px;
-    border: 1px solid var(--edge);
-    font-weight: 750;
     anchor-name: --week-button;
-  }
-  .weekrange svg:first-child {
-    color: var(--brand);
-  }
-  .weekrange svg:last-child {
-    color: var(--dim);
-    width: 15px;
   }
   .weekmenu {
     position: fixed;
     position-anchor: --week-button;
     inset: auto;
     top: anchor(bottom);
-    left: anchor(left);
+    left: min(anchor(left), 100vw - 312px);
     margin: 6px 0 0;
     padding: 10px;
     border-radius: 14px;
@@ -1769,7 +1743,8 @@ select {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
-  .datelabel {
+  .datelabel,
+  .weekrange {
     position: relative;
     overflow: hidden;
     font-weight: 760;

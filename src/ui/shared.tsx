@@ -13,8 +13,6 @@ import {
   Play,
   Square,
   Plus,
-  CalendarDays,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Timer,
@@ -251,6 +249,13 @@ export function AddTime({ ui, link = false }: { ui: UI; link?: boolean }) {
 const rangeTitle = (start: number) => dateLabel(start, true) + ' – ' + dateLabel(addDays(start, 6), true);
 function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number }) {
   const { sundayStart } = ui.state.settings;
+  const last = addDays(first, 6);
+  const year = new Date(today).getFullYear();
+  const range = new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: [first, last].every((t) => new Date(t).getFullYear() === year) ? undefined : 'numeric',
+  }).formatRange(first, last);
   const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   if (sundayStart) weekdays.unshift(weekdays.pop()!);
   // Open on the month containing the middle of the selected week.
@@ -295,11 +300,10 @@ function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number 
         className="weekrange"
         popoverTarget="report-weeks"
         title="Choose week"
+        aria-description={rangeTitle(first)}
         onClick={() => setMonth(addDays(first, 3))}
       >
-        <CalendarDays />
-        <span aria-live="polite">{rangeTitle(first)}</span>
-        <ChevronDown />
+        <span aria-live="polite">{range}</span>
       </button>
       <div popover="auto" id="report-weeks" className="weekmenu" role="group" aria-label="Choose week">
         <div className="spread">
@@ -346,7 +350,7 @@ export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
   const days = weekly ? 7 : 1;
   const period = weekly ? 'week' : 'day';
   return (
-    <div className={weekly ? 'row picker weekly' : 'row picker'}>
+    <div className="row picker">
       <button
         className="iconbutton"
         title={'Previous ' + period}
@@ -358,7 +362,7 @@ export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
         <WeekRange ui={ui} first={first} today={today} />
       ) : (
         <label className="datelabel">
-          <span>{dateLabel(ui.date, true)}</span>
+          <span aria-live="polite">{dateLabel(ui.date, true)}</span>
           <input
             aria-label="Choose day"
             type="date"

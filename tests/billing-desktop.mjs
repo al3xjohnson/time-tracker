@@ -117,7 +117,7 @@ try {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       for (const node of document.querySelectorAll(
-        'main,dialog[open],.billing-report,.monthly-toolbar,.chart-navigation,.chart-views,.trend,.share-row,.pace-list,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
+        'main,dialog[open],.billing-report,.report-toolbar,.chart-navigation,.chart-views,.trend,.share-row,.pace-list,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
       )) {
         if (node.scrollWidth > node.clientWidth + 1)
           throw Error(node.className + ' overflow ' + node.scrollWidth + ' > ' + node.clientWidth);
@@ -656,10 +656,36 @@ try {
   await p.setViewportSize({ width: 1040, height: 840 });
   await p.locator('main').evaluate((el) => (el.scrollTop = 0));
   await snap('trend');
-  await go('Week');
-  await p.locator('.billing-totals').waitFor();
-  await go('Day');
-  await p.locator('.billing-totals').waitFor();
+
+  // Keep the controls under the pointer when switching periods or leaving a date field.
+  const reportControls = async () => {
+    await p.locator('.billing-totals').waitFor();
+    return p.locator('.report-toolbar').evaluate((bar) => {
+      const bounds = bar.getBoundingClientRect();
+      return ['h1', '.picker > .iconbutton', '.seg', '.privacy-control', '.outline'].map((selector) => {
+        const rect = bar.querySelector(selector).getBoundingClientRect();
+        if (rect.right > bounds.right + 1 || rect.left < bounds.left - 1)
+          throw Error(selector + ' outside report header');
+        return [rect.x, rect.y - bounds.y, bounds.height].map(Math.round);
+      });
+    });
+  };
+  for (const width of [1056, 680, 404, 1024]) {
+    await p.setViewportSize({ width, height: 720 });
+    await go('Month');
+    const monthControls = await reportControls();
+    await p.getByLabel('Choose month', { exact: true }).focus();
+    assert.deepEqual(await reportControls(), monthControls, 'Month field focus at ' + width);
+    for (const name of ['Week', 'Day']) {
+      await go(name);
+      await p.getByRole('button', { name, exact: true, pressed: true }).waitFor();
+      assert.deepEqual(await reportControls(), monthControls, name + ' controls at ' + width);
+    }
+    // Include a week long enough to display two years and the return-to-current shortcut.
+    if (width === 1056) await chooseDay.fill('2024-12-30');
+  }
+  await go('Today');
+  await p.setViewportSize({ width: 1040, height: 840 });
   await go('Time entries');
   await chooseDay.fill(weekDay);
   await go('Add time');
@@ -898,6 +924,9 @@ try {
   await audit('Budget chart with overage-only alerts');
   await go('6-month trend');
   await go('Hide amounts');
+  // A selected month also exists on the old chart while the preference is being saved.
+  await p.getByRole('button', { name: 'Show amounts', exact: true }).waitFor();
+  await p.getByRole('region', { name: 'Hours trend' }).waitFor();
   await selectedMonth.waitFor();
   assert.equal((await getState(p)).billing.hideAmounts, true);
   const noAmounts = async () =>
@@ -907,7 +936,14 @@ try {
   await noAmounts();
   await go('Budget pace');
   await noAmounts();
+  for (const period of ['Week', 'Day', 'Month']) {
+    await go(period);
+    await p.locator('.billing-totals').waitFor();
+    await p.getByRole('button', { name: 'Export hours CSV' }).waitFor();
+    await noAmounts();
+  }
   await go('Show amounts');
+  await p.getByRole('button', { name: 'Hide amounts', exact: true }).waitFor();
   await p.locator('.pace-detail').waitFor();
   assert.equal((await getState(p)).billing.hideAmounts, false);
   await p.getByLabel('Choose month', { exact: true }).fill(local(date(-14)).slice(0, 7));

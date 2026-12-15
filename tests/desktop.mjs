@@ -312,11 +312,20 @@ try {
           day: 'numeric',
           year: day.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
         });
+      const first = new Date(day);
       const from = label();
       day.setDate(day.getDate() + 6);
-      return from + ' – ' + label();
+      const year = new Date().getFullYear();
+      const compact = new Intl.DateTimeFormat(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: first.getFullYear() === year && day.getFullYear() === year ? undefined : 'numeric',
+      }).formatRange(first, day);
+      return { full: from + ' – ' + label(), compact };
     }, firstDay);
-    assert.equal(await page.locator('.weekrange span').textContent(), expected);
+    const week = page.getByTitle('Choose week');
+    assert.equal(await week.getAttribute('aria-description'), expected.full);
+    assert.equal(await week.textContent(), expected.compact);
   };
   await page.getByTitle('Choose week').click();
   await page.getByLabel('Jump to month').fill('2024-12');

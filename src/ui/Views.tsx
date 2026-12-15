@@ -529,24 +529,12 @@ export function Reports({ ui }: { ui: UI }) {
   const showBilling = monthly || billing;
   return (
     <>
-      {monthly ? (
-        <div className="monthly-toolbar">
-          <h1 tabIndex={-1}>{pages.reports[0]}</h1>
-          {picker}
-          {periods}
-          <ReportExport key={date} ui={ui} />
-        </div>
-      ) : (
-        <>
-          <Heading title={pages.reports[0]}>
-            {showBilling ? <ReportExport key={ui.period + ':' + date} ui={ui} /> : periods}
-          </Heading>
-          <div className="spread report-toolbar">
-            {picker}
-            {showBilling && periods}
-          </div>
-        </>
-      )}
+      <div className="report-toolbar">
+        <h1 tabIndex={-1}>{pages.reports[0]}</h1>
+        {picker}
+        {periods}
+        <ReportExport key={ui.period + ':' + date} ui={ui} />
+      </div>
       <HistoryStatus ui={ui} />
       {showBilling ? (
         <BillingReportView ui={ui} />

@@ -534,9 +534,6 @@
   .budget-warning svg {
     color: var(--bad);
   }
-  .report-toolbar {
-    flex-wrap: wrap;
-  }
   .report-export {
     justify-content: flex-end;
     small {
