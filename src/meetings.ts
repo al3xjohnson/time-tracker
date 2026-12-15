@@ -34,6 +34,7 @@ export type CalendarAccount = {
   error?: string;
 };
 export type CalendarStatus = {
+  configured: Provider[];
   settings: CalendarSettings;
   accounts: CalendarAccount[];
   pending: Suggestion[];
@@ -51,6 +52,9 @@ export const calendarTask = z.discriminatedUnion('op', [
     daily: z.boolean(),
     time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   }),
+  // Built-in sign-in accepts no client overrides. Custom registration is
+  // a separate, explicit action under Advanced.
+  z.strictObject({ op: z.literal('signIn'), provider, shared: z.boolean().optional() }),
   z.strictObject({
     op: z.literal('connect'),
     provider,

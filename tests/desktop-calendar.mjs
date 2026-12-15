@@ -14,6 +14,7 @@ import {
 } from './desktop-fixture.mjs';
 
 const dir = await tempHome();
+const expectFixtures = process.env.CLOCKSTITCH_EXPECT_CALENDAR_CLIENTS === '1';
 const samples = process.env.CLOCKSTITCH_CALENDAR_SHOTS;
 let app;
 try {
@@ -56,10 +57,60 @@ try {
   await go('Create project');
   await go('Settings');
   await go('Integrations');
-  for (const provider of ['Google Calendar', 'Outlook']) {
-    await go('Connect ' + provider);
-    await page.getByLabel('Application client ID').waitFor();
-    await page.keyboard.press('Escape');
+  const configured = await page.evaluate(
+    async () => (await window.clockstitch.calendar({ op: 'status' })).status.configured,
+  );
+  if (expectFixtures) assert.deepEqual(configured, ['google', 'outlook']);
+  await page.evaluate(axe.source);
+  for (const [provider, name, issuer] of [
+    ['google', 'Google Calendar', 'Google'],
+    ['outlook', 'Outlook', 'Microsoft'],
+  ]) {
+    const builtIn = configured.includes(provider);
+    const button = page.getByRole('button', { name: 'Sign in with ' + issuer });
+    for (const [width, theme] of [
+      [680, 'dark'],
+      [1056, 'light'],
+    ]) {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.setViewportSize({ width, height: 790 });
+      await go('Connect ' + name);
+      const dialog = page.getByRole('dialog');
+      await dialog.waitFor();
+      assert.equal(await dialog.getByLabel('Application client ID').count(), 0);
+      if (builtIn) {
+        await button.waitFor();
+        assert.ok(await button.evaluate((el) => document.activeElement === el));
+      } else {
+        await dialog.getByText(/Use Advanced/).waitFor();
+        assert.equal(await button.count(), 0);
+      }
+      if (samples) {
+        await mkdir(samples, { recursive: true });
+        await dialog.screenshot({
+          scale: 'css',
+          path: join(samples, 'connect-' + provider + '-' + theme + '.png'),
+        });
+      }
+      const advanced = dialog.getByRole('button', { name: 'Advanced' });
+      await advanced.focus();
+      await page.keyboard.press('Enter');
+      await dialog.getByLabel('Application client ID').fill('custom-id');
+      if (provider === 'google') await dialog.getByLabel('Desktop client secret (if issued)').fill('private');
+      assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+      await advanced.click();
+      assert.equal(await dialog.getByLabel('Application client ID').count(), 0);
+      const problems = await page.evaluate(async () =>
+        (
+          await window.axe.run('dialog', {
+            runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] },
+          })
+        ).violations.map((v) => v.id),
+      );
+      assert.deepEqual(problems, []);
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+    }
   }
   await go('Reminders');
   await page.getByLabel('End-of-day review').uncheck();
@@ -184,7 +235,7 @@ try {
   await again.main.getByText('1 to review · 0 upcoming').waitFor();
   await click(again.main, 'Skip meeting');
   await again.main.getByText('All caught up').waitFor();
-  await checkAccounts(app, again.main);
+  await checkAccounts(app, again.main, configured);
   await checkRestoredMeetings(again.main);
   await saveWindowCoverage(app, 'main');
   await checkFiles(dir);
@@ -252,16 +303,30 @@ try {
   await clean(dir, app);
 }
 
-async function checkAccounts(app, page) {
+async function checkAccounts(app, page, configured) {
   page.setDefaultTimeout(6000);
   const go = (name) => click(page, name);
   // Keep OAuth and provider traffic local. Use the actual OS credential store.
-  await app.evaluate(({ Notification, shell }) => {
+  await app.evaluate(({ Notification, shell }, expectFixtures) => {
     Notification.isSupported = () => false;
     const callback = globalThis.fetch;
     let account = 0;
     shell.openExternal = async (url) => {
       const request = new URL(url);
+      if (expectFixtures) {
+        const expected = [
+          'google-app',
+          process.platform === 'darwin'
+            ? '123-mac.apps.googleusercontent.com'
+            : '123-windows.apps.googleusercontent.com',
+          '11111111-2222-4333-8444-555555555555',
+        ];
+        if (
+          request.searchParams.get('client_id') !== expected[account] ||
+          request.searchParams.has('client_secret')
+        )
+          throw Error('Incorrect sign-in registration');
+      }
       const target = new URL(request.searchParams.get('redirect_uri'));
       if (!['127.0.0.1', 'localhost'].includes(target.hostname)) throw Error('Unexpected sign-in redirect');
       target.searchParams.set('state', request.searchParams.get('state'));
@@ -316,13 +381,14 @@ async function checkAccounts(app, page) {
       if (url.pathname.endsWith('/calendarView')) return Response.json({ value: [] });
       throw Error('Unexpected provider request');
     };
-  });
+  }, expectFixtures);
   await go('New project');
   await page.getByLabel('Project name').fill('Client work');
   await go('Create project');
   await go('Settings');
   await go('Integrations');
   await go('Connect Google Calendar');
+  await go('Advanced');
   await page.getByLabel('Application client ID').fill('google-app');
   await page.getByLabel('Desktop client secret (if issued)').fill('fixture-client-secret');
   await go('Continue in browser');
@@ -338,14 +404,31 @@ async function checkAccounts(app, page) {
   };
   await save();
   await go('Add account for Google Calendar');
+  await go('Advanced');
   await page.getByLabel('Application registration').waitFor();
-  await go('Continue in browser');
+  if (configured.includes('google')) {
+    await go('Advanced');
+    await go('Sign in with Google');
+  } else await go('Continue in browser');
   await pick('Personal').waitFor();
   await save();
   await go('Connect Outlook');
-  await page.getByLabel('Application client ID').fill('outlook-app');
-  await go('Continue in browser');
+  if (configured.includes('outlook')) {
+    const signIn = page.getByRole('button', { name: 'Sign in with Microsoft' });
+    await signIn.waitFor();
+    assert.ok(await signIn.evaluate((el) => document.activeElement === el));
+    await page.keyboard.press('Enter');
+  } else {
+    await go('Advanced');
+    await page.getByLabel('Application client ID').fill('outlook-app');
+    await go('Continue in browser');
+  }
   await pick('Office').waitFor();
+  if (expectFixtures)
+    console.log(
+      'Built-in Google and Microsoft sign-in and advanced registration passed on',
+      process.platform,
+    );
   await save();
   const row = (label) => page.getByRole('group', { name: label, exact: true });
   const manage = async (label) => row(label).getByRole('button', { name: 'Manage calendars' }).click();

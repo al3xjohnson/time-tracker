@@ -170,7 +170,14 @@ export class Calendar {
     const files = Number(
       this.db.prepare("SELECT count(*) AS count FROM events WHERE source='ics'").get()!.count,
     );
-    return { accounts, settings: { ...this.settings }, pending, upcoming, files };
+    return {
+      configured: this.accounts.configured(),
+      accounts,
+      settings: { ...this.settings },
+      pending,
+      upcoming,
+      files,
+    };
   }
   private refresh() {
     if (this.stop.signal.aborted) return;
@@ -268,6 +275,7 @@ export class Calendar {
           this.saveSettings();
           message = 'Reminder preferences saved.';
           break;
+        case 'signIn':
         case 'connect':
         case 'addAccount':
         case 'reconnect': {

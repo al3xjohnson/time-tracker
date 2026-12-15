@@ -675,6 +675,16 @@ function createCalendar(store: Tracker) {
       throw Error('Credential storage unavailable');
   }
   return Calendar.open(join(dir, 'calendar.sqlite'), store, service, {
+    // The build replaces these three expressions with public IDs. A
+    // packaged app never takes its registration from the launch environment.
+    clientIds: {
+      outlook: process.env.CLOCKSTITCH_OUTLOOK_CLIENT_ID,
+      google: mac
+        ? process.env.CLOCKSTITCH_GOOGLE_MAC_CLIENT_ID
+        : process.platform === 'win32'
+          ? process.env.CLOCKSTITCH_GOOGLE_WINDOWS_CLIENT_ID
+          : undefined,
+    },
     readFile: importInvites,
     login: (client, signal) => authorize(client, (url) => shell.openExternal(url), signal),
     encrypt: async (data) => {

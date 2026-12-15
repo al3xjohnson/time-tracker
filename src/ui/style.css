@@ -2471,6 +2471,9 @@ select {
     padding: 12px 0;
     min-width: 0;
   }
+  .calendar-advanced {
+    justify-self: start;
+  }
   .calendar-provider h3 {
     display: flex;
     align-items: center;

@@ -37,7 +37,7 @@ const makeProject = (name: string) => ({
   color: 0,
   icon: 1,
 });
-async function setup(t: TestContext) {
+async function setup(t: TestContext, clientIds: { google?: string; outlook?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'cs-calendar-'));
   const clock = { now: noon },
     time = () => clock.now;
@@ -66,6 +66,7 @@ async function setup(t: TestContext) {
       db,
       service,
       {
+        clientIds,
         publish: (s) => publications.push(s),
         encrypt: (data) => auth.encrypt(data),
         decrypt: (data) => auth.decrypt(data),
@@ -417,6 +418,75 @@ const choose = (account: CalendarAccount, ...projects: (number | undefined | fal
     projectId: projects[i] || undefined,
   })),
 });
+test('Built-in sign-in uses only configured IDs and pins the grant across build changes', async (t) => {
+  const clientIds = { outlook: 'clockstitch-ms', google: 'clockstitch-google' };
+  const { run, auth, restart } = await setup(t, clientIds);
+  const signIns: Client[] = [];
+  auth.login = async (client) => {
+    signIns.push(client);
+    return { access: 'access', refresh: 'private-refresh' };
+  };
+  const renewed: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL | string, options: RequestInit) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/token')) {
+      const body = options.body as URLSearchParams;
+      renewed.push(body.get('client_id')!);
+      assert.equal(body.has('client_secret'), false);
+      return Response.json({ access_token: 'access' });
+    }
+    if (path.endsWith('/calendarList')) return Response.json(googleList);
+    return Response.json({ value: [{ id: 'office', name: 'Office', isDefaultCalendar: true }] });
+  });
+  const status = (await run({ op: 'status' })).status!;
+  assert.deepEqual(status.configured, ['google', 'outlook']);
+  for (const override of [{ clientId: 'other-app' }, { secret: 'wrong' }])
+    assert.ok((await run({ op: 'signIn', provider: 'google', ...override })).error);
+  const google = await run({ op: 'signIn', provider: 'google' });
+  const outlook = await run({ op: 'signIn', provider: 'outlook', shared: true });
+  assert.ifError(google.error);
+  assert.ifError(outlook.error);
+  assert.deepEqual(signIns, [
+    { provider: 'google', clientId: clientIds.google, secret: undefined, shared: false },
+    { provider: 'outlook', clientId: clientIds.outlook, secret: undefined, shared: true },
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify([status, google, outlook]),
+    /clockstitch-ms|clockstitch-google|private-refresh/,
+  );
+  clientIds.outlook = 'replacement-id';
+  clientIds.google = '';
+  await restart();
+  for (const accountId of [google.accountId, outlook.accountId]) {
+    assert.ifError((await run({ op: 'sync', accountId })).error);
+    assert.ifError(
+      (await run({ op: 'reconnect', accountId, shared: accountId === outlook.accountId })).error,
+    );
+  }
+  assert.deepEqual(renewed, ['clockstitch-google', 'clockstitch-ms']);
+  assert.deepEqual(signIns.slice(2), signIns.slice(0, 2));
+});
+
+test('Missing built-in registration stops before secure storage or sign-in and permits custom setup', async (t) => {
+  const { run, auth } = await setup(t, { outlook: 'desktop-id' });
+  const encrypt = t.mock.method(auth, 'encrypt');
+  const login = t.mock.method(auth, 'login');
+  assert.deepEqual((await run({ op: 'status' })).status?.configured, ['outlook']);
+  assert.match((await run({ op: 'signIn', provider: 'google' })).error!, /Advanced/);
+  assert.equal(encrypt.mock.callCount(), 0);
+  assert.equal(login.mock.callCount(), 0);
+  t.mock.method(globalThis, 'fetch', async () => Response.json(googleList));
+  const connected = await run({
+    op: 'connect',
+    provider: 'google',
+    clientId: 'custom-id',
+    secret: 'custom-secret',
+  });
+  assert.ifError(connected.error);
+  assert.equal(login.mock.calls[0].arguments[0].clientId, 'custom-id');
+  assert.equal(login.mock.calls[0].arguments[0].secret, 'custom-secret');
+});
+
 test('Account refresh persists rotations, rejects partial failures and disconnects without modifying tracked time', async (t) => {
   const { run, clock, calendar, publications } = await setup(t);
   let failure = false,

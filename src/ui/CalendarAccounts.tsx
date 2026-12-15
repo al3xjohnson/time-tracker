@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CalendarDays, Plus, RefreshCw } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronRight, Plus, RefreshCw } from 'lucide-react';
 import { providers, sourceNames, type Provider, type CalendarTask, type CalendarAccount } from '../meetings';
 import { ordered } from '../model';
 import { api, type UI } from './shared';
@@ -19,6 +19,7 @@ type Actions = {
 function SignIn({
   accounts,
   provider,
+  configured,
   existing,
   show,
   run,
@@ -27,19 +28,25 @@ function SignIn({
 }: Actions & {
   provider: Provider;
   accounts: CalendarAccount[];
+  configured?: boolean;
   existing?: CalendarAccount;
 }) {
-  const [registration, setRegistration] = useState(existing?.id ?? accounts[0]?.id ?? '');
+  const [advanced, setAdvanced] = useState(false);
+  const [registration, setRegistration] = useState(accounts[0]?.id ?? '');
+  const issuer = provider === 'google' ? 'Google' : 'Microsoft';
+  const standard = !existing && !advanced;
+  const unavailable = standard && !configured;
   const title = existing ? 'Reconnect ' + sourceNames[provider] : 'Connect ' + sourceNames[provider];
   return (
     <Dialog title={title} close={() => show()}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (busy) return;
+          if (busy || unavailable) return;
           const data = new FormData(event.currentTarget);
           const shared = data.has('shared');
           if (existing) void run({ op: 'reconnect', accountId: existing.id, shared });
+          else if (standard) void run({ op: 'signIn', provider, shared });
           else if (registration) void run({ op: 'addAccount', accountId: registration, shared });
           else
             void run({
@@ -47,7 +54,7 @@ function SignIn({
               provider,
               shared,
               clientId: String(data.get('clientId')),
-              secret: String(data.get('secret') ?? ''),
+              secret: data.has('secret') ? String(data.get('secret')) : undefined,
             });
         }}
       >
@@ -58,10 +65,39 @@ function SignIn({
               : 'Sign in again as ' + existing.label + ' to keep your calendar selections.'}
           </p>
         )}
-        {!existing && !!accounts.length && (
+        {unavailable ? (
+          <p>
+            This build doesn’t include a Clockstitch registration for {issuer}. Use Advanced with your own app
+            registration, or import an .ics file instead.
+          </p>
+        ) : (
+          <p>
+            Choose your {issuer} account in your browser and allow read-only calendar access. You decide which
+            calendars to sync.
+          </p>
+        )}
+        {provider === 'outlook' && !unavailable && (
+          <label className="check">
+            <input type="checkbox" name="shared" defaultChecked={existing?.shared} />
+            Request read access to shared calendars
+          </label>
+        )}
+        {!existing && (
+          <button
+            type="button"
+            className="tlink calendar-advanced"
+            disabled={busy}
+            data-initial={unavailable || undefined}
+            aria-expanded={advanced}
+            onClick={() => setAdvanced(!advanced)}
+          >
+            {advanced ? <ChevronDown /> : <ChevronRight />} Advanced
+          </button>
+        )}
+        {advanced && !!accounts.length && (
           <label>
             Application registration
-            <select data-initial value={registration} onChange={(e) => setRegistration(e.target.value)}>
+            <select value={registration} onChange={(e) => setRegistration(e.target.value)}>
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>
                   Use the same app as {a.label}
@@ -71,7 +107,7 @@ function SignIn({
             </select>
           </label>
         )}
-        {!registration && (
+        {advanced && !registration && (
           <>
             <p>
               {provider === 'google'
@@ -80,7 +116,7 @@ function SignIn({
             </p>
             <label>
               Application client ID
-              <input data-initial required minLength={5} maxLength={256} name="clientId" autoComplete="off" />
+              <input required minLength={5} maxLength={256} name="clientId" autoComplete="off" />
             </label>
             {provider === 'google' && (
               <label>
@@ -90,16 +126,6 @@ function SignIn({
             )}
           </>
         )}
-        {provider === 'outlook' && (
-          <label className="check">
-            <input type="checkbox" name="shared" defaultChecked={existing?.shared} />
-            Request read access to shared calendars
-          </label>
-        )}
-        <p>
-          Choose your account and approve read-only access in your browser. You decide which calendars to
-          sync.
-        </p>
         {busy && <p role="status">Waiting for approval in your browser…</p>}
         {error && (
           <p role="alert" className="error">
@@ -110,9 +136,11 @@ function SignIn({
           <button className="ghost" type="button" onClick={() => show()}>
             {busy ? 'Close' : 'Cancel'}
           </button>
-          <button className="primary" disabled={busy}>
-            Continue in browser
-          </button>
+          {!unavailable && (
+            <button className="primary" data-initial disabled={busy}>
+              {advanced ? 'Continue in browser' : 'Sign in with ' + issuer}
+            </button>
+          )}
         </div>
       </form>
     </Dialog>
@@ -386,6 +414,7 @@ export function CalendarConnections({ ui }: { ui: UI }) {
         <SignIn
           {...actions}
           provider={panel.provider}
+          configured={ui.calendar!.configured.includes(panel.provider)}
           accounts={accounts.filter((a) => a.provider === panel.provider)}
         />
       )}

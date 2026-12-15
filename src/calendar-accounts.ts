@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { CalendarStorage, transaction, type Protection } from './calendar-storage';
 import { dayStart, addDays } from './model';
-import type { CalendarAccount, CalendarTask, Provider } from './meetings';
+import { providers, type CalendarAccount, type CalendarTask, type Provider } from './meetings';
 import { AccessLost, fetchCalendar, listCalendars, renew, type Grant, type Client } from './providers';
 
 export type AccountIO = Protection & {
+  clientIds?: Partial<Record<Provider, string>>;
   login: (client: Client, signal: AbortSignal) => Promise<{ access: string; refresh: string }>;
 };
 type Account = {
@@ -62,6 +63,9 @@ export class CalendarAccounts {
           a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) ||
           a.id.localeCompare(b.id),
       );
+  }
+  configured() {
+    return providers.filter((provider) => !!this.io.clientIds?.[provider]);
   }
   status(active: Set<number>): CalendarAccount[] {
     return this.db
@@ -123,8 +127,16 @@ export class CalendarAccounts {
     const remove = this.db.prepare('DELETE FROM calendars WHERE id=? AND accountId=?');
     for (const local of existing.values()) remove.run(local, id);
   }
-  async connect(task: Extract<CalendarTask, { op: 'connect' | 'addAccount' | 'reconnect' }>) {
+  async connect(task: Extract<CalendarTask, { op: 'signIn' | 'connect' | 'addAccount' | 'reconnect' }>) {
     if (this.signingIn) throw Error(busy);
+    if (task.op === 'signIn') {
+      const clientId = this.io.clientIds?.[task.provider];
+      if (!clientId)
+        return {
+          error: 'Sign-in is unavailable in this build. Use Advanced to supply your own registration.',
+        };
+      task = { op: 'connect', provider: task.provider, shared: task.shared, clientId };
+    }
     const source = task.op === 'connect' ? undefined : this.account(task.accountId);
     const prior = task.op === 'reconnect' ? source : undefined;
     if (source && this.busy.has(source.id)) throw Error(busy);

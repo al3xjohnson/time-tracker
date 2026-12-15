@@ -12,11 +12,11 @@ Find the copy in [**Settings → Manage backups**](../screenshots/backups.png). 
 
 This feature is in the development build. Open **Settings → Integrations → Calendars**. The local connector can stay off. No calendar access is requested until you choose a source.
 
-- **Google Calendar** supports multiple accounts. Enable the Google Calendar API in your Google Cloud project, configure the consent screen and create a [Desktop app OAuth client](https://developers.google.com/identity/protocols/oauth2/native-app). Add your account as a test user if the consent screen is in testing. Choose **Connect**, enter the client ID and desktop client secret from the registration, then approve read-only access to your [calendar list](https://developers.google.com/workspace/calendar/api/v3/reference/calendarList/list) and events in your browser.
-- **Outlook** supports personal and work accounts. Use a [Microsoft Entra desktop app registration](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration) supporting your account type. Configure the Mobile and desktop applications platform with the redirect URI `http://localhost` and delegated Microsoft Graph `Calendars.ReadBasic` permission. Choose **Connect**, enter the application client ID and approve the request in your browser. The app requests offline access for refresh. For [shared calendars](https://learn.microsoft.com/en-us/graph/outlook-get-shared-events-calendars), enable delegated `Calendars.Read.Shared` and check **Request read access to shared calendars** when connecting. Availability depends on the calendars your account can access. Your organization may require administrator consent.
+- **Google Calendar** — Choose **Connect**, then **Sign in with Google**. Allow read-only access to your calendar list and events.
+- **Outlook** — Choose **Connect**, then **Sign in with Microsoft**. Leave shared calendars unchecked for your own calendar. Choose **Request read access to shared calendars** if you also need calendars shared with you. Your organization may require administrator approval.
 - **Import .ics** reads a local UTF-8 calendar or invitation up to 8 MB. Enter your attendee email to filter your own declines on multi-person invitations. Imports skip meetings that started more than 30 days ago. Recurrences expand through the next 366 days. If a local time falls in a daylight-saving gap, the import skips that occurrence. Use a smaller date range for very large calendars. Import an updated invitation to refresh it. **Clear imports** removes file-based suggestions and leaves logged time intact.
 
-Use only a desktop registration you trust. Never enter a personal password, a web server secret or a service account key in Clockstitch. This build does not ship with provider registrations.
+Sign in on the provider’s website. Clockstitch never needs your password. If your build has no registration for a provider, ask the maintainer to [configure calendar sign-in](calendar-setup.md) or use **Advanced** with a desktop registration you trust. Only a custom Google desktop registration has an optional client secret field. Never enter a web client secret or a service account key.
 
 ### Choose calendars and optional projects
 
@@ -24,7 +24,7 @@ See how [calendar selections and optional defaults](images/calendar-projects.png
 
 1. After sign-in, select the calendars to sync and choose **Save calendars**. Only the primary calendar starts checked. Closing the picker before saving leaves the new account paused.
 2. Each calendar starts with **No default project**. You can leave it that way, select a project or clear it later. A default only suggests a project during review. It never starts a timer or logs time.
-3. Use **Add account** beside either provider for another sign-in. You can reuse an application registration or choose a different one. Each account has its own sign-in, selections and sync status.
+3. Use **Add account** beside either provider for another sign-in. The usual sign-in uses Clockstitch’s registration. **Advanced** lets you reuse another account’s registration or enter your own. Each account has its own sign-in, selections and sync status.
 4. **Sync now** refreshes that account’s calendar list and selected meetings. New calendars start unchecked. Go to **Manage calendars** to change selections, search a long list or update defaults. Uncheck all calendars to pause automatic sync. Unchecking a calendar clears its cached meetings. Invitations from other calendars stay available.
 5. In **Manage calendars**, use **Reconnect** to authorize the same account again. **Disconnect** removes only that account from this device after confirmation. Logged time stays in your history.
 
