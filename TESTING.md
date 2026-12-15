@@ -6,7 +6,22 @@ On a Mac, local tests of a development build run in the background by default. E
 
 To watch a run for debugging, use `CLOCKSTITCH_TEST_HEADED=1 npm run desktop:test`. The same setting works with `npm run test:all`, `npm run test:coverage:app` and individual test scripts. CI, tests of packaged executables and Windows runs keep their usual window behavior.
 
-[Local checks](#what-the-checks-cover) · [Performance limits](#measuring-responsiveness) · [Release test results](#release-test-results) · [Visual changes](#visual-changes) · [Direct upgrades](#direct-upgrades) · [CI and native installation](#ci-and-native-installation)
+[Verify one feature](#verify-one-feature) · [Local checks](#what-the-checks-cover) · [Performance limits](#measuring-responsiveness) · [Release test results](#release-test-results) · [Visual changes](#visual-changes) · [Direct upgrades](#direct-upgrades) · [CI and native installation](#ci-and-native-installation)
+
+## Verify one feature
+
+After the development setup, run one command from the repository root. Each command builds the app, runs the relevant Node suites and exercises the real desktop UI with an isolated profile. A graphical session is required.
+
+| Command | Desktop checks |
+| --- | --- |
+| `npm run verify -- timers` | Choose how to handle overlapping timers, run both and stop both. |
+| `npm run verify -- backups` | Create a manual backup, change projects, restore the saved state and undo with the safety copy. |
+| `npm run verify -- assistants` | Confirm a change in assistant permissions and revoke access. No live account is used. |
+| `npm run verify -- updates` | Reject an expired offer and accept a fresh one in a temporary app copy. Both are signed locally with a test key and use inert installer bytes. |
+
+Open the printed `index.html` path under `.cache/verify/`. Each run gets a new directory with a JSON report, step timings, test counts, logs and screenshots. Failures return a nonzero status. A failed build blocks the UI check so it cannot exercise stale output. If a test fails, the UI check still runs after a successful build. A desktop failure saves the error and captures available windows before cleanup. Check logs and images for local paths before sharing.
+
+These commands complement `npm run test:all` and the native installer checks in CI. They do not install an update, access a personal profile or verify public downloads.
 
 ## What the checks cover
 
