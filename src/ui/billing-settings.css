@@ -2,6 +2,10 @@
   &:has(.project-editor),
   &:has(.billing-date) {
     width: min(540px, 100%);
+    @media (width < 420px) {
+      max-width: calc(100vw - 16px);
+      padding-inline: 12px;
+    }
     .heading .iconbutton {
       margin-inline-end: 0;
     }
@@ -85,9 +89,13 @@
 
   .billing-pair {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(138px, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(var(--field-min, 138px), 100%), 1fr));
     gap: 10px;
     min-width: 0;
+  }
+
+  .budget-options {
+    --field-min: 176px;
   }
 
   &:has(.threshold-picker) {
@@ -194,6 +202,11 @@
         font-size: 13px;
         pointer-events: none;
       }
+    }
+  }
+  @container budget (width >= 435px) {
+    .budget-amount {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(156px, 1fr);
     }
   }
   @container budget (width < 435px) {

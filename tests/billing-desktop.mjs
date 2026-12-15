@@ -144,6 +144,18 @@ try {
   await go('Edit default rounding');
   await dialog.getByLabel('Effective from').fill(effective);
   const rounding = dialog.getByRole('combobox', { name: 'Rounding', exact: true });
+  await p.emulateMedia({ forcedColors: 'active' });
+  try {
+    assert.ok(
+      await rounding.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return style.appearance !== 'none' && style.backgroundImage === 'none';
+      }),
+      'Use the system dropdown arrow in forced colors',
+    );
+  } finally {
+    await p.emulateMedia({ forcedColors: 'none' });
+  }
   await rounding.selectOption('up');
   const increment = dialog.getByRole('combobox', { name: 'Increment', exact: true });
   await increment.selectOption('custom');
@@ -495,8 +507,34 @@ try {
   await savedDates.selectOption(effective);
   assert.equal(await hourlyRate.inputValue(), '100');
   assert.equal(await dialog.getByLabel('Currency').inputValue(), 'USD');
+  // At high zoom the arrow needs its own space, even for the longest budget choice.
+  const checkSelection = async (field) => {
+    await field.evaluate((el) => {
+      const style = getComputedStyle(el);
+      const start = parseFloat(style.paddingInlineStart);
+      const end = parseFloat(style.paddingInlineEnd);
+      const inset = parseFloat(style.getPropertyValue('--select-inset'));
+      if (style.backgroundImage === 'none' || !(inset >= start && end >= inset + 12))
+        throw Error('The dropdown arrow needs an inset and space beside the selection');
+      const available = el.clientWidth - start - end;
+      const context = document.createElement('canvas').getContext('2d');
+      context.font = style.font;
+      const label = el.selectedOptions[0].text;
+      if (context.measureText(label).width > available) throw Error('Clipped dropdown selection: ' + label);
+    });
+  };
+  await p.setViewportSize({ width: 404, height: 610 });
+  await checkSelection(rounding);
   await go('Budget');
-  await dialog.getByLabel('When over budget').selectOption('cap');
+  const overage = dialog.getByLabel('When over budget');
+  await overage.selectOption('cap');
+  await checkSelection(overage);
+  await p.setViewportSize({ width: 536, height: 680 });
+  const period = dialog.getByLabel('Budget period');
+  await period.selectOption('lifetime');
+  await checkSelection(period);
+  await period.selectOption('month');
+  await p.setViewportSize({ width: 1040, height: 840 });
   await saveTerms();
   const capped = (await report()).totals;
   assert.equal(capped.tracked, 1158 * minute);

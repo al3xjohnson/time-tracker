@@ -25,10 +25,10 @@ const sample = [5, 6, 15];
 const sampleTotal = sample.reduce((sum, n) => sum + n, 0);
 const validDate = (date: string) => date.length === 10 && date >= '1970-01-01';
 
-function describe(rule: Rounding) {
-  return rule.mode === 'off'
-    ? 'Off'
-    : modeNames[rule.mode] + ' · ' + rule.increment + ' min per ' + rule.scope;
+function describe(rule: Rounding, compact = false) {
+  if (rule.mode === 'off') return 'Off';
+  const unit = compact ? 'min/' : 'min per ';
+  return `${modeNames[rule.mode]} · ${rule.increment} ${unit}${rule.scope}`;
 }
 
 function EffectiveDate({
@@ -150,9 +150,10 @@ function RoundingFields({
         <select
           data-initial={!fallback || undefined}
           value={value.mode}
+          title={value.mode === 'inherit' ? describe(rule) : undefined}
           onChange={(e) => change({ ...value, mode: e.target.value as RuleDraft['mode'] })}
         >
-          {fallback && <option value="inherit">Use default · {describe(fallback)}</option>}
+          {fallback && <option value="inherit">Default · {describe(fallback, true)}</option>}
           {Object.entries(modeNames).map(([key, label]) => (
             <option key={key} value={key}>
               {label}
@@ -473,7 +474,7 @@ function BudgetFields({
           Enter 1 minute to 1,000,000 hours. Use whole hours with 0–59 extra minutes, or decimal hours alone.
         </small>
       )}
-      <div className="billing-pair">
+      <div className="billing-pair budget-options">
         <label>
           Count toward limit
           <select

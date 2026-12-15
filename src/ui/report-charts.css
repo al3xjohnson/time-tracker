@@ -197,10 +197,12 @@
       }
     }
     .report-currency {
-      background: var(--paper);
+      --select-inset: 8px;
+      background-color: var(--paper);
       color: var(--ink);
       border: 1px solid var(--edge);
-      padding: 4px 6px;
+      padding-block: 4px;
+      padding-inline-start: 8px;
       border-radius: 7px;
       font-size: 12px;
       font-weight: 710;
@@ -738,10 +740,11 @@
         max-width: 100%;
         min-width: 0;
         color: var(--ink);
-        background: var(--paper);
+        background-color: var(--paper);
         border: 1px solid var(--edge);
         height: 35px;
-        padding: 0 9px;
+        padding-block: 0;
+        padding-inline-start: 11px;
         border-radius: var(--curve);
         font-weight: 710;
       }

@@ -817,7 +817,7 @@
   @container report (600px <= width < 855px) {
     .billing-report .billing-line {
       --duration-columns: repeat(2, minmax(62px, 10%));
-      grid-template-columns: minmax(0, 1fr) var(--duration-columns) minmax(96px, 16%) minmax(100px, 22%) 82px;
+      grid-template-columns: minmax(0, 1fr) var(--duration-columns) minmax(96px, 16%) minmax(100px, 21%) 90px;
       gap: 6px 8px;
       &.groupname .bar-scale {
         display: none;
