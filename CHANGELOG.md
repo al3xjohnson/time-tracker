@@ -4,7 +4,7 @@
 
 ### Added
 
-- Open **Settings → What’s new** to browse release history and go straight to assistant or backup setup. A small dot marks unread highlights.
+- Open **Settings → What’s new** to browse release history and go straight to assistant or backup setup. A small dot marks unread highlights. (#43)
 - Skip releases and keep your time entries. Clockstitch saves a verified **Before update** backup before upgrading the database and rolls back the changes if an upgrade fails. (#27)
 
 ### Changed
