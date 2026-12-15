@@ -437,10 +437,12 @@ export function Running({ ui }: { ui: UI }) {
 }
 export function Stats({
   data,
+  billable,
   exact = false,
   seconds = true,
 }: {
   data: ReturnType<typeof summary>;
+  billable?: number;
   exact?: boolean;
   seconds?: boolean;
 }) {
@@ -455,6 +457,12 @@ export function Stats({
         <strong>{format(data.total)}</strong>
         <small>Project hours</small>
       </div>
+      {billable !== undefined && (
+        <div className="stat timeline-billing">
+          <strong>{format(billable)}</strong>
+          <small>Billable</small>
+        </div>
+      )}
     </div>
   );
 }

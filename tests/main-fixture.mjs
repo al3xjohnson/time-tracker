@@ -48,8 +48,9 @@ function scheduler() {
     tasks.add(timer);
     return timer;
   }
-  function take(ms) {
-    const task = [...tasks].find((task) => task.ms === ms);
+  function take(ms, { newest = false } = {}) {
+    const pending = [...tasks];
+    const task = (newest ? pending.reverse() : pending).find((task) => task.ms === ms);
     if (!task) throw Error('No timer scheduled at ' + ms + 'ms');
     tasks.delete(task);
     return task.callback;

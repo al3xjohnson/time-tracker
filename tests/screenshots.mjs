@@ -129,6 +129,7 @@ try {
   await project.getByLabel('Budget hours').fill('20');
   await project.getByLabel('Budget period').selectOption('month');
   await project.getByLabel('When over budget').selectOption('review');
+  await project.getByLabel('Send desktop alerts').check();
   await take('project-budget');
   await close();
   await size();

@@ -93,6 +93,19 @@
   .overage-options {
     align-items: start;
   }
+  .desktop-alerts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    align-items: center;
+    justify-content: space-between;
+    small {
+      flex-basis: 100%;
+    }
+    button {
+      min-height: 26px;
+    }
+  }
   .billing-date .spread {
     flex-wrap: wrap;
     gap: 4px 10px;

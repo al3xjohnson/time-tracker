@@ -1,6 +1,6 @@
-import { useState, useEffect, useMemo } from 'react';
-import { TriangleAlert } from 'lucide-react';
-import { dateKey, currencyDigits, policyAt, rounded, price, type Money, type Period } from '../billing';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { ChevronDown, TriangleAlert } from 'lucide-react';
+import { dateKey, currencyDigits, policyAt, rounded, type Money, type Period } from '../billing';
 import type { BillingReport } from '../billing-report';
 import { usage, budgetTime, type BudgetUpdate, type LiveMeter } from '../budget';
 import { billableHoursMs, type Charge, type Meter } from '../ledger';
@@ -140,7 +140,7 @@ export function MeterBar({
   name: string;
   detail?: boolean;
 }) {
-  const { limit, used, remaining, percent, attention } = usage(meter, now);
+  const { limit, used, alertRemaining: remaining, percent, attention } = usage(meter, now);
   const label =
     remaining < 0
       ? budgetTime(-remaining) + ' over'
@@ -253,19 +253,28 @@ export function BudgetWarning({ p, ui }: { p: Project; ui: UI }) {
   const m = ui.budgets?.meters.find((x) => x.projectId === p.id && x.active && usage(x, ui.now).attention);
   if (!m?.active || m.active.id !== live(ui.state, p)?.id) return null;
   const progress = usage(m, ui.now);
+  const remaining = progress.alertRemaining;
   const active = m.active;
-  const id = [m.from, active.id, progress.warning, progress.remaining && progress.remaining < 0].join(':');
-  if ((!progress.warning && progress.remaining > 0) || dismissed === id) return null;
+  const id = [
+    m.from,
+    m.until,
+    m.budget.basis,
+    progress.limit,
+    m.allowanceSince,
+    active.id,
+    Math.sign(remaining),
+  ].join(':');
+  if ((!progress.warning && remaining > 0) || dismissed === id) return null;
   return (
     <div className="budget-warning" role="status">
       <TriangleAlert />
       <span>
-        {progress.warning && progress.remaining > 0
+        {progress.warning && remaining > 0
           ? 'The next ' + budgetTime(progress.next) + ' billing increment will put you over budget.'
-          : progress.remaining < 0
+          : remaining < 0
             ? m.budget.basis === 'billable'
-              ? 'Stopping now would put you ' + budgetTime(-progress.remaining) + ' over budget.'
-              : 'You’re ' + budgetTime(-progress.remaining) + ' over budget.'
+              ? 'Stopping now would put you ' + budgetTime(-remaining) + ' over budget.'
+              : 'You’re ' + budgetTime(-remaining) + ' over budget.'
             : 'You’ve reached the budget.'}
       </span>
       <div className="row">
@@ -301,71 +310,111 @@ export function MiniWarning({ ui, p }: { ui: UI; p: Project }) {
 
 export function EntryCharge({
   row,
-  hidden,
   daily,
   running,
   loading,
 }: {
   row?: Charge;
-  hidden: boolean;
-  daily: boolean;
+  daily?: {
+    charge: Charge;
+    primary: boolean;
+    name: string;
+    detailId: string;
+    open: boolean;
+    toggle: () => void;
+  };
   running: boolean;
   loading: boolean;
 }) {
-  if (!row || row.method === 'continued') {
-    const reason = running
-      ? 'Running'
-      : loading
-        ? '…'
-        : row
-          ? 'Billed on start date'
-          : daily
-            ? 'By day'
-            : 'Nonbillable';
+  if (daily) {
+    const { charge, primary, name, detailId, open, toggle } = daily;
+    const label = !primary ? 'Included' : charge.groupSize === 1 ? 'By day' : charge.groupSize + ' entries';
     return (
-      <>
-        <span className="entry-charge">
-          <small>{reason}</small>
+      <button
+        type="button"
+        className="entry-charge daily-toggle"
+        onClick={toggle}
+        aria-expanded={open}
+        aria-controls={open ? detailId : undefined}
+      >
+        {primary && <span>{span(billableHoursMs(charge))}</span>}
+        <span className="by-day">
+          {label} <ChevronDown aria-hidden="true" />
         </span>
-        {!hidden && <span className="entry-value">—</span>}
-      </>
+        <span className="sr-only">Daily rounding for {name}</span>
+        {primary && <ChargeStatus row={charge} />}
+      </button>
     );
   }
-  const pending = row.status === 'pending' && row.basis === 'billable';
-  const held =
-    pending && row.rate !== null ? price(row.billable, row.rate, row.currency) - row.amount! : null;
+  if (!row || row.method === 'continued') {
+    const reason = running ? 'Running' : loading ? '…' : row ? 'Billed on start date' : 'Nonbillable';
+    return (
+      <span className="entry-charge">
+        <small>{reason}</small>
+      </span>
+    );
+  }
+  return (
+    <span className="entry-charge">
+      <span>{span(billableHoursMs(row))}</span>
+      {row.method === 'override' && <small>Manual</small>}
+      <ChargeStatus row={row} />
+    </span>
+  );
+}
+
+function ChargeStatus({ row }: { row: Charge }) {
   const status =
     row.status === 'capped'
       ? 'Capped'
       : row.status === 'exclude'
         ? 'Excess excluded'
         : row.status === 'pending'
-          ? pending
+          ? row.basis === 'billable'
             ? 'Pending'
             : 'Flagged'
           : '';
+  return status ? <small className={row.status === 'pending' ? 'held' : ''}>{status}</small> : null;
+}
+
+export function DailyDetails({
+  charge,
+  project,
+  state,
+  id,
+}: {
+  charge: Charge;
+  project: Project;
+  state: State;
+  id: string;
+}) {
+  const details = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    details.current?.closest('.ledger-row')?.scrollIntoView({ block: 'nearest' });
+  }, []);
+  const { rounding } = policyAt(state.billing, project.id, dateKey(charge.day));
+  const { groupSize, tracked, billable, status } = charge;
+  const step = rounding.increment + '-minute increments';
+  const rule = {
+    up: 'Rounded up in ' + step,
+    down: 'Rounded down in ' + step,
+    nearest:
+      'Rounded to the nearest ' + (rounding.increment === 1 ? 'minute' : rounding.increment + ' minutes'),
+    off: 'Exact time',
+  }[rounding.mode];
   return (
-    <>
-      <span className="entry-charge">
-        <span>{span(billableHoursMs(row))}</span>
-        {row.method === 'override' && <small>Manual</small>}
-        {status && (hidden || held === null) && (
-          <small className={row.status === 'pending' ? 'held' : ''}>{status}</small>
-        )}
-      </span>
-      {!hidden && (
-        <span className="entry-value">
-          {row.amount === null ? (
-            <small>Rate not set</small>
-          ) : (
-            <>
-              {(!pending || row.eligible > 0) && <span>{money(row.amount, row.currency)}</span>}
-              {held !== null && <small className="held">{money(held, row.currency)} pending</small>}
-            </>
-          )}
-        </span>
-      )}
-    </>
+    <div ref={details} id={id} className="daily-details">
+      <div>
+        <strong>{project.name}</strong>
+        <small>
+          {groupSize === 1 ? '1 entry' : groupSize + ' entries combined'} · {rule}
+        </small>
+      </div>
+      <strong>
+        {span(tracked)} tracked → {status === 'capped' && <>{span(billable)} rounded → </>}
+        {span(billableHoursMs(charge))} billable
+      </strong>
+    </div>
   );
 }
 
@@ -389,11 +438,7 @@ export function BillableField({
   draft: string | null;
   setDraft: (value: string | null) => void;
 }) {
-  const { billable, rate, currency, rounding, budget } = policyAt(
-    ui.state.billing,
-    project,
-    dateKey(range?.start ?? day),
-  );
+  const { billable, rounding, budget } = policyAt(ui.state.billing, project, dateKey(range?.start ?? day));
   const manual = draft !== null;
   if (!billable && !manual) return null;
   const daily = rounding.mode !== 'off' && rounding.scope === 'day';
@@ -447,12 +492,9 @@ export function BillableField({
         </label>
       )}
       {show && (
-        <div className="spread entry-estimate" aria-live="polite">
-          <strong>{span(amount)}</strong>
-          {!ui.state.billing?.hideAmounts && rate !== null && (
-            <strong>{money(price(amount, rate, currency), currency)}</strong>
-          )}
-        </div>
+        <strong className="billable-duration" aria-live="polite">
+          {span(amount)}
+        </strong>
       )}
       <small>
         {!billable

@@ -8,7 +8,15 @@ import { minute } from '../src/duration';
 import { historyStart, ledger } from '../src/ledger';
 import { report, reportRows, loadPeriod, type BillingQuery } from '../src/billing-report';
 import { billingCsv } from '../src/billing-csv';
-import { budgetAlerts, claimAlerts, loadMeters, usage, type BudgetUpdate } from '../src/budget';
+import {
+  budgetAlerts,
+  budgetTime,
+  claimAlerts,
+  loadMeters,
+  nextBudgetCheck,
+  usage,
+  type BudgetUpdate,
+} from '../src/budget';
 import { BudgetMonitor } from '../src/budget-monitor';
 
 const day = new Date(2026, 11, 14).getTime();
@@ -91,11 +99,15 @@ test('project days, individual calls, manual exceptions and weekly rollup', () =
   assert.equal(result.totals.tracked, 26 * minute);
   assert.equal(result.totals.billable, 30 * minute);
   assert.deepEqual(result.entries, {});
-  assert.equal(result.projects[0].daily, true);
+  assert.equal(result.projects[0].daily?.groupSize, 3);
+  assert.equal(result.projects[0].daily?.tracked, 26 * minute);
   pieces[0].billableMinutes = 45;
   pieces[1].billableMinutes = 0;
   const manual = report(data, { day, period: 'day' }, now);
   assert.equal(manual.totals.billable, 75 * minute);
+  assert.equal(manual.projects[0].daily?.groupSize, 1);
+  assert.equal(manual.projects[0].daily?.tracked, 15 * minute);
+  assert.equal(manual.projects[0].daily?.billable, 30 * minute);
   assert.equal(manual.entries[1].method, 'override');
   assert.equal(manual.entries[2].tracked, 6 * minute);
   assert.equal(manual.entries[2].billable, 0);
@@ -508,6 +520,109 @@ test('claim each crossed threshold only once, combine jumps, and reset by period
   assert.equal(claimAlerts([{ ...meter, from: meter.until }], now, seen, (keys) => keys).length, 1);
   const empty = { ...meter, budget: { ...meter.budget, thresholds: [] } };
   assert.equal(budgetAlerts(empty, now).length, 1);
+});
+
+test('a new allowance announces the most urgent crossing once and keeps later thresholds armed', () => {
+  const original = { ...allowance, basis: 'tracked' as const, minutes: 180 };
+  const meter = loadMeters(meterStore(fixture([entry(day, 205)], { budget: original })), now)[0];
+  const receipts = new Set<string>();
+  const notify = (minutes: number, used = 205, desktop = true) => {
+    const budget = { ...original, minutes, desktop };
+    return claimAlerts([{ ...meter, budget, used: used * minute }], now, new Set(), (keys) =>
+      keys.filter((key) => !receipts.has(key) && receipts.add(key)),
+    );
+  };
+  assert.equal(notify(180, 205, false).length, 1);
+  assert.deepEqual(notify(180), []);
+  const reduced = notify(1);
+  assert.equal(reduced.length, 1);
+  assert.equal(reduced[0].desktop, true);
+  assert.match(reduced[0].message, /over budget/);
+  assert.deepEqual(notify(1, 206), []);
+  assert.deepEqual(notify(300), []);
+  assert.deepEqual(notify(300, 240 - 1 / minute), []);
+  assert.match(notify(300, 240)[0].message, /80% threshold/);
+  assert.match(notify(300, 270)[0].message, /90% threshold/);
+  assert.match(notify(300, 300)[0].message, /Limit reached/);
+  assert.match(notify(300, 301)[0].message, /over budget/);
+  assert.deepEqual(notify(300, 305), []);
+  assert.deepEqual(notify(300, 250), []);
+});
+
+test('short tracked budgets wake on the crossing, distinguish reaching from exceeding, and ignore late repeats', async () => {
+  const budget = { ...allowance, minutes: 1, basis: 'tracked' as const, desktop: true };
+  const data = fixture([{ ...entry(day, 1), end: null }], { budget });
+  const events: BudgetUpdate[] = [];
+  let time = day,
+    delay: number | undefined;
+  const monitor = new BudgetMonitor({
+    snapshot: () => ({ ...data, revision: 0, pending: null }),
+    load: async () => loadMeters(meterStore(data), time),
+    clock: () => time,
+    publish: (event) => events.push(event),
+    claim: (keys) => keys,
+    schedule: (ms) => {
+      delay = ms;
+    },
+  });
+  const check = async (ms: number) => {
+    time = day + ms;
+    await monitor.tick();
+    return events.flatMap((e) => e.alerts.map((a) => a.message));
+  };
+  assert.deepEqual(await check(0), []);
+  assert.equal(delay, 5000);
+  assert.deepEqual(await check(45000), []);
+  assert.equal(delay, 3000);
+  assert.deepEqual(await check(47999), []);
+  assert.equal(delay, 1);
+  assert.match((await check(48001))[0], /48s of 1 min tracked · 80% threshold · 12s left/);
+  assert.equal((await check(53999)).length, 1);
+  assert.match((await check(54002))[1], /54s of 1 min tracked · 90% threshold · 6s left/);
+  assert.equal((await check(59999)).length, 2);
+  assert.match((await check(60002))[2], /Limit reached/);
+  assert.equal((await check(60999)).length, 3);
+  assert.match((await check(65002))[3], /1 min 5s of 1 min tracked · 5s over budget/);
+  assert.equal((await check(125000)).length, 4);
+  assert.equal(data.entries[0].end, null);
+  assert.equal(usage(monitor.current!.meters[0], day + 60002).used, 60002);
+  assert.match(
+    budgetAlerts({ ...monitor.current!.meters[0], used: 60002, active: undefined }, time).at(-1)!.message,
+    /< 1s over budget/,
+  );
+  assert.equal(budgetTime(0), '0 min');
+});
+
+test('schedule the incremental daily or per-entry rounding boundary and honor overage-only alerts', () => {
+  for (const mode of ['up', 'nearest', 'down'] as const) {
+    for (const scope of ['day', 'entry'] as const) {
+      const budget = { ...allowance, minutes: 15, thresholds: [] };
+      const started = day + hour;
+      const data = fixture([{ ...entry(started, 5), end: null }], {
+        rounding: { ...rule, mode, scope },
+        budget,
+      });
+      const [meter] = loadMeters(meterStore(data), started);
+      const step = mode === 'up' ? 1 : mode === 'nearest' ? 15 * minute : 30 * minute;
+      assert.equal(nextBudgetCheck([meter], started), step);
+      assert.equal(nextBudgetCheck([meter], started + step - 1), 1);
+      assert.deepEqual(budgetAlerts(meter, started + step - 1), []);
+      assert.match(budgetAlerts(meter, started + step)[0].message, /15 min over budget/);
+      assert.equal(nextBudgetCheck([meter], started + step), Infinity);
+    }
+  }
+  const data = fixture([entry(day, 5), { ...entry(day + hour, 5, 2), end: null }], {
+    rounding: { ...rule, scope: 'day' },
+    budget: { ...allowance, minutes: 45 },
+  });
+  const [daily] = loadMeters(meterStore(data), day + hour);
+  assert.equal(nextBudgetCheck([daily], day + hour), 25 * minute + 1);
+  const seen = new Set<string>();
+  const take = (at: number) => claimAlerts([daily], at, seen, (keys) => keys);
+  assert.match(take(day + hour)[0].message, /next 30 min increment/);
+  assert.deepEqual(take(day + hour + 25 * minute), []);
+  assert.match(take(day + hour + 25 * minute + 1)[0].message, /over budget/);
+  assert.deepEqual(take(day + 2 * hour), []);
 });
 
 test('monitor discards stale work, retries errors, stops on close and handles day rollover', async () => {

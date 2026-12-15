@@ -1,4 +1,4 @@
-import { claimAlerts, type BudgetUpdate, type LiveMeter } from './budget';
+import { claimAlerts, nextBudgetCheck, type BudgetUpdate, type LiveMeter } from './budget';
 import { dayStart, type State } from './model';
 
 type Source = {
@@ -6,6 +6,7 @@ type Source = {
   load: (now: number) => Promise<LiveMeter[] | undefined>;
   claim: (keys: string[]) => string[];
   publish: (update: BudgetUpdate) => void;
+  schedule?: (delay?: number) => void;
   clock: () => number;
 };
 export class BudgetMonitor {
@@ -25,10 +26,12 @@ export class BudgetMonitor {
       day = dayStart(now);
     if (!billing?.policies.some((p) => p.terms.budget)) {
       this.current = undefined;
+      this.source.schedule?.();
       return;
     }
     const refresh = this.current?.revision !== revision || this.current.day !== day || this.current.failed;
     let meters = this.current?.meters ?? [];
+    let nextCheck = Infinity;
     this.loading = true;
     try {
       if (refresh) {
@@ -38,7 +41,9 @@ export class BudgetMonitor {
         meters = result;
         this.seen.clear();
       }
-      const alerts = claimAlerts(meters, clock(), this.seen, claim);
+      const evaluated = clock();
+      const alerts = claimAlerts(meters, evaluated, this.seen, claim);
+      nextCheck = evaluated + nextBudgetCheck(meters, evaluated);
       if (refresh || alerts.length) {
         this.current = { revision, day, meters, alerts };
         publish(this.current);
@@ -53,6 +58,7 @@ export class BudgetMonitor {
       // Several edits may commit while the worker is reading. Coalesce
       // them and never notify from a superseded version of the ledger.
       if (revision !== snapshot().revision || day !== dayStart(clock())) void this.tick();
+      else if (!this.closed) this.source.schedule?.(Math.min(5000, Math.max(1, nextCheck - clock())));
     }
   }
 }

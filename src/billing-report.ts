@@ -26,7 +26,8 @@ export type ProjectSummary = Totals & {
   rates: { rate: number | null; currency: string }[];
   meter?: Meter;
   overages: Charge[];
-  daily: boolean;
+  // The shared charge excludes running entries and manual overrides.
+  daily?: Charge;
   continued: boolean;
   count: number;
   days: { day: number; billable: number; tracked: number }[];
@@ -154,14 +155,13 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
         meter: meter(projectId, asOf),
         rates: [],
         overages: [],
-        daily: false,
         continued: false,
         count: counts.get(projectId) ?? 0,
         days: [],
       };
       byProject.set(projectId, project);
     }
-    if (r.method === 'daily') project.daily = true;
+    if (query.period === 'day' && r.method === 'daily') project.daily = r;
     if (r.method === 'continued') project.continued = true;
     if (r.over) project.overages.push(r);
     if (

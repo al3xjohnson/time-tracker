@@ -13,6 +13,7 @@ export type Meter = {
 type Piece = {
   projectId: number;
   entryId?: number;
+  groupSize?: number;
   day: number;
   start: number;
   end: number;
@@ -92,10 +93,12 @@ function pieces(data: Data, from: number, until: number, now: number) {
             group.start = Math.min(left, group.start);
             group.end = Math.max(right, group.end);
             group.tracked += tracked;
+            group.groupSize!++;
             day = next;
             continue;
           }
           part.method = 'daily';
+          part.groupSize = 1;
           delete part.entryId;
           days.set(key, part);
         }

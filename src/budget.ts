@@ -1,5 +1,5 @@
 import { hour, dateKey, policyAt, rounded, budgetPeriod } from './billing';
-import { type Rounding } from './billing-model';
+import type { BillingChange, Rounding } from './billing-model';
 import { type Meter, ledger } from './ledger';
 import { addDays, dayStart } from './model';
 import { minute } from './duration';
@@ -8,15 +8,18 @@ import type { Tracker } from './store';
 
 export type LiveMeter = Meter & {
   startPeriod?: boolean;
+  allowanceSince?: string;
   active?: { id: number; since: number; prior: number; rounding?: Rounding; group: number };
 };
 export type Alert = { projectId: number; key: string; message: string; desktop: boolean };
+export type AlertDelivery = 'sent' | 'unavailable' | 'unconfirmed';
 export type BudgetUpdate = {
   revision: number;
   day: number;
   meters: LiveMeter[];
   alerts: Alert[];
   failed?: boolean;
+  desktopUnavailable?: boolean;
 };
 
 // The worker computes completed usage once after a write or a date change.
@@ -103,7 +106,26 @@ export function loadMeters(store: Pick<Tracker, 'current' | 'entriesBetween'>, n
       active: { id: entry.id, since: entry.start, prior: 0, group: 0, rounding },
     });
   }
+  for (const meter of meters) {
+    const date = dateKey(meter.startPeriod ? meter.active!.since : day);
+    const history = data.billing!.policies.filter(
+      (p) => p.projectId === meter.projectId && p.effective <= date,
+    );
+    meter.allowanceSince = allowanceStart(history, meter.budget.minutes);
+  }
   return meters;
+}
+
+// A planned return to a previous allowance must have a fresh set of
+// crossings. Consecutive rate or channel changes keep the same history.
+export function allowanceStart(history: BillingChange[], minutes: number) {
+  let since: string | undefined;
+  for (const row of history.toSorted((a, b) => b.effective.localeCompare(a.effective))) {
+    if (row.terms.budget?.minutes !== minutes) return since;
+    since = row.effective;
+  }
+  // Extending the original terms backwards does not create a new limit.
+  return undefined;
 }
 
 export function usage(meter: LiveMeter, now: number) {
@@ -118,6 +140,11 @@ export function usage(meter: LiveMeter, now: number) {
     if (rounding && rounding.mode !== 'off') next = rounding.increment * minute;
   }
   const remaining = limit - used;
+  // A timer callback normally arrives a few milliseconds after the limit.
+  // Present the reached second before announcing the first overage. Never
+  // adjust recorded time, saved work or a jump from a rounding increment.
+  const alertRemaining =
+    active && !next && remaining < 0 && remaining > -1000 && budget.thresholds.includes(100) ? 0 : remaining;
   // Multiply first so 20.5 / 20 shows 102.5% and a usage just below a
   // threshold never appears to have crossed it.
   const percent = Math.floor((used * 1000) / limit) / 10;
@@ -127,6 +154,7 @@ export function usage(meter: LiveMeter, now: number) {
     limit,
     used,
     remaining,
+    alertRemaining,
     percent,
     warning,
     next,
@@ -134,14 +162,55 @@ export function usage(meter: LiveMeter, now: number) {
   };
 }
 
+// Wake at the next crossing even for short budgets. The main process
+// still checks for a day/clock change at least every five seconds.
+export function nextBudgetCheck(meters: LiveMeter[], now: number) {
+  let delay = Infinity;
+  for (const meter of meters) {
+    const { active, budget } = meter;
+    if (!active) continue;
+    const { limit, used, remaining, next } = usage(meter, now);
+    if (remaining < 0) continue;
+    if (active.rounding && next) {
+      const elapsed = active.group + Math.max(0, now - active.since);
+      const mode = active.rounding.mode;
+      // Rounding up advances one millisecond after a boundary. Nearest
+      // advances on the halfway point, and down on a full increment.
+      const offset = mode === 'up' ? 1 : mode === 'nearest' ? next / 2 : next;
+      delay = Math.min(delay, rounded(elapsed, active.rounding) + offset - elapsed);
+    } else {
+      for (const point of budget.thresholds) {
+        const distance = (limit * point) / 100 - used;
+        if (distance > 0) delay = Math.min(delay, distance);
+      }
+      if (remaining > 0) delay = Math.min(delay, remaining + 1);
+    }
+  }
+  return delay;
+}
+
+export function budgetAlertPrefix({
+  projectId,
+  from,
+  until,
+  budget,
+  allowanceSince,
+}: Pick<LiveMeter, 'projectId' | 'from' | 'until' | 'budget' | 'allowanceSince'>) {
+  return (
+    [projectId, budget.period, from, until, budget.basis, budget.minutes, allowanceSince].join(':') + ':'
+  );
+}
+
 export function budgetAlerts(meter: LiveMeter, now: number): Alert[] {
-  const { projectId, from, until, budget, active } = meter;
-  const { limit, used, remaining, warning, next } = usage(meter, now);
-  const prefix = [projectId, budget.period, from, until, budget.basis].join(':') + ':';
+  const { projectId, budget, active } = meter;
+  const { limit, used, alertRemaining: remaining, warning, next } = usage(meter, now);
+  // A new allowance has its own crossings. Changing only the price,
+  // notification channel or overage decision must not replay them.
+  const prefix = budgetAlertPrefix(meter);
   const label =
     (meter.startPeriod ? 'Start date ' + dateKey(active!.since) + ' · ' : '') +
     (active && budget.basis === 'billable' ? 'If stopped now, ' : '');
-  const progress = budgetTime(used) + ' of ' + budgetTime(limit) + ' ' + budget.basis;
+  const progress = alertTime(used) + ' of ' + budgetTime(limit) + ' ' + budget.basis;
   const alerts: Alert[] = [];
   for (const t of [...budget.thresholds].sort((a, b) => a - b)) {
     if (used * 100 >= limit * t)
@@ -153,16 +222,16 @@ export function budgetAlerts(meter: LiveMeter, now: number): Alert[] {
           label +
           progress +
           ' · ' +
-          (remaining <= 0 ? 'Limit reached' : t + '% threshold · ' + budgetTime(remaining) + ' left'),
+          (remaining <= 0 ? 'Limit reached' : t + '% threshold · ' + alertTime(remaining, true) + ' left'),
       });
   }
-  if (warning && remaining > 0)
+  if (budget.thresholds.length && warning && remaining > 0)
     alerts.push({
       projectId,
       desktop: budget.desktop,
       key: prefix + 'step',
       message:
-        budgetTime(remaining) +
+        alertTime(remaining, true) +
         ' billable remaining. The next ' +
         budgetTime(next) +
         ' increment will go over budget.',
@@ -172,7 +241,7 @@ export function budgetAlerts(meter: LiveMeter, now: number): Alert[] {
       projectId,
       desktop: budget.desktop,
       key: prefix + 'over',
-      message: label + progress + ' · ' + budgetTime(-remaining) + ' over budget',
+      message: label + progress + ' · ' + alertTime(-remaining) + ' over budget',
     });
   return alerts;
 }
@@ -196,8 +265,18 @@ export function claimAlerts(
   }
   return [...chosen.values()];
 }
+export function thresholdTime(ms: number) {
+  const seconds = (ms % minute) / 1000;
+  if (!seconds) return budgetTime(ms);
+  return (ms >= minute ? budgetTime(ms) + ' ' : '') + seconds + 's';
+}
+function alertTime(ms: number, remaining = false) {
+  if (ms > 0 && ms < 1000) return '< 1s';
+  return thresholdTime((remaining ? Math.ceil : Math.floor)(ms / 1000) * 1000);
+}
 export function budgetTime(ms: number) {
-  if (ms > 0 && ms < minute) return '< 1 min';
+  if (ms > 0 && ms < 1000) return '< 1s';
+  if (ms >= 1000 && ms < minute) return Math.floor(ms / 1000) + 's';
   if (ms < hour) return Math.floor(ms / minute) + ' min';
   return span(ms).replace(' 00m', '');
 }

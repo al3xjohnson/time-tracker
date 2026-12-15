@@ -74,6 +74,10 @@ try {
   const go = (name) => click(p, name);
   const dialog = p.getByRole('dialog');
   const close = () => dialog.waitFor({ state: 'detached' });
+  const timeOnly = async (view = p.locator('main')) => {
+    assert.doesNotMatch(await view.innerHTML(), /Estimated|\$|USD|2,000|50\.00|Rate not set/i);
+    assert.equal(await view.locator('.entry-value').count(), 0);
+  };
   const dispatch = async (...actions) => {
     const revision = await p.evaluate(async (actions) => {
       const api = window.clockstitch;
@@ -113,7 +117,7 @@ try {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       for (const node of document.querySelectorAll(
-        'main,dialog[open],.billing-report,.trend,.reporthead,.budget-warning,.project-budget,.billing-line,.billing-fields,.billing-preview',
+        'main,dialog[open],.billing-report,.trend,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
       )) {
         if (node.scrollWidth > node.clientWidth + 1)
           throw Error(node.className + ' overflow ' + node.scrollWidth + ' > ' + node.clientWidth);
@@ -162,7 +166,34 @@ try {
   await dialog.getByLabel('Hourly rate').fill('100');
   await go('Budget');
   await dialog.getByLabel('Hour budget').check();
+  await dialog.getByLabel('Extra minutes').fill('1');
+  await dialog.getByText(/Alerts at 48s, 54s, 1 min/).waitFor();
+  await dialog.getByLabel('Extra minutes').fill('0');
   await dialog.getByLabel('Budget hours').fill('20');
+  await dialog.getByText(/Alerts at 16h, 18h, 20h/).waitFor();
+  const sendDesktop = dialog.getByLabel('Send desktop alerts');
+  assert.equal(await dialog.getByRole('button', { name: 'Test alert' }).count(), 0);
+  await sendDesktop.check();
+  // Exercise the real button, preload and main handler. Keep desktop tests
+  // quiet by replacing only the native platform delivery in this process.
+  await app.evaluate(({ Notification }) => {
+    Notification.isSupported = () => true;
+    let blocked = true;
+    Notification.prototype.show = function () {
+      if (blocked) this.emit('failed', {}, 'OS refusal');
+      else this.emit('show', {});
+      blocked = false;
+    };
+  });
+  const beforeTest = await getState(p);
+  await go('Test alert');
+  await dialog.getByText(/Desktop alert unavailable/).waitFor();
+  await go('Test alert');
+  await dialog.getByText(/Test alert sent/).waitFor();
+  assert.deepEqual(await getState(p), beforeTest);
+  await sendDesktop.uncheck();
+  await dialog.getByLabel('Alert thresholds (%)').fill('');
+  await dialog.getByText(/Only the first overage/).waitFor();
   await dialog.getByLabel('Alert thresholds (%)').fill('80,80');
   assert.ok(await dialog.getByRole('button', { name: 'Create project' }).isDisabled());
   await go('Billing');
@@ -260,11 +291,10 @@ try {
   await go('Time entries');
   await p.getByLabel('Choose day').fill(weekDay);
   await p.locator('.entry-charge .held').first().waitFor();
-  assert.equal(await p.locator('.entry-value').count(), 0);
-  assert.doesNotMatch(await p.locator('main').innerHTML(), /\$|USD|2,000|50\.00/);
+  await timeOnly();
   await go('Timeline');
   await p.locator('.timeline-billing').waitFor();
-  assert.doesNotMatch(await p.locator('main').innerHTML(), /\$|USD|2,000|50\.00/);
+  await timeOnly();
   await go('List');
   await go('Projects');
   assert.doesNotMatch(await p.locator('main').innerHTML(), /\$|USD/);
@@ -279,13 +309,19 @@ try {
   await go('Time entries');
   await p.getByLabel('Choose day').fill(weekDay);
   const edit = p.getByTitle('Edit Design studio time entry', { exact: true }).first();
-  await p
-    .locator('.entry-value .held')
-    .filter({ hasText: /50\.00 USD pending/ })
-    .waitFor();
+  await p.locator('.entry-charge .held').filter({ hasText: 'Pending' }).waitFor();
+  assert.match(await p.locator('.ledger-total').innerText(), /19h 18m tracked\s+20h 30m billable/);
+  await timeOnly();
+  await go('Timeline');
+  await p.locator('.timeline-billing').filter({ hasText: '20h 30m' }).waitFor();
+  await timeOnly();
+  await go('List');
   await edit.click();
+  await dialog.locator('.billable-duration').filter({ hasText: '0h 30m' }).waitFor();
+  await timeOnly(dialog);
   await go('Override');
   await dialog.getByLabel('Billable minutes').fill('0');
+  await timeOnly(dialog);
   await snap('override');
   await go('Save');
   await close();
@@ -488,13 +524,18 @@ try {
   await go('Time entries');
   await chooseDay.fill(weekDay);
   await go('Add time');
-  await dialog.locator('select[name=project]').selectOption('2');
+  await dialog.locator('select[name=project]').selectOption('1');
   await dialog.getByLabel('Minutes', { exact: true }).fill('6');
+  await dialog.locator('.billable-duration').filter({ hasText: '0h 30m' }).waitFor();
+  await timeOnly(dialog);
+  await dialog.locator('select[name=project]').selectOption('2');
   await dialog.getByText(/See Reports for the daily total/).waitFor();
+  await timeOnly(dialog);
   await go('Override');
   const manualMinutes = dialog.getByLabel('Billable minutes');
   assert.equal(await manualMinutes.inputValue(), '6');
   await manualMinutes.fill('0');
+  await timeOnly(dialog);
   await dialog.getByRole('button', { name: 'Add time', exact: true }).click();
   await close();
   await manual.waitFor();
@@ -505,8 +546,83 @@ try {
   assert.ok(
     savedEntries.some((e) => e.projectId === 2 && e.end - e.start === 6 * minute && e.billableMinutes === 0),
   );
+  // Multiple daily projects must not add a second stack of project totals.
+  // The manual 15 minutes show on their own row, outside the two-entry group.
+  const daily = { rounding: { ...rule, scope: 'day' }, budget: null };
+  const beforeDaily = (await report()).totals.billable;
+  await dispatch(
+    project('Client calls', 1, daily),
+    project('Product support', 2, daily),
+    project('Maintenance', 3, { ...daily, budget: { ...budget, overage: 'cap', minutes: 20 } }),
+    project('Field notes', 4, { ...daily, rounding: { ...daily.rounding, mode: 'nearest' } }),
+    project('Research lab', 5, daily),
+    entry(5, base + 1270 * minute, 5),
+    entry(5, base + 1320 * minute, 6),
+    { ...entry(5, base + 1280 * minute, 8), billableMinutes: 15 },
+    entry(6, base + 1080 * minute, 220),
+    entry(7, base + 1230 * minute, 24),
+    entry(8, base + 1210 * minute, 8),
+    entry(9, base + 1150 * minute, 47),
+  );
+  const callsByDay = p.getByRole('button', { name: /Daily rounding for Client calls/ });
+  const supportByDay = p.getByRole('button', { name: /Daily rounding for Product support/ });
+  const details = p.locator('.daily-details');
+  await supportByDay.waitFor();
+  assert.equal(await p.locator('.ledger-total').count(), 1);
+  assert.equal(await p.locator('.daily-charge').count(), 0);
+  assert.equal(await details.count(), 0);
+  assert.equal(await callsByDay.count(), 2);
+  assert.match(await callsByDay.first().innerText(), /0h 30m\s*2 entries/);
+  assert.match(await callsByDay.last().innerText(), /Included/);
+  assert.doesNotMatch(await callsByDay.last().innerText(), /0h 30m|0h 45m/);
+  assert.match(await supportByDay.innerText(), /4h 00m\s*By day/);
+  assert.match(
+    await p.getByRole('button', { name: /Daily rounding for Maintenance/ }).innerText(),
+    /0h 20m[\s\S]*Capped/,
+  );
+  assert.match(await p.getByRole('button', { name: /Daily rounding for Field notes/ }).innerText(), /0h 00m/);
+  assert.equal((await report()).totals.billable - beforeDaily, (30 + 15 + 240 + 20 + 0 + 60) * minute);
+  await p.locator('main').evaluate((el) => (el.scrollTop = 0));
+  await snap('entries-daily');
+  await callsByDay.first().press('Enter');
+  assert.equal(await callsByDay.first().getAttribute('aria-expanded'), 'true');
+  assert.match(await details.innerText(), /2 entries combined/);
+  assert.match(await details.innerText(), /0h 11m tracked → 0h 30m billable/);
+  assert.equal(
+    await p
+      .locator('.entry-charge')
+      .filter({ hasText: /0h 15m.*Manual/ })
+      .count(),
+    1,
+  );
+  await timeOnly();
+  await snap('entries-combined');
+  await callsByDay.last().click();
+  assert.equal(await details.count(), 1);
+  assert.match(await details.innerText(), /0h 11m tracked → 0h 30m billable/);
+  assert.equal(await callsByDay.first().getAttribute('aria-expanded'), 'false');
+  assert.equal(await callsByDay.last().getAttribute('aria-expanded'), 'true');
+  await supportByDay.click();
+  assert.equal(await details.count(), 1);
+  assert.equal(await callsByDay.last().getAttribute('aria-expanded'), 'false');
+  assert.match(await details.innerText(), /3h 40m tracked → 4h 00m billable/);
+  await audit('Daily rounding details');
+  await supportByDay.press('Space');
+  assert.equal(await details.count(), 0);
   await p.setViewportSize({ width: 404, height: 610 });
+  await supportByDay.click();
+  assert.ok(
+    await details.evaluate((el) => {
+      const bounds = el.getBoundingClientRect(),
+        main = el.closest('main').getBoundingClientRect();
+      return bounds.top >= main.top && bounds.bottom <= main.bottom;
+    }),
+  );
+  await snap('entries-compact-daily');
+  await supportByDay.click();
+  await p.locator('main').evaluate((el) => (el.scrollTop = 0));
   await snap('entries-compact');
+  await timeOnly();
   const listItem = p.locator('.ledger-row.entry').first();
   assert.ok(
     await listItem.evaluate(

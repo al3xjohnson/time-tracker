@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { BillingQuery, BillingReport } from './billing-report';
-import type { BudgetUpdate } from './budget';
+import type { AlertDelivery, BudgetUpdate } from './budget';
 import { billingActions, billingChangeSchema, overrideSchema, type BillingData } from './billing-model';
 
 export type Project = {
@@ -155,6 +155,7 @@ export type Bridge = {
   billingReport: (query: BillingQuery, revision: number) => Promise<BillingReport>;
   billingCsv: (query: BillingQuery, revision: number) => Promise<TransferResult>;
   budgets: () => Promise<BudgetUpdate | undefined>;
+  testBudgetAlert: () => Promise<AlertDelivery>;
   onBudgets: (listener: (update: BudgetUpdate) => void) => () => void;
   updates: (op: 'status' | 'check' | 'install' | 'releases') => Promise<UpdateStatus>;
   onUpdate: (listener: (status: UpdateStatus) => void) => () => void;

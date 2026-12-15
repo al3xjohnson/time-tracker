@@ -188,6 +188,12 @@ export function Timers({ ui }: { ui: UI }) {
       {ui.budgets?.failed && (
         <p role="alert">Budget usage is temporarily unavailable. Timers are still tracking.</p>
       )}
+      {ui.budgets?.desktopUnavailable && ui.budgets.meters.some((m) => m.budget.desktop) && (
+        <p role="status" className="delivery-warning">
+          Desktop alerts couldn’t be delivered. Check system notification settings, then use Test alert in the
+          project’s Budget settings. In-app alerts still work.
+        </p>
+      )}
       <div className={withBudgets ? 'toc timed' : 'toc'}>
         <Running ui={ui} />
         {withBudgets && <small className="budget-heading">Hour budget</small>}

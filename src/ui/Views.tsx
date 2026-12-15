@@ -43,12 +43,11 @@ import {
   api,
 } from './shared';
 import { addDays, ordered, dayStart, summary, weekStart } from '../model';
-import { dateKey, policyAt } from '../billing';
 import { Dialog } from './Dialogs';
 import { BackupSettings, BackupDestination } from './Backups';
 import { BillingSettings } from './BillingSettings';
 import { BillingReportView, MonthPicker, ReportExport } from './BillingReport';
-import { ProjectBudget, ProjectRate, EntryCharge, useReport, moneyList } from './Billing';
+import { ProjectBudget, ProjectRate, EntryCharge, DailyDetails, useReport } from './Billing';
 
 function Empty({ children }: { children: ReactNode }) {
   return (
@@ -227,9 +226,10 @@ export function History({ ui }: { ui: UI }) {
   const es = state.entries.filter((e) => e.start < until && (e.end ?? now) > date);
   const total = summary(es, date, until, now);
   const billing = !!state.billing?.policies.some((p) => p.terms.billable);
-  const hidden = !!state.billing?.hideAmounts;
-  const ledgerClass = billing ? ' ledger-row' + (hidden ? ' hours-only' : '') : '';
+  const ledgerClass = billing ? ' ledger-row' : '';
   const { report, failed, retry } = useReport(ui, 'day', billing);
+  const [expanded, setExpanded] = useState<string>();
+  const dailyCharges = useMemo(() => new Map(report?.projects.map((p) => [p.projectId, p.daily])), [report]);
   const byId = useMemo(() => new Map(state.projects.map((p) => [p.id, p])), [state.projects]);
   if (ui.historyStatus === 'loading' || ui.historyStatus === 'error') return <EntriesHeader ui={ui} />;
   return (
@@ -250,29 +250,13 @@ export function History({ ui }: { ui: UI }) {
                   <b>{span(report.totals.billable)}</b> billable
                 </span>
               )}
-              {report && !hidden && (
-                <span>
-                  <b>{moneyList(report.totals.earnings)}</b> estimated
-                </span>
-              )}
             </div>
           </div>
-          {report?.projects
-            .filter((p) => p.daily)
-            .map((p) => (
-              <div className="spread daily-charge" key={p.projectId}>
-                <small>{byId.get(p.projectId)?.name} · Rounded by day</small>
-                <strong>
-                  {span(p.billable)} billable{!hidden && ' · ' + moneyList(p.earnings)}
-                </strong>
-              </div>
-            ))}
           <div className={'groupname' + ledgerClass}>
             <span>Project &amp; note</span>
             <span>Time</span>
             <span>Tracked</span>
             <span>Billable</span>
-            {!hidden && <span>Estimated</span>}
           </div>
         </>
       ) : (
@@ -284,10 +268,8 @@ export function History({ ui }: { ui: UI }) {
       {es.map((e) => {
         const p = byId.get(e.projectId)!;
         const row = report?.entries[e.id];
-        const policy =
-          billing && !row && policyAt(state.billing, e.projectId, dateKey(Math.max(e.start, date)));
-        const daily =
-          policy && policy.billable && policy.rounding.scope === 'day' && policy.rounding.mode !== 'off';
+        const daily = !row && e.end !== null && e.end > e.start ? dailyCharges.get(e.projectId) : undefined;
+        const detailId = 'rounding-' + date + '-' + e.id;
         const edit = () => ui.open({ kind: 'session', date, entry: e });
         return (
           <div key={e.id} className={'project entry' + ledgerClass} style={style(p.color)}>
@@ -302,8 +284,17 @@ export function History({ ui }: { ui: UI }) {
             {billing && (
               <EntryCharge
                 row={row}
-                hidden={hidden}
-                daily={daily}
+                daily={
+                  daily && {
+                    charge: daily,
+                    // Only the last contributing interval carries the shared amount.
+                    primary: daily.end === Math.min(e.end ?? now, until),
+                    name: p.name,
+                    detailId,
+                    open: expanded === detailId,
+                    toggle: () => setExpanded(expanded === detailId ? undefined : detailId),
+                  }
+                }
                 running={e.end === null}
                 loading={!report}
               />
@@ -311,6 +302,9 @@ export function History({ ui }: { ui: UI }) {
             <button className="iconbutton" onClick={edit} title={'Edit ' + p.name + ' time entry'}>
               <Pencil />
             </button>
+            {daily && expanded === detailId && (
+              <DailyDetails charge={daily} project={p} state={state} id={detailId} />
+            )}
           </div>
         );
       })}
@@ -493,21 +487,7 @@ export function Day({ ui }: { ui: UI }) {
         </div>
         {!projects.length && <Empty>Add a project to see your timeline</Empty>}
         <div className="footday">
-          <Stats data={data} />
-          {report && (
-            <div className="row timeline-billing">
-              <div className="stat">
-                <strong>{span(report.totals.billable)}</strong>
-                <small>Billable</small>
-              </div>
-              {!state.billing?.hideAmounts && (
-                <div className="stat">
-                  <strong>{moneyList(report.totals.earnings)}</strong>
-                  <small>Estimated</small>
-                </div>
-              )}
-            </div>
-          )}
+          <Stats data={data} billable={report?.totals.billable} />
           {today ? (
             <Running ui={ui} />
           ) : (

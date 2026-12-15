@@ -88,11 +88,13 @@ test('desktop budget delivery is opt-in, masks rates and cannot stop a replaceme
     await flush();
     const update = invoke('budgets');
     assert.equal(update.alerts.length, 1);
+    assert.deepEqual(invoke('budgets').alerts, [], 'a reload must not replay the last alert');
     assert.match(update.alerts[0].message, /over budget/);
     assert.doesNotMatch(update.alerts[0].message, /123|USD/);
     assert.equal(calls.notifications?.length ?? 0, notifications === true ? 1 : 0);
     if (notifications === 'denied')
       assert.ok(calls.errors.includes('Desktop budget notification unavailable.'));
+    assert.equal(update.desktopUnavailable, notifications === 'denied' || notifications === false);
     calls.notifications?.[0].emit('click');
     time.take(5000)();
     const stale = invoke('snapshot').revision;
@@ -106,4 +108,68 @@ test('desktop budget delivery is opt-in, masks rates and cannot stop a replaceme
     assert.deepEqual(invoke('budgets').alerts, []);
     assert.equal(calls.notifications?.length ?? 0, notifications === true ? 1 : 0);
   }
+});
+
+test('a test alert reports native delivery, never changes usage and cannot replay a budget notification', async (t) => {
+  const { calls, invoke, time, app } = await desktop(t);
+  const before = invoke('snapshot');
+  const failed = invoke('test-budget-alert', { title: 'private project name' });
+  const repeat = invoke('test-budget-alert');
+  assert.equal(calls.notifications.length, 1);
+  const [testAlert] = calls.notifications;
+  assert.equal(testAlert.options.title, 'Clockstitch · Test alert');
+  assert.equal(testAlert.listenerCount('click'), 0);
+  testAlert.emit('failed', {}, 'private OS details');
+  assert.equal(await failed, 'unavailable');
+  assert.equal(await repeat, 'unavailable');
+  assert.deepEqual(calls.errors, ['Desktop budget notification unavailable.']);
+  const recovered = invoke('test-budget-alert');
+  calls.notifications.at(-1).emit('show');
+  assert.equal(await recovered, 'sent');
+  const silent = invoke('test-budget-alert');
+  // Leave the update and backup timers alone.
+  time.take(30000, { newest: true })();
+  assert.equal(await silent, 'unconfirmed');
+  assert.deepEqual(invoke('snapshot'), before);
+  assert.equal(invoke('budgets'), undefined);
+  app.emit('before-quit', { preventDefault() {} });
+  assert.throws(() => invoke('test-budget-alert'), /main window/);
+});
+
+test('resume catches missed thresholds once and late OS failures leave the live timer alone', async (t) => {
+  const { calls, invoke, act, powerMonitor } = await desktop(t);
+  const budget = {
+    minutes: 60,
+    period: 'lifetime',
+    basis: 'tracked',
+    overage: 'warn',
+    thresholds: [80, 90, 100],
+    desktop: true,
+  };
+  const terms = { billable: false, rate: null, currency: 'USD', rounding: null, budget };
+  const active = { id: 1, since: Date.now(), prior: 0, group: 0 };
+  const meter = { projectId: 1, active, budget, used: 0, from: 0, until: Infinity };
+  calls.worker.reply = () => ({ meters: [meter] });
+  act({ ...create, billing: { effective: '2026-01-01', terms }, start: true });
+  await flush();
+  assert.equal(invoke('budgets').alerts.length, 0);
+  active.since -= 55 * 60000;
+  powerMonitor.emit('resume');
+  powerMonitor.emit('unlock-screen');
+  await flush();
+  assert.equal(calls.notifications.length, 1);
+  assert.match(calls.notifications[0].options.body, /90% threshold/);
+  calls.notifications[0].emit('failed', {}, 'private OS details');
+  assert.equal(invoke('budgets').desktopUnavailable, true);
+  assert.equal(calls.messages.at(-1)[0], 'budget-update');
+  assert.equal(calls.messages.at(-1)[1].desktopUnavailable, true);
+  assert.deepEqual(calls.messages.at(-1)[1].alerts, []);
+  active.since -= 6 * 60000;
+  powerMonitor.emit('unlock-screen');
+  await flush();
+  assert.equal(calls.notifications.length, 2);
+  assert.match(calls.notifications[1].options.body, /over budget/);
+  calls.notifications[1].emit('show');
+  assert.equal(invoke('budgets').desktopUnavailable, false);
+  assert.equal(invoke('snapshot').entries[0].end, null);
 });

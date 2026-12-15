@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { dateKey, defaultAt, rounded, termsAt } from '../billing';
+import { thresholdTime, type AlertDelivery } from '../budget';
 import {
   billingChangeSchema,
   exact,
@@ -13,7 +14,7 @@ import {
 } from '../billing-model';
 import { durationMs, minute, splitDuration, type DurationFields } from '../duration';
 import type { Project } from '../model';
-import type { ProjectSection, UI } from './shared';
+import { api, type ProjectSection, type UI } from './shared';
 import { Dialog } from './Dialogs';
 
 const presets = [1, 5, 6, 10, 15, 30, 60];
@@ -382,6 +383,34 @@ function overageHint({ overage, basis }: BudgetDraft, billable: boolean) {
   return billable ? 'Flags extra time for review. Billing continues.' : 'Flags extra time for review.';
 }
 
+function TestAlert() {
+  const [result, setResult] = useState<AlertDelivery | 'sending'>();
+  async function send() {
+    setResult('sending');
+    try {
+      setResult(await api.testBudgetAlert());
+    } catch {
+      setResult('unavailable');
+    }
+  }
+  return (
+    <>
+      <button type="button" className="tlink" onClick={send} disabled={result === 'sending'}>
+        {result === 'sending' ? 'Sending…' : 'Test alert'}
+      </button>
+      {result && result !== 'sending' && (
+        <small role="status">
+          {result === 'sent'
+            ? 'Test alert sent. Check your notifications.'
+            : result === 'unavailable'
+              ? 'Desktop alert unavailable. Check your system notification settings. In-app alerts still work.'
+              : 'Delivery unconfirmed. Check your notifications and system settings.'}
+        </small>
+      )}
+    </>
+  );
+}
+
 function BudgetFields({
   billable,
   effective,
@@ -541,18 +570,29 @@ function BudgetFields({
               Use up to 10 different whole percentages from 1 to 100, separated by commas.
             </small>
           ) : (
-            <small id={alertHint}>Separate with commas. Leave blank to alert only on overages.</small>
+            <small id={alertHint} aria-live="polite">
+              {!points.length
+                ? 'Only the first overage will trigger a notification.'
+                : invalidTime
+                  ? 'Separate percentages with commas.'
+                  : 'Alerts at ' +
+                    points.map((p) => thresholdTime((budget.minutes * minute * p) / 100)).join(', ') +
+                    '. Clear for overages only.'}
+            </small>
           )}
         </div>
       </div>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={value.desktop}
-          onChange={(e) => update({ desktop: e.target.checked })}
-        />
-        Send desktop alerts
-      </label>
+      <div className="desktop-alerts">
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={value.desktop}
+            onChange={(e) => update({ desktop: e.target.checked })}
+          />
+          Send desktop alerts
+        </label>
+        {value.desktop && <TestAlert />}
+      </div>
     </>
   );
 }

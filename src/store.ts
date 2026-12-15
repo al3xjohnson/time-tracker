@@ -2,7 +2,7 @@ import { migrate } from './migrations';
 import { entryRows, readData, selectEntries, selectTimes } from './rows';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { Connections, requestDigest, type Change } from './connections';
-import { restoreBilling, saveDefault, savePolicy, saveReview } from './billing-store';
+import { restoreBilling, saveDefault, savePolicy, updatePolicy, saveReview } from './billing-store';
 import type { ImportPlan } from './transfers';
 import { type Action, type Choice, type Data, type Entry, addDays, weekStart, schema } from './model';
 
@@ -231,7 +231,7 @@ export class Tracker {
             +a.pinned,
             a.id,
           );
-          if (a.billing) savePolicy(this.db, a.id, a.billing);
+          if (a.billing) updatePolicy(this.db, a.id, a.billing, t);
           break;
         case 'archive':
           project(a.id);

@@ -27,13 +27,19 @@ Choose **Effective from** before changing the terms. Billing and Budget share th
 
 Tracked time splits at local midnight. With per-entry rounding, a call from 11:55 PM to 12:05 AM counts as five tracked minutes each day and one 30-minute charge on the start date, at that date’s rate. Project-day rounding groups each day’s share separately. Weeks and months add up the calculated charges without rounding them again.
 
-When adding or editing time, choose **Override** and enter whole billable minutes, including zero. **Reset to automatic** removes the exception. With project-day rounding, overrides are billed separately. The other entries are rounded together. In **Time entries**, look for **By day** and the project total above the list.
+When adding or editing time, choose **Override** and enter whole billable minutes, including zero. **Reset to automatic** removes the exception. With project-day rounding, overrides appear separately as **Manual**. The other entries are rounded together.
+
+In **Time entries**, select **By day** in the **Billable** column to see the calculation. When several entries share a charge, the most recent one shows the combined time and entry count. Earlier rows say **Included**. Select the count or **Included** to see the same calculation. The list, timeline and editors show time only. Open **Reports** to see earnings and amounts pending review.
 
 ### Watch a budget
 
 In the project’s **Budget** section, enable **Hour budget** for a weekly, monthly, quarterly, custom or lifetime allowance. Custom ranges include both dates. Weeks use your week-start preference. Recurring budgets restart automatically. **Tracked hours** counts actual work. **Billable hours** measures calculated time before any cap so you can see how far over you went.
 
-Set the percentages when you want a warning. A jump across several thresholds produces one message for the most urgent one. Warnings are remembered for the period. Desktop notifications are optional. While the timer runs, the budget meter can show the effect of stopping now and warn about the next billing increment. You decide whether to stop or keep running.
+Enter warning percentages to preview the times they correspond to. For a 20-hour budget, 80%, 90% and 100% mean 16, 18 and 20 hours. Leave the field blank to get only the first overage alert. While a timer runs, the meter previews what stopping now would use and can warn about the next billing increment. You decide whether to stop or keep running.
+
+Changing the limit starts a new set of alerts. If you’ve passed several thresholds, Clockstitch sends the most urgent alert once, then watches for later crossings. Editing a rate or reopening the app keeps the alert history for that period.
+
+Turn on **Send desktop alerts** to receive warnings while Clockstitch is running in the background. Select **Test alert** to check delivery without changing tracked time or using up a budget warning. If the alert doesn’t appear, check the app’s notification permission and your system’s focus settings.
 
 - **Warn only** keeps the whole bill.
 - **Flag for review** on a tracked budget highlights the extra time. Choose **Mark reviewed** to acknowledge it. Charges stay the same.

@@ -44,6 +44,7 @@ import { Service } from './service';
 import { LocalBridge } from './bridge';
 import { BackupClient } from './backup-client';
 import { BudgetMonitor } from './budget-monitor';
+import type { AlertDelivery } from './budget';
 import { billingQuerySchema } from './billing-model';
 import { dateKey } from './billing';
 import { InstallError, ManualInstallError, Updates, releases } from './updates';
@@ -84,7 +85,9 @@ let main: BrowserWindow, mini: BrowserWindow | undefined, tray: Tray;
 let service: Service, bridge: LocalBridge;
 let backups: BackupClient;
 let budgets: BudgetMonitor;
-let budgetTimer: ReturnType<typeof setInterval> | undefined;
+let desktopUnavailable = false;
+let testingAlert: Promise<AlertDelivery> | undefined;
+let budgetTimer: ReturnType<typeof setTimeout> | undefined;
 let backupTimer: ReturnType<typeof setInterval> | undefined;
 let quitting = false;
 let miniBlurredAt = 0;
@@ -417,19 +420,7 @@ function broadcast(state: State, changed?: Entry[]) {
     : state;
   for (const w of [main, mini]) if (w && !w.isDestroyed()) w.webContents.send('state', update);
   bridge.sync(ids.length > 0);
-  if (!quitting) {
-    const enabled = state.billing?.policies.some((p) => p.terms.budget);
-    if (enabled && !budgetTimer) {
-      budgetTimer = setInterval(() => {
-        if (!quitting) void budgets.tick();
-      }, 5000);
-      budgetTimer.unref();
-    } else if (!enabled && budgetTimer) {
-      clearInterval(budgetTimer);
-      budgetTimer = undefined;
-    }
-    void budgets.tick();
-  }
+  if (!quitting) void budgets.tick();
   updateTray(state.entries.filter((e) => e.end === null).length);
   if (state.pending) showMain();
 }
@@ -758,6 +749,35 @@ function enableUpdates() {
     setInterval(check, 6 * 3600000).unref();
   }
 }
+function desktopBudgetAlert(title: string, body: string, test = false): Promise<AlertDelivery> {
+  return new Promise((resolve) => {
+    // OS permission prompts can outlive the editor. Never block a save or a timer.
+    const timeout = setTimeout(() => resolve('unconfirmed'), 30000);
+    timeout.unref();
+    function finish(result: 'sent' | 'unavailable') {
+      clearTimeout(timeout);
+      resolve(result);
+      if (result === 'unavailable') console.error('Desktop budget notification unavailable.');
+      if (quitting || desktopUnavailable === (result === 'unavailable')) return;
+      desktopUnavailable = result === 'unavailable';
+      if (budgets.current && !main.isDestroyed())
+        main.webContents.send('budget-update', { ...budgets.current, alerts: [], desktopUnavailable });
+    }
+    try {
+      if (!Notification.isSupported()) return finish('unavailable');
+      const notification = new Notification({ title, body });
+      notification.once('show', () => finish('sent'));
+      notification.once('failed', () => finish('unavailable'));
+      if (!test)
+        notification.on('click', () => {
+          if (!quitting) showMain('timers');
+        });
+      notification.show();
+    } catch {
+      finish('unavailable');
+    }
+  });
+}
 function boot() {
   registerAssets();
   app.on('child-process-gone', (_, details) => recordFailure(details.type + ' ' + details.reason));
@@ -831,36 +851,52 @@ function boot() {
   backups = new BackupClient(dir);
   budgets = new BudgetMonitor({
     clock: Date.now,
+    schedule(delay) {
+      clearTimeout(budgetTimer);
+      if (delay !== undefined && !quitting) {
+        budgetTimer = setTimeout(() => {
+          if (!quitting) void budgets.tick();
+        }, delay);
+        budgetTimer.unref();
+      }
+    },
     snapshot: () => service.snapshot(),
     load: async (now) => (await backups.run({ kind: 'meters', now })).meters,
     claim: (keys) => service.claimBudgetAlerts(keys),
     publish(update) {
       if (quitting) return;
-      for (const w of [main, mini]) if (w && !w.isDestroyed()) w.webContents.send('budget-update', update);
       for (const alert of update.alerts) {
         if (!alert.desktop) continue;
         const project = service.snapshot().projects.find((p) => p.id === alert.projectId);
-        try {
-          if (project && Notification.isSupported()) {
-            const notification = new Notification({
-              title: project.name + ' · Hour budget',
-              body: alert.message,
-            });
-            notification.on('click', () => {
-              if (!quitting) showMain('timers');
-            });
-            notification.show();
-          }
-        } catch {
-          // OS notification permissions never affect in-app alerts or timers.
-          console.error('Desktop budget notification unavailable.');
-        }
+        if (project) void desktopBudgetAlert(project.name + ' · Hour budget', alert.message);
       }
+      for (const w of [main, mini])
+        if (w && !w.isDestroyed()) w.webContents.send('budget-update', { ...update, desktopUnavailable });
     },
   });
+  let firstBudgetRead = true;
   ipcMain.handle('budgets', (e) => {
     trusted(e);
-    return budgets.current;
+    // Catch up on a startup alert once. Reloading a renderer or opening
+    // the mini timer should only restore the meters.
+    const initial = firstBudgetRead && e.sender === main.webContents;
+    if (initial) firstBudgetRead = false;
+    const update = budgets.current;
+    if (!update) return;
+    return { ...update, desktopUnavailable, alerts: initial ? update.alerts : [] };
+  });
+  ipcMain.handle('test-budget-alert', (e) => {
+    trusted(e);
+    if (e.sender !== main.webContents || quitting) throw Error('Use the main window to test alerts.');
+    // Use fixed copy and keep test deliveries entirely outside the budget ledger.
+    testingAlert ??= desktopBudgetAlert(
+      'Clockstitch · Test alert',
+      'Desktop alerts are working. This test leaves your projects and timers unchanged.',
+      true,
+    ).finally(() => {
+      testingAlert = undefined;
+    });
+    return testingAlert;
   });
   ipcMain.handle('billing-report', async (e, request, revision) => {
     trusted(e);
@@ -1121,6 +1157,7 @@ function boot() {
     if (!quitting && result.response === 1) showMain('history');
   });
   const trackPower = (event: Parameters<typeof power>[0]) => () => {
+    if (!quitting && (event === 'resume' || event === 'unlock-screen')) void budgets.tick();
     void power(event).catch(() => recordFailure('Unable to show the time review prompt'));
   };
   powerMonitor.on('suspend', trackPower('suspend'));
@@ -1150,7 +1187,7 @@ async function prepareToQuit() {
   }
 }
 function closeResources() {
-  clearInterval(budgetTimer);
+  clearTimeout(budgetTimer);
   budgets?.close();
   bridge?.stop();
   service?.close();

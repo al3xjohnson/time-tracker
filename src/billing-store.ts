@@ -1,5 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { billingSchema, type BillingChange, type BillingData } from './billing-model';
+import { dateKey, budgetPeriod } from './billing';
+import { allowanceStart, budgetAlertPrefix } from './budget';
+import { requestDigest } from './connections';
 import type { Data } from './model';
 
 export const billingTables = [
@@ -34,6 +37,39 @@ export function savePolicy(db: DatabaseSync, id: number, change: BillingChange) 
     change.effective,
     JSON.stringify(change.terms),
   );
+}
+
+// A new limit starts a fresh set of crossings, even if the project used
+// that same allowance earlier in this period. Leave future and superseded
+// policies alone. This runs inside the project update transaction.
+export function updatePolicy(db: DatabaseSync, id: number, change: BillingChange, now: number) {
+  const today = dateKey(now);
+  const budget = change.terms.budget;
+  if (budget && change.effective <= today) {
+    const policies: BillingChange[] = db
+      .prepare(
+        'SELECT effective, terms FROM billing_policies WHERE projectId=? AND effective<=? ORDER BY effective',
+      )
+      .all(id, today)
+      .map((row) => ({ effective: String(row.effective), terms: JSON.parse(String(row.terms)) }));
+    const current = policies.at(-1);
+    if (
+      current &&
+      current.effective <= change.effective &&
+      current.terms.budget?.minutes !== budget.minutes
+    ) {
+      const sunday = db.prepare("SELECT value FROM preferences WHERE key='sundayStart'").get();
+      const period = budgetPeriod(budget, now, !!sunday?.value);
+      if (period) {
+        if (current.effective === change.effective) policies.pop();
+        const allowanceSince = allowanceStart([...policies, change], budget.minutes);
+        const prefix = budgetAlertPrefix({ projectId: id, ...period, budget, allowanceSince });
+        const clear = db.prepare('DELETE FROM budget_alerts WHERE digest=?');
+        for (const key of [...budget.thresholds, 'step', 'over']) clear.run(requestDigest(prefix + key));
+      }
+    }
+  }
+  savePolicy(db, id, change);
 }
 
 export function saveDefault(db: DatabaseSync, change: BillingData['defaults'][number]) {

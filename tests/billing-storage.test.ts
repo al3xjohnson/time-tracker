@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { Backups, readBackup } from '../src/backups';
 import { type BillingChange, exact, initialTerms } from '../src/billing-model';
+import { claimAlerts, loadMeters } from '../src/budget';
 import { type Action, type Tool } from '../src/model';
 import { Service } from '../src/service';
 import { Tracker } from '../src/store';
@@ -201,6 +202,68 @@ test('authorized client edits preserve private billing, and reports and plain tr
   } finally {
     service.close();
   }
+});
+
+test('changing the current budget re-arms even an earlier limit and survives a restart', (t) => {
+  const { store, open } = profile(t);
+  const configure = (minutes: number, effective = '2026-12-14', rate = 125) =>
+    store.commit({
+      ...update,
+      billing: {
+        effective,
+        terms: { ...billing.terms, rate, budget: { ...billing.terms.budget!, minutes } },
+      },
+    });
+  const check = (db = store) =>
+    claimAlerts(loadMeters(db, now), now, new Set(), (keys) => db.claimBudgetAlerts(keys));
+  store.commit(create);
+  store.commit(entry);
+  configure(15);
+  assert.equal(check().length, 1);
+  configure(15, '2026-12-14', 130);
+  assert.deepEqual(check(), []);
+  configure(60, '2026-12-15');
+  assert.deepEqual(check(), []);
+  configure(10);
+  assert.match(check()[0].message, /over budget/);
+  configure(15);
+  assert.equal(check().length, 1);
+  const reopened = open();
+  try {
+    assert.deepEqual(check(reopened), []);
+  } finally {
+    reopened.close();
+  }
+});
+
+test('scheduled limits re-arm on their start dates, including a return to the original allowance', (t) => {
+  const { store } = profile(t);
+  const schedule = (day: number, minutes: number, rate: number) =>
+    store.commit({
+      ...update,
+      billing: {
+        effective: '2026-12-' + day,
+        terms: { ...billing.terms, rate, budget: { ...billing.terms.budget!, minutes } },
+      },
+    });
+  const alerts = (day: number) => {
+    const at = new Date(2026, 11, day, 15).getTime();
+    return claimAlerts(loadMeters(store, at), at, new Set(), (keys) => store.claimBudgetAlerts(keys));
+  };
+  store.commit({
+    ...create,
+    billing: { ...billing, terms: { ...billing.terms, budget: { ...billing.terms.budget!, minutes: 15 } } },
+  });
+  store.commit(entry);
+  assert.equal(alerts(14).length, 1);
+  schedule(15, 60, 100);
+  schedule(16, 15, 100);
+  schedule(17, 15, 150);
+  assert.equal(alerts(14).length, 0);
+  assert.equal(alerts(15).length, 0);
+  assert.equal(alerts(16).length, 1);
+  assert.equal(alerts(16).length, 0);
+  assert.equal(alerts(17).length, 0);
 });
 
 test('desktop alert receipts are atomic, deduplicated across connections and excluded from portable copies', (t) => {

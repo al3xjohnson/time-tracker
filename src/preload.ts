@@ -12,6 +12,7 @@ const api: Bridge = {
   billingReport: (query, revision) => ipcRenderer.invoke('billing-report', query, revision),
   billingCsv: (query, revision) => ipcRenderer.invoke('billing-csv', query, revision),
   budgets: () => ipcRenderer.invoke('budgets'),
+  testBudgetAlert: () => ipcRenderer.invoke('test-budget-alert'),
   onBudgets: (fn) => subscribe<BudgetUpdate>('budget-update', fn),
   updates: (op) => ipcRenderer.invoke('updates', op),
   onUpdate: (fn) => subscribe<UpdateStatus>('update-status', fn),
