@@ -130,6 +130,14 @@ try {
   await load();
   await go('Settings');
   await show('settings');
+  await go('What’s new');
+  await size();
+  await show('whats-new');
+  await go('Release history');
+  await size();
+  await show('release-history');
+  await go('Settings');
+  await size();
   await p.locator('.csv-help summary').click();
   await show('csv');
   await size();

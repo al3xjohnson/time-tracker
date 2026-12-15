@@ -257,6 +257,50 @@ try {
     );
     for (const width of [680, 1056]) {
       await p.setViewportSize({ width, height: 720 });
+      await go('Settings');
+      await p.getByRole('button', { name: 'What’s new' }).press('Enter');
+      await p.locator('main h1:focus').filter({ hasText: 'What’s new' }).waitFor();
+      await audit('Release highlights ' + width + ' ' + colorScheme);
+      assert(
+        await p
+          .locator('main,.news,.news-row,.news-feature,.news-copy')
+          .evaluateAll((nodes) => nodes.every((n) => n.scrollWidth <= n.clientWidth + 1)),
+      );
+      await p.getByRole('button', { name: 'Connect an assistant' }).press('Enter');
+      await p.getByLabel('Assistant', { exact: true }).and(p.locator(':focus')).waitFor();
+      assert.equal(await p.getByLabel('Permissions', { exact: true }).inputValue(), 'ask');
+      await go('Cancel');
+      await p.locator('button:focus').filter({ hasText: 'Connect an assistant' }).waitFor();
+      await go('Set up backups');
+      await p.getByRole('button', { name: 'Choose folder' }).waitFor();
+      await go('Back to What’s new');
+      await p.locator('button:focus').filter({ hasText: 'Set up backups' }).waitFor();
+      await go('Release history');
+      await audit('Release history ' + width + ' ' + colorScheme);
+      const releaseButton = (name) => p.getByRole('button', { name, exact: true });
+      assert(await releaseButton('Newer release').isDisabled());
+      for (const [version, title] of [
+        ['0.9.0', 'Track time from chat'],
+        ['0.8.0', 'Update on your schedule'],
+        ['0.7.0', 'Connect multiple assistants'],
+        ['0.6.0', 'Keep a second copy of your backups'],
+        ['0.5.0', 'Track several projects at once'],
+      ]) {
+        const choice = releaseButton('Version ' + version);
+        await choice.press('Enter');
+        await p.getByRole('heading', { name: title }).waitFor();
+        assert.equal(await choice.getAttribute('aria-pressed'), 'true');
+        assert.equal(await p.locator('.news-versions [aria-pressed="true"]').count(), 1);
+        assert(await p.locator('.news-versions').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+      }
+      assert(await releaseButton('Older release').isDisabled());
+      await go('Newer release');
+      await releaseButton('Set up backups').waitFor();
+      await go('Older release');
+      assert.equal(await releaseButton('Set up backups').count(), 0);
+      await go('Back to What’s new');
+      await go('Settings');
+      await go('Integrations');
       const start = p.getByRole('button', { name: 'Connect an assistant' });
       await audit('Integrations ' + width + ' ' + colorScheme);
       await start.press('Enter');
@@ -283,6 +327,13 @@ try {
   for (const name of ['Copy test command', 'Copy MCP config'])
     await p.locator('.assistant-help').getByRole('button', { name }).click();
   await audit('Assistant setup');
+  await go('Settings');
+  await go('What’s new');
+  await go('Manage assistants');
+  await p.getByLabel('Permissions for Personal assistant').waitFor();
+  await go('Back to What’s new');
+  await go('Settings');
+  await go('Integrations');
   await go('Add assistant');
   await p.getByLabel('Assistant', { exact: true }).selectOption('grok');
   await audit('Choose assistant');
@@ -594,7 +645,7 @@ try {
   const setup = await p.evaluate(() => window.clockstitch.setup());
   await app.evaluate(({ ipcMain }, setup) => {
     for (const channel of ['setup', 'login', 'transfer', 'backup']) ipcMain.removeHandler(channel);
-    ipcMain.handle('setup', () => ({ ...setup, installed: true, login: false }));
+    ipcMain.handle('setup', () => ({ ...setup, installed: true, login: false, existingProfile: true }));
     ipcMain.handle('login', (_, on) => on);
     ipcMain.handle(
       'transfer',
@@ -613,11 +664,14 @@ try {
     );
   }, setup);
   await saveWindowCoverage(app, 'main');
+  await p.evaluate(() => localStorage.removeItem('clockstitch.highlights.seen'));
   await p.reload();
   const warning = p.getByTitle(/Settings · Newer backup warning/);
   await warning.waitFor();
+  assert.equal(await warning.locator('.news-dot').count(), 0);
   await app.evaluate(() => globalThis.finishList());
   await go('Settings');
+  await p.getByRole('button', { name: 'What’s new', description: 'New release highlights' }).waitFor();
   const login = p.getByRole('switch', { name: 'Open at login' });
   await login.click();
   await p.getByRole('switch', { name: 'Open at login', checked: true }).waitFor();

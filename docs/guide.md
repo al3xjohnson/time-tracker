@@ -2,6 +2,12 @@
 
 [Back to Clockstitch](../README.md) · [Release notes](../CHANGELOG.md) · [Screenshots](../screenshots/README.md)
 
+## What’s new
+
+Open **Settings → What’s new** or **Help → What’s new** for highlights and setup shortcuts. In **Release history**, select a version or use **Newer** and **Older** to browse releases. You can return from setup to the same release. The page works offline.
+
+A dot on Settings means there are unread highlights. Opening What’s new clears it on this computer. A backup warning takes priority over the dot. You can still open What’s new from Settings.
+
 ## Skipping versions
 
 Starting with Clockstitch 0.5.0, you can go straight to the latest release. When a database upgrade is needed, Clockstitch saves and verifies a local **Before update** backup and applies the missing changes in order. Running timers keep their original start times. If the backup fails, check free space and folder permissions and reopen Clockstitch. If an upgrade is interrupted, reopen the app to retry.

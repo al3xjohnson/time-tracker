@@ -46,6 +46,8 @@ If main or the previous release changes, start a new run to publish. Installer a
 
 ### Release notes
 
+For in-app discovery, add selected features to the list in [Highlights.tsx](src/ui/Highlights.tsx), newest version first. Keep each title unique and group entries from the same release together. Use the actual release version and verify it against the release plan. The newest highlighted version controls the unread dot, so leave the list unchanged for maintenance-only releases. Mark older entries with `archive: true` to keep them in history and in catch-up views for people who skipped releases. Setup actions use the app’s existing assistant and backup controls. Preview both themes with the desktop tests.
+
 No PR title convention or label is required. For a user-facing highlight, add one bullet under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md). Use a heading such as `### Added`, `### Changed` or `### Fixed`. Include the PR number in parentheses, for example `(#123)`, to replace its automatic entry. Keep each bullet on one line. Unchanged bullets from the previous release are omitted.
 
 For changes without a highlight, Git supplies up to ten recent first-parent commit titles touching `src/` or `assets/` since the previous release source. A comparison link covers every change, including dependencies, packaging and CI. Mention important changes outside those directories explicitly in the changelog. The preview and published notes share the installation instructions, signing warning, screenshots and test link.
