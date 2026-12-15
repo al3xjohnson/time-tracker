@@ -148,6 +148,10 @@ try {
     assert.equal(await button.getAttribute('aria-current'), 'page');
   };
   await currentPage('Timers');
+  const newsKey = 'clockstitch.highlights.seen';
+  assert.equal(await sidebar.locator('.news-dot').count(), 0, 'Fresh profiles start without a badge');
+  const initialNews = await page.evaluate((key) => localStorage.getItem(key), newsKey);
+  assert.match(initialNews, /^\d+\.\d+\.\d+$/, 'Only published versions advance the unread marker');
   assert.equal(await sidebar.getByRole('group', { name: 'Appearance' }).count(), 0);
   await click('Settings');
   const version = page.locator('main .setting').first().locator('.current-version');
@@ -675,12 +679,35 @@ try {
   assert((await call('running_timers')).isError);
   await client.close();
   client = null;
+  // Simulate an existing installation upgrading across several highlight releases.
+  await page.evaluate((key) => localStorage.setItem(key, '0.6.0'), newsKey);
   console.log('Local helper, packaged configuration, MCP read, denial, approval and revocation OK');
   await saveWindowCoverage(app);
   await app.close();
   app = null;
   await open();
   assert.equal((await page.evaluate(() => window.clockstitch.setup())).theme, 'dark');
+  await button('Settings').locator('.news-dot').waitFor();
+  await click('Settings');
+  await button('What’s new').locator('.news-dot').waitFor();
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), newsKey), '0.6.0');
+  await click('What’s new');
+  assert.equal(await button('Settings').getAttribute('aria-current'), 'page');
+  await wait('Highlights since version 0.6.0');
+  await wait('Catch up on past releases');
+  await wait('Update on your schedule');
+  await wait('Connect multiple assistants');
+  assert.equal(await button('Set up backups').count(), 0);
+  await button('Settings').locator('.news-dot').waitFor({ state: 'detached' });
+  await click('Connect an assistant');
+  await click('Cancel');
+  await wait('Highlights since version 0.6.0');
+  await button('Connect an assistant').and(page.locator(':focus')).waitFor();
+  await click('Settings');
+  await click('What’s new');
+  await page.getByRole('heading', { name: 'What’s new' }).waitFor();
+  assert.equal(await button('Set up backups').count(), 1, 'Reopening restores current setup shortcuts');
+  await wait('Recent highlights in Clockstitch');
   await click('Settings');
   await page.getByRole('button', { name: 'Dark', pressed: true }).waitFor();
   await click('Timers');
@@ -862,6 +889,12 @@ try {
   await button('Choose folder').waitFor();
   await click('Choose folder');
   await page.getByText(/Last copied to folder on/).waitFor();
+  await click('What’s new');
+  await click('Release history');
+  await click('Version 0.6.0');
+  await page.getByRole('heading', { name: 'Keep a second copy of your backups' }).waitFor();
+  assert.equal(await button('Manage backups').count(), 0);
+  await click('Settings');
   await click('Manage backups');
   await wait('Automatic backups are on');
   const backupItems = async () =>
@@ -957,6 +990,12 @@ try {
   app = null;
   await open();
   await count(1);
+  assert.equal(
+    await button('Settings').locator('.news-dot').count(),
+    0,
+    'Read state survives restore and restart',
+  );
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), newsKey), initialNews);
   assert.equal((await data()).projects.length, 5);
   await off();
   assert.equal((await backupItems()).filter((item) => item.kind === 'safety').length, 3);
@@ -969,6 +1008,12 @@ try {
   const previous = (await backupItems()).find((item) => item.kind === 'auto').file;
   await click('Stop Coverling');
   await count(0);
+  await click('Settings');
+  await click('What’s new');
+  await click('Manage backups');
+  await button('Change folder').waitFor();
+  await click('Back to What’s new');
+  await button('Manage backups').and(page.locator(':focus')).waitFor();
   await click('Settings');
   await click('Manage backups');
   await page.getByRole('heading', { name: 'Local backups' }).waitFor();

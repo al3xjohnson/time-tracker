@@ -80,6 +80,8 @@ for (const platform of ['darwin', 'win32']) {
     menu('Open timers');
     assert.ok(main.visible && !main.minimized);
     assert.deepEqual(calls.messages.at(-1), ['page', 'timers']);
+    menu('What’s new');
+    assert.deepEqual(calls.messages.at(-1), ['page', 'highlights']);
     for (const label of [
       platform === 'darwin' ? 'Settings…' : 'Settings',
       'Local backups and integrations',

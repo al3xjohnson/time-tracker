@@ -40,7 +40,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: plan
-        name: Calculate next version and prepare release notes
+        name: Calculate next version and prepare release notes and in-app highlights
         env:
           RELEASE_BUMP: ${{ inputs.bump }}
         run: node scripts/stage-release.mjs --plan

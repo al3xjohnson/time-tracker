@@ -95,6 +95,7 @@ export function receiveUpdate(state: State, update: StateUpdate): State | undefi
 }
 export type Theme = 'system' | 'light' | 'dark';
 export type Setup = {
+  existingProfile?: boolean;
   login?: boolean;
   installed?: boolean;
   moveToApplications?: boolean;
