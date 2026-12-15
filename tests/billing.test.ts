@@ -317,18 +317,21 @@ test('trend follows the same local-day split, caps and currency totals as each r
   assert.equal(result.trend.length, 6);
   assert.deepEqual(result.trend.at(-3), {
     month: monthStart(dec, -2),
+    projectEarnings: {},
     tracked: 0,
     billable: 0,
     earnings: {},
   });
   assert.deepEqual(result.trend.at(-2), {
     month: monthStart(dec, -1),
+    projectEarnings: { 1: { USD: 5000 } },
     tracked: 5 * minute,
     billable: 30 * minute,
     earnings: { USD: 5000 },
   });
   assert.deepEqual(result.trend.at(-1), {
     month: dec,
+    projectEarnings: { 1: { EUR: 7500 } },
     tracked: 64 * minute,
     billable: 45 * minute,
     earnings: { EUR: 7500 },
@@ -339,6 +342,46 @@ test('trend follows the same local-day split, caps and currency totals as each r
   }
   assert.deepEqual(result.budgets[0].days, [{ day: dec, used: hour }]);
   assert.equal(result.budgets[0].used, hour);
+});
+
+test('monthly project lines reconcile to the full currency totals even when a project disappears', () => {
+  const dec = monthStart(day);
+  const data = fixture([
+    ...calls,
+    entry(monthStart(day, -1), 45, 5, 2),
+    entry(day, 62, 6, 3),
+    entry(day, 21, 7, 4),
+    entry(day, 10, 8, 5),
+    entry(dec, 25, 9, 3),
+    { ...entry(now - 10 * minute, 10, 10, 6), end: null },
+  ]);
+  data.projects.push({ ...project(2), archived: true }, project(3), project(4), project(5), project(6));
+  data.billing!.policies.push(
+    policy(terms, 2),
+    policy({ ...terms, currency: 'EUR' }, 3),
+    policy({ ...terms, rate: 125, budget: { ...allowance, overage: 'cap', minutes: 60 } }, 3, dateKey(day)),
+    policy({ ...terms, rate: null }, 4),
+    policy({ ...terms, rate: 0 }, 5),
+    policy(terms, 6),
+  );
+  const result = report(data, month, now);
+  assert.equal(result.totals.held.USD, 5000);
+  assert.deepEqual(result.trend.at(-2)?.projectEarnings, { 2: { USD: 10000 } });
+  assert.deepEqual(result.trend.at(-1)?.projectEarnings, {
+    1: { USD: 200000 },
+    3: { EUR: 5000, USD: 6250 },
+    5: { USD: 0 },
+  });
+  for (const { month: day, projectEarnings, earnings } of result.trend) {
+    const monthly = report(data, { day, period: 'month' }, now);
+    const priced = monthly.projects.filter((row) => Object.keys(row.earnings).length);
+    assert.deepEqual(projectEarnings, Object.fromEntries(priced.map((p) => [p.projectId, p.earnings])));
+    const sum = {};
+    for (const amounts of Object.values(projectEarnings))
+      for (const [currency, value] of Object.entries(amounts)) credit(sum, currency, value);
+    assert.deepEqual(sum, earnings);
+    assert.deepEqual(sum, monthly.totals.earnings);
+  }
 });
 
 test('budget pace uses the actual reset day, pre-cap hours and earlier work across a month boundary', () => {

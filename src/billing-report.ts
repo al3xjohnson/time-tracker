@@ -41,7 +41,7 @@ export type BillingReport = {
   elapsed: number;
   totals: Totals;
   projects: ProjectSummary[];
-  trend: (ChartTotals & { month: number })[];
+  trend: (ChartTotals & { month: number; projectEarnings: Record<number, Money> })[];
   week: (ChartTotals & { day: number })[];
   budgets: BudgetPace[];
   projection?: Money;
@@ -145,11 +145,12 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
         }))
       : [];
   const byDay = new Map(week.map((d) => [d.day, d]));
-  const trend =
+  const trend: BillingReport['trend'] =
     query.period === 'month'
       ? Array.from({ length: 6 }, (_, i) => ({
           month: monthStart(from, i - 5),
-          earnings: {} as Money,
+          earnings: {},
+          projectEarnings: {},
           tracked: 0,
           billable: 0,
         }))
@@ -157,8 +158,14 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
   const entries: Record<number, Charge> = {};
   const asOf = Math.max(from, Math.min(until - 1, now));
   for (const r of rows) {
-    const point = trend.length ? trend.findLast((t) => t.month <= r.day) : byDay.get(r.day);
-    if (point) addChartTotals(point, r);
+    const point = trend.findLast((t) => t.month <= r.day) ?? byDay.get(r.day);
+    if (point) {
+      addChartTotals(point, r);
+      // Only priced charges belong to a project line. Explicit zeroes still
+      // have a price, and a project can change currencies during the month.
+      if ('projectEarnings' in point && r.amount !== null)
+        credit((point.projectEarnings[r.projectId] ??= {}), r.currency, r.amount);
+    }
     if (r.day < from) continue;
     if (
       query.period === 'day' &&

@@ -117,7 +117,7 @@ try {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       for (const node of document.querySelectorAll(
-        'main,dialog[open],.billing-report,.report-toolbar,.report-export,.export-status,.chart-navigation,.chart-views,.trend-panel,.trend,.week-chart,.week-heading,.week-value,.project-ranking,.share-row,.pace-list,.pace-detail,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
+        'main,dialog[open],.billing-report,.report-toolbar,.report-export,.export-status,.chart-navigation,.chart-views,.trend-panel,.trend,.week-chart,.week-heading,.week-value,.project-ranking,.line-list,.line-row,.lines-total,.share-row,.pace-list,.pace-detail,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
       )) {
         if (node.scrollWidth > node.clientWidth + 1)
           throw Error(node.className + ' overflow ' + node.scrollWidth + ' > ' + node.clientWidth);
@@ -913,14 +913,18 @@ try {
     project('Retainer', 2, { budget: { ...budget, overage: 'cap', minutes: 60 } }),
     project('Unpriced work', 3, { rate: null, budget: null }),
     project('Unused budget', 4, { budget: { ...budget, basis: 'tracked', period: 'quarter' } }),
+    project('Prior contract', 2, { rate: 160, budget: null }),
   );
   const projectsByName = new Map((await getState(p)).projects.map((q) => [q.name, q.id]));
   await dispatch(
+    entry(projectsByName.get(swiss), date(offset - 5, 2), 720),
+    entry(projectsByName.get(swiss), date(offset - 4, 2), 720),
     entry(projectsByName.get(swiss), date(offset - 1, 2), 60),
     entry(projectsByName.get(swiss), base, 60),
     entry(projectsByName.get('Euro account'), base, 60),
     entry(projectsByName.get('Retainer'), base, 91),
     entry(projectsByName.get('Unpriced work'), base, 15),
+    entry(projectsByName.get('Prior contract'), date(offset - 1, 10), 60),
   );
   await p.setViewportSize({ width: 1056, height: 754 });
   await go('Reports');
@@ -936,6 +940,18 @@ try {
   assert.equal((await report()).totals.earnings.CHF, 3157866);
   assert.equal((await p.locator('.stat.earnings').innerText()).match(/CHF/g)?.length, 1);
   assert.match(await selectedMonth.getAttribute('title'), /31,578\.66/);
+  assert.equal(await p.locator('.trend-gap').count(), 2);
+  assert.equal(await p.locator('.trend-point').count(), 4);
+  const priceLabels = p.locator('.trend-point span');
+  assert.match(await months.first().getAttribute('title'), /378,943\.92/);
+  assert.match(await priceLabels.first().innerText(), /379K/);
+  const leftLabel = await priceLabels.first().boundingBox();
+  const rightLabel = await priceLabels.nth(1).boundingBox();
+  assert.ok(leftLabel.x + leftLabel.width + 2 <= rightLabel.x, 'Separate compact six-figure price labels');
+  assert.match(
+    await p.locator('.trend-plot > svg > path').getAttribute('d'),
+    /^M50 [^L]+L150 [^M]+M450 [^L]+L550 /,
+  );
   const swissRows = (await readCsv(false)).filter((r) => r.Currency === 'CHF');
   assert.deepEqual(
     swissRows.map((r) => r['Estimated amount']),
@@ -988,8 +1004,77 @@ try {
   assert.match(await selectedMonth.getAttribute('title'), /85\.00 EUR/);
   assert.equal(await p.locator('.project-ranking .rank-row').count(), 5);
   assert.match(await p.locator('.rank-row').first().innerText(), /Euro account/);
+  await p.getByRole('button', { name: /See all \d+ projects/ }).click();
+  assert.ok(await p.locator('#hours-compared').evaluate((el) => el === document.activeElement));
   await chartCode.selectOption('USD');
   assert.match(await p.locator('.rank-row').first().innerText(), /Design studio/);
+
+  // Changing project visibility only changes the traces. The same six months,
+  // total path and per-currency totals remain available throughout the drill-down.
+  const projectLines = p.getByRole('group', { name: 'Project lines' });
+  const traces = p.locator('.project-trace');
+  const toggles = projectLines.getByRole('button', { pressed: true });
+  const designLine = projectLines.locator('.rank-row').filter({ hasText: 'Design studio' });
+  const prior = projectLines.locator('.rank-row').filter({ hasText: 'Prior contract' });
+  const lineCount = await projectLines.locator('.rank-row').count();
+  assert.ok(lineCount > 5);
+  assert.equal(await toggles.count(), 5);
+  assert.equal(await traces.count(), 5);
+  assert.doesNotMatch(await projectLines.innerText(), /Euro account|Unpriced work|Consulting and project/);
+  assert.match(await prior.innerText(), /—/);
+  assert.match(await prior.getAttribute('aria-description'), /160\.00/);
+  const total = p.locator('.lines-total strong');
+  const original = await total.innerText();
+  const totalPath = p.locator('.trend-plot > svg > path[fill="none"]');
+  const plotted = await totalPath.getAttribute('d');
+  assert.ok(plotted?.startsWith('M'));
+  assert.ok((await selectedMonth.getAttribute('title')).includes(original));
+  await designLine.hover();
+  assert.equal(await traces.locator('path').first().getAttribute('stroke-width'), '5');
+  await designLine.press('Space');
+  assert.equal(await designLine.getAttribute('aria-pressed'), 'false');
+  assert.equal(await traces.count(), 4);
+  await p.getByRole('button', { name: 'Show all', exact: true }).press('Enter');
+  assert.equal(await toggles.count(), lineCount);
+  assert.ok(
+    await p.getByRole('button', { name: 'Total only' }).evaluate((el) => el === document.activeElement),
+  );
+  await go('Total only');
+  assert.equal(await traces.count(), 0);
+  assert.equal(await toggles.count(), 0);
+  assert.equal(await total.innerText(), original);
+  assert.equal(await totalPath.getAttribute('d'), plotted);
+  await go('Show all');
+  assert.equal(await traces.count(), lineCount);
+  assert.ok((await traces.locator('path[stroke-dasharray]').count()) > 0);
+  await audit('Multiple project lines');
+  await snap('project-lines');
+  await p.setViewportSize({ width: 404, height: 610 });
+  await snap('project-lines-zoomed');
+  await audit('Zoomed project lines');
+  await p.setViewportSize({ width: 1056, height: 754 });
+  await go('Total only');
+  await prior.press('Enter');
+  assert.equal(await traces.count(), 1);
+  assert.equal(await traces.locator('circle').count(), 1);
+  assert.doesNotMatch(await traces.locator('path').getAttribute('d'), /L/);
+  await months.nth(4).press('Enter');
+  await selectedMonth.filter({ hasText: labels[4] }).waitFor();
+  assert.match(await prior.innerText(), /160\.00/);
+  assert.equal(await toggles.count(), 1);
+  await months.last().press('Enter');
+  await selectedMonth.filter({ hasText: labels[5] }).waitFor();
+  assert.equal(await total.innerText(), original);
+  assert.equal(await totalPath.getAttribute('d'), plotted);
+  await chartCode.selectOption('EUR');
+  assert.equal(await traces.count(), 0);
+  await chartCode.selectOption('USD');
+  assert.equal(await prior.getAttribute('aria-pressed'), 'true');
+  assert.equal(await traces.count(), 1);
+  await go('Total only');
+  await go('Show all');
+  await projectLines.getByTitle('Show details for Design studio').press('Enter');
+  assert.ok(await p.locator('#overages-1').evaluate((el) => el === document.activeElement));
   await p.getByRole('button', { name: /See all \d+ projects/ }).click();
   assert.ok(await p.locator('#hours-compared').evaluate((el) => el === document.activeElement));
   const visibleRows = p.locator('.billing-project > summary');
@@ -1065,6 +1150,8 @@ try {
   await p.getByRole('region', { name: 'Hours trend' }).waitFor();
   await selectedMonth.waitFor();
   assert.equal((await getState(p)).billing.hideAmounts, true);
+  assert.equal(await projectLines.count(), 0);
+  assert.equal(await traces.count(), 0);
   const noAmounts = async () =>
     assert.doesNotMatch(
       await p.locator('main').innerHTML(),

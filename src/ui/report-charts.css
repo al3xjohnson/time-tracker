@@ -261,7 +261,22 @@
       align-items: start;
     }
     .trend-overview {
+      --trend-color: var(--good);
       grid-template-columns: minmax(0, 1.45fr) minmax(310px, 1fr);
+      &.with-lines {
+        --trend-color: var(--ink);
+      }
+      .project-trace {
+        stroke: var(--tone);
+        fill: var(--tone);
+      }
+      .total-key,
+      .lines-total i {
+        width: 18px;
+        height: 3px;
+        border-radius: 2px;
+        background: var(--trend-color);
+      }
     }
     .trend-panel {
       min-width: 0;
@@ -313,9 +328,9 @@
             font-weight: 830;
           }
           .trend-point {
-            background: var(--good);
+            background: var(--trend-color);
             border-color: var(--paper);
-            box-shadow: 0 0 0 2px var(--good);
+            box-shadow: 0 0 0 2px var(--trend-color);
           }
         }
       }
@@ -328,12 +343,17 @@
         overflow: hidden;
         text-overflow: ellipsis;
       }
+      .trend-gap {
+        position: absolute;
+        bottom: 5px;
+        color: var(--dim);
+      }
       .trend-point {
         position: absolute;
         width: 10px;
         height: 10px;
         background: var(--paper);
-        border: 2px solid var(--good);
+        border: 2px solid var(--trend-color);
         border-radius: 50%;
         transform: translateY(50%);
         display: grid;
@@ -417,6 +437,113 @@
       }
       & + .rank-row {
         border-top: 1px solid var(--line);
+      }
+    }
+    .project-ranking.project-lines {
+      --detail-width: 28px;
+      --line-height: 41px;
+      .chart-caption .tlink {
+        font-size: 12px;
+        min-height: 26px;
+      }
+      .lines-caption {
+        margin: 5px var(--detail-width) 2px 0;
+      }
+      .line-list {
+        max-height: calc(5 * var(--line-height));
+        overflow-y: auto;
+        scroll-snap-type: y proximity;
+      }
+      .line-row {
+        scroll-snap-align: start;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) var(--detail-width);
+        align-items: center;
+        .iconbutton {
+          width: var(--detail-width);
+          color: var(--dim);
+        }
+        .iconbutton svg {
+          width: 15px;
+        }
+      }
+      .rank-row,
+      .lines-total {
+        display: grid;
+        align-items: center;
+        grid-template-columns: 18px minmax(0, 1fr) auto;
+        gap: 9px;
+        padding: 6px 2px;
+        min-height: var(--line-height);
+        border-radius: 6px;
+        font-size: 13px;
+        text-align: left;
+      }
+      .rank-row:has(> svg) {
+        grid-template-columns: 18px minmax(0, 1fr) 20px auto;
+        > svg {
+          stroke: var(--tone);
+          stroke-width: 2;
+        }
+      }
+      .rank-row[aria-pressed='false'] {
+        color: var(--dim);
+      }
+      .rank-row:hover:not(:disabled) {
+        background: var(--wash);
+        .cut {
+          color: var(--ink);
+        }
+      }
+      .rank-row:focus-visible {
+        outline-offset: -2px;
+      }
+      .line-swatch {
+        display: grid;
+        place-items: center;
+        width: 17px;
+        height: 17px;
+        border-radius: 5px;
+        border: 1.5px solid var(--tone);
+        svg {
+          color: var(--paper);
+          width: 13px;
+          height: 13px;
+          stroke-width: 3;
+        }
+      }
+      [aria-pressed='true'] .line-swatch {
+        background: var(--tone);
+      }
+      .lines-total {
+        margin-top: 4px;
+        padding-right: calc(var(--detail-width) + 2px);
+        font-weight: 810;
+        border-radius: 0;
+        border-top: 1px solid var(--line);
+        strong {
+          font: 620 15px var(--display);
+          letter-spacing: -0.05em;
+        }
+      }
+      @container report (width < 855px) {
+        --detail-width: 24px;
+        --line-height: 36px;
+        .rank-row,
+        .lines-total {
+          font-size: 12px;
+          gap: 6px;
+        }
+        .lines-total strong {
+          font-size: 13px;
+        }
+      }
+      @media (max-height: 640px) {
+        --line-height: 34px;
+        .rank-row,
+        .lines-total {
+          padding-block: 4px;
+        }
       }
     }
     .project-mix {
@@ -1017,6 +1144,13 @@
   }
   @media (forced-colors: active) {
     .billing-report {
+      .project-trace {
+        stroke: Highlight;
+        fill: Highlight;
+      }
+      .with-lines {
+        --trend-color: CanvasText;
+      }
       .report-bar i,
       .chart-key i,
       .trend-bars i {

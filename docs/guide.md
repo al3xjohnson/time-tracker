@@ -18,7 +18,11 @@ Choose **Effective from** before changing the terms. Billing and Budget share th
 
 ### Round billable time
 
-**Settings → Billing → Default rounding** starts off. Each billable project can inherit that rule, choose its own or turn rounding off. Choose a preset or a whole number of minutes from 1 to 1,440. Nearest rounds ties up. Six minutes rounds to ten with nearest ten. Five minutes rounds to 30 with round up to 30, or zero with round down to 30. Your timeline keeps the actual interval in every case.
+**Settings → Billing → Default rounding** starts off. Each billable project can inherit that rule, choose its own or turn rounding off.
+
+In **Projects**, open a project’s **Billing** cell. Choose **Round up**, **Nearest** or **Round down** to reveal **Increment** and **Round each**. Select **Time entry** or **Project day**. The preview compares both choices using the same three entries.
+
+Choose a preset or a whole number of minutes from 1 to 1,440. Nearest rounds ties up. Six minutes rounds to ten with nearest ten. Five minutes rounds to 30 with round up to 30, or zero with round down to 30. Your timeline keeps the actual interval in every case.
 
 | Rounding up to 30 minutes | Three calls of 5, 6 and 15 minutes on the same project and day |
 | --- | --- |
@@ -58,7 +62,9 @@ On **Week**, the **By day** chart shows tracked project hours, including overlap
 
 On **Month**, use the three views to explore the same report.
 
-- **6-month trend** compares estimated earnings or tracked and billable hours. Choose a month on the graph to update the totals and project list. Choose a project in the ranking to open its details.
+- **6-month trend** compares estimated earnings or tracked and billable hours. Choose a month on the graph to update the totals and project list. When at least two projects have priced work in the selected currency, the total appears alongside up to five project lines, ranked by earnings over the six months.
+  - Select a project name to toggle its line or its arrow to open details. **Total only** and **Show all** change the lines without affecting the total.
+  - A gap means no priced work. A point at zero means the calculated charge was zero.
 - **Project mix** shows each project’s share of tracked hours, billable hours or earnings. Select a slice or a project name to see its share. Select it again to return to the total.
 - **Budget pace** shows completed work in each project’s budget period as of today or the end of the selected month. Select a project to see when usage reached each percentage of the displayed limit. A weekly budget may include work from the previous month. Usage includes time beyond a billing cap.
 

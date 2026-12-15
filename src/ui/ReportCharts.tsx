@@ -7,6 +7,7 @@ import { dayStart, type Project } from '../model';
 import { minute } from '../duration';
 import { money, moneyValue } from './Billing';
 import { BudgetChart } from './BudgetChart';
+import { earningsLines, ProjectLines, ProjectTraces, trendPath } from './EarningsLines';
 import { span, style, Tile } from './shared';
 
 type Trend = BillingReport['trend'];
@@ -116,8 +117,9 @@ export function chartScale(max: number, currency: string | undefined, intervals:
   // The axis and legend already identify currencies such as CHF. Keep point labels short.
   const pointLabel = new Intl.NumberFormat(undefined, {
     ...(currency && compact.format(0).includes(currency) ? {} : currencyOptions),
-    notation: max / unit >= 10000 ? 'compact' : 'standard',
-    maximumFractionDigits: max / unit < 10 ? 2 : max / unit >= 10000 ? 1 : 0,
+    ...(max / unit >= 10000
+      ? { notation: 'compact', maximumSignificantDigits: 3 }
+      : { maximumFractionDigits: currency && max / unit < 10 ? currencyDigits(currency) : 0 }),
   });
   const axis = (n: number) =>
     compact.format(n) + (currency ? '' : unit === hour ? 'h' : unit === minute ? 'm' : 's');
@@ -130,8 +132,12 @@ function TrendPlot({
   currency,
   now,
   select,
+  lines,
+  highlight,
 }: {
   trend: Trend;
+  lines: ReturnType<typeof earningsLines>;
+  highlight?: number;
   selected: number;
   currency?: string;
   now: number;
@@ -141,9 +147,10 @@ function TrendPlot({
   const values = trend.map((t) => (currency ? (t.earnings[currency] ?? 0) : Math.max(t.tracked, t.billable)));
   const max = Math.max(...values);
   const { unit, step, top, pointLabel, axis } = chartScale(max, currency, 3);
-  const path = values
-    .map((v, i) => (i ? 'L' : 'M') + (50 + i * 100) + ' ' + (180 - (180 * v) / top))
-    .join(' ');
+  const amounts: (number | undefined)[] = currency ? trend.map((t) => t.earnings[currency]) : [];
+  const path = trendPath(amounts, top);
+  const visible = lines.filter((line) => line.visible);
+  const focused = visible.find((line) => line.project.id === highlight);
   const current = monthStart(now);
   const partial = trend.at(-1)!.month === current;
   return (
@@ -152,8 +159,8 @@ function TrendPlot({
         {currency ? (
           <span className="chart-key">
             <span>
-              <i className="earned-color" />
-              Estimated earnings · {currency}
+              <i className={lines.length ? 'total-key' : 'earned-color'} />
+              {lines.length ? 'Total earnings' : 'Estimated earnings'} · {currency}
             </span>
           </span>
         ) : (
@@ -180,24 +187,33 @@ function TrendPlot({
               <>
                 <defs>
                   <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
-                    <stop stopColor="var(--good)" stopOpacity=".18" />
-                    <stop offset="1" stopColor="var(--good)" stopOpacity=".01" />
+                    <stop stopColor="var(--trend-color)" stopOpacity=".16" />
+                    <stop offset="1" stopColor="var(--trend-color)" stopOpacity=".01" />
                   </linearGradient>
                 </defs>
-                <path d={path + ' V180 H50 Z'} fill={'url(#' + id + ')'} />
+                {visible.length ? (
+                  <ProjectTraces
+                    lines={visible}
+                    selected={trend.findIndex((m) => m.month === selected)}
+                    top={top}
+                    highlight={focused?.project.id}
+                  />
+                ) : (
+                  !amounts.includes(undefined) && <path d={path + ' V180 H50 Z'} fill={'url(#' + id + ')'} />
+                )}
                 <path
                   d={path}
                   fill="none"
-                  stroke="var(--good)"
-                  strokeWidth="2.5"
+                  stroke="var(--trend-color)"
+                  strokeWidth={lines.length ? 3 : 2.5}
                   strokeLinejoin="round"
                   vectorEffect="non-scaling-stroke"
                 />
               </>
             )}
           </svg>
-          {trend.map(({ month, tracked, billable, earnings }, i) => {
-            const amount = currency ? earnings[currency] : undefined;
+          {trend.map(({ month, tracked, billable }, i) => {
+            const amount = amounts[i];
             const label = currency
               ? typeof amount === 'number'
                 ? money(amount, currency)
@@ -209,10 +225,14 @@ function TrendPlot({
               ' · ' +
               label;
             const low =
+              !visible.length &&
               i > 0 &&
               i < values.length - 1 &&
               values[i] < Math.min(values[i - 1], values[i + 1]) &&
               values[i] > top * 0.22;
+            // Leave room for a rising segment on either side of the value.
+            // With project lines underneath, keep the total label above them.
+            const rise = (Math.max(values[i - 1] ?? 0, values[i + 1] ?? 0) - values[i]) / top;
             return (
               <button
                 key={month}
@@ -223,10 +243,15 @@ function TrendPlot({
                 onClick={() => select(month)}
               >
                 <span className="trend-label">{monthName(month, true)}</span>
-                {currency ? (
+                {currency && amount === undefined ? (
+                  <span className="trend-gap">—</span>
+                ) : currency ? (
                   <span className="trend-point" style={{ bottom: (100 * values[i]) / top + '%' }}>
-                    <span className={low ? 'below' : ''}>
-                      {typeof amount === 'number' ? pointLabel.format(amount / unit) : '—'}
+                    <span
+                      className={low ? 'below' : ''}
+                      style={low ? undefined : { bottom: Math.max(12, 6 + 44 * rise) }}
+                    >
+                      {pointLabel.format(values[i] / unit)}
                     </span>
                   </span>
                 ) : (
@@ -492,6 +517,7 @@ export type ChartOptions = ChartSelection & {
   view?: View;
   hours?: boolean;
   budget?: number;
+  lines?: Record<string, number[]>;
 };
 
 export function ReportCharts({
@@ -517,6 +543,7 @@ export function ReportCharts({
   select: (month: number) => void;
   open: (id?: number) => void;
 }) {
+  const [highlight, setHighlight] = useState<number>();
   const { budgets, from, totals } = report;
   const view = options.view ?? 'trend';
   const codes = hidden ? [] : [...new Set(trend.flatMap((t) => Object.keys(t.earnings)))].sort();
@@ -527,6 +554,8 @@ export function ReportCharts({
   const metric = view === 'trend' ? (options.hours ? 'tracked' : 'earnings') : (options.metric ?? 'tracked');
   const active = metric === 'earnings' && !codes.length ? 'tracked' : metric;
   const earnings = active === 'earnings';
+  const lines =
+    view === 'trend' && earnings ? earningsLines(trend, projects, currency, options.lines?.[currency]) : [];
   const views = [
     ['trend', '6-month trend', ChartNoAxesCombined],
     ['mix', 'Project mix', ChartPie],
@@ -558,7 +587,9 @@ export function ReportCharts({
       </div>
       {view === 'trend' ? (
         <section
-          className={'trend-overview' + (earnings ? ' earnings-trend' : '')}
+          className={
+            'trend-overview' + (earnings ? ' earnings-trend' : '') + (lines.length ? ' with-lines' : '')
+          }
           aria-label={earnings ? 'Earnings trend' : 'Hours trend'}
         >
           <TrendPlot
@@ -567,8 +598,24 @@ export function ReportCharts({
             currency={earnings ? currency : undefined}
             now={now}
             select={select}
+            lines={lines}
+            highlight={highlight}
           />
-          <ProjectRanking rows={rows} currency={earnings ? currency : undefined} month={from} open={open} />
+          {lines.length ? (
+            <ProjectLines
+              lines={lines}
+              months={trend.map((t) => monthName(t.month, true))}
+              index={trend.findIndex((m) => m.month === from)}
+              total={totals.earnings[currency]}
+              count={rows.length}
+              currency={currency}
+              open={open}
+              choose={(ids) => change({ lines: { ...options.lines, [currency]: ids } })}
+              highlight={setHighlight}
+            />
+          ) : (
+            <ProjectRanking rows={rows} currency={earnings ? currency : undefined} month={from} open={open} />
+          )}
         </section>
       ) : view === 'mix' ? (
         <ProjectMix rows={rows} currency={currency} metric={active} now={now} />
