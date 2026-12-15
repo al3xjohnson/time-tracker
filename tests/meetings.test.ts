@@ -429,8 +429,7 @@ test('Account refresh persists rotations, rejects partial failures and disconnec
 
 test('Calendar key creation is lazy, shared by concurrent writes and retryable after an OS failure', async (t) => {
   const { dir, auth, run, restart } = await setup(t);
-  const cache = new DatabaseSync(join(dir, 'calendar.sqlite'));
-  t.after(() => cache.close());
+  using cache = new DatabaseSync(join(dir, 'calendar.sqlite'));
   const keyCount = () => cache.prepare('SELECT count(*) AS n FROM calendar_key').get()!.n;
   assert.equal(keyCount(), 0);
   const seal = auth.encrypt;
@@ -457,8 +456,7 @@ test('Rewrap the metadata key and account grant when requested even without prov
   const { accountId } = await run({ op: 'connect', provider: 'google', clientId: 'test-app' });
   assert.ok(accountId);
   await run({ op: 'import' });
-  const cache = new DatabaseSync(join(dir, 'calendar.sqlite'), { readOnly: true });
-  t.after(() => cache.close());
+  using cache = new DatabaseSync(join(dir, 'calendar.sqlite'), { readOnly: true });
   const encrypted = () => cache.prepare('SELECT wrapped, credentials FROM calendar_key, connections').get()!;
   const original = encrypted();
   const seal = auth.encrypt,
@@ -490,8 +488,7 @@ test('Missing keys and swapped meeting ciphertext are rejected without exposing 
   const { dir, auth, run } = await setup(t);
   await run({ op: 'import' });
   const file = join(dir, 'calendar.sqlite');
-  const cache = new DatabaseSync(file);
-  t.after(() => cache.close());
+  using cache = new DatabaseSync(file);
   const locked = async () => {
     throw Error('private OS error');
   };
