@@ -2,7 +2,18 @@
 // per-user shortcuts and registry values and the test refuses existing installs.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promises';
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  rmdir,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
@@ -231,14 +242,44 @@ for (let delay = 100; ; delay *= 2) {
 }
 // Repair must respect a user's choice to remove the desktop shortcut.
 assert.ok(existsSync(savedLink) && !existsSync(shortcuts[0]));
+// Check the database before either replacement can touch it. Open the repaired
+// app only after recovery. On Windows, an executable that has just run can keep
+// its directory locked after the last window closes.
+const database = join(home, 'clockstitch.sqlite');
+const original = await digest(database);
 // Exercise the real replacement/repair path, including replacing a missing resource.
 await rename(join(root, 'App', 'resources', 'NOTICES.txt'), join(root, 'saved-notices.txt'));
 run(setup, ['/S']);
 assert.ok(existsSync(join(root, 'App', 'resources', 'NOTICES.txt')));
+const installed = await Promise.all(appFiles.map((file) => digest(file)));
+await verify(false);
+await verifyData(copies);
+assert.equal(await digest(database), original);
+console.log('Repair restored missing resources and preserved the database and backups.');
+// Model an interruption after moving App aside. Setup must recover Previous
+// even if staging is then blocked by a file it doesn't own. Ordinary silent
+// mode exercises the same replacement path without scheduling a relaunch.
+const staging = join(root, 'Staging', process.arch);
+const blocker = join(staging, 'keep.txt');
+await mkdir(join(root, 'Staging'), { recursive: true });
+await mkdir(staging);
+await writeFile(blocker, 'keep', { flag: 'wx' });
+await rename(join(root, 'App'), join(root, 'Previous'));
+assert.throws(() => run(setup, ['/S']), { status: 1 });
+assert.equal(await readFile(blocker, 'utf8'), 'keep');
+assert.ok(!existsSync(join(root, 'Previous')));
+assert.equal(await digest(database), original);
+assert.deepEqual(await Promise.all(appFiles.map((file) => digest(file))), installed);
 await verify(false);
 await verifyData(copies);
 await reopen();
-console.log('Repair restored missing resources and preserved the timer and backups.');
+// Setup deliberately refuses an unowned staging directory even when empty.
+// Remove only this fixture's file and empty directory before the next update.
+await unlink(blocker);
+await rmdir(staging);
+assert.ok(!existsSync(staging));
+console.log('Interrupted replacement recovered the working app and preserved the timer and backups.');
+
 // The new switch must reopen the installed executable, unlike ordinary /S.
 // Limit the check and cleanup to the child of this specific Setup invocation
 // inside the disposable test account. Reopen normally to check persisted data.
@@ -251,7 +292,8 @@ execFileSync(
     `
     $ErrorActionPreference = 'Stop'
     $installer = Start-Process -FilePath '${setup.replaceAll("'", "''")}' -ArgumentList '/S','/CLOCKSTITCHUPDATE' -PassThru
-    if (-not $installer.WaitForExit(120000) -or $installer.ExitCode -ne 0) { throw 'Silent update failed' }
+    if (-not $installer.WaitForExit(120000)) { throw 'Silent update timed out' }
+    if ($installer.ExitCode -ne 0) { throw "Silent update failed with exit code $($installer.ExitCode)" }
     $child = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($installer.Id)" |
       Where-Object { $_.ExecutablePath -eq '${exe.replaceAll("'", "''")}' }
     if (@($child).Count -ne 1 -or $child.CommandLine -match '--update-failed') { throw 'Setup did not restart Clockstitch' }
