@@ -4,7 +4,7 @@
 
 ## What’s new
 
-Open **Settings → What’s new** or **Help → What’s new** for highlights and setup shortcuts. In **Release history**, select a version or use **Newer** and **Older** to browse releases. You can return from setup to the same release. The page works offline.
+Open **Settings → What’s new** or **Help → What’s new** for highlights and current setup shortcuts. **Release history** is read-only. Select a version or use **Newer** and **Older** to browse releases offline. Choose **Back to What’s new** to set up a feature.
 
 A dot on Settings means there are unread highlights. Opening What’s new clears it on this computer. A backup warning takes priority over the dot. You can still open What’s new from Settings.
 

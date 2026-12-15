@@ -290,15 +290,18 @@ try {
         await choice.press('Enter');
         await p.getByRole('heading', { name: title }).waitFor();
         assert.equal(await choice.getAttribute('aria-pressed'), 'true');
+        assert.equal(await p.locator('.news-row :is(button, a)').count(), 0, 'Read-only release ' + version);
         assert.equal(await p.locator('.news-versions [aria-pressed="true"]').count(), 1);
         assert(await p.locator('.news-versions').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
       }
       assert(await releaseButton('Older release').isDisabled());
       await go('Newer release');
-      await releaseButton('Set up backups').waitFor();
+      await p.getByRole('heading', { name: 'Keep a second copy of your backups' }).waitFor();
       await go('Older release');
-      assert.equal(await releaseButton('Set up backups').count(), 0);
+      await p.getByRole('heading', { name: 'Track several projects at once' }).waitFor();
       await go('Back to What’s new');
+      await releaseButton('Connect an assistant').waitFor();
+      await releaseButton('Set up backups').waitFor();
       await go('Settings');
       await go('Integrations');
       const start = p.getByRole('button', { name: 'Connect an assistant' });

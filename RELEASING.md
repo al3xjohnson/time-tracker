@@ -46,7 +46,16 @@ If main or the previous release changes, start a new run to publish. Installer a
 
 ### Release notes
 
-For in-app discovery, add selected features to the list in [Highlights.tsx](src/ui/Highlights.tsx), newest version first. Keep each title unique and group entries from the same release together. Use the actual release version and verify it against the release plan. The newest highlighted version controls the unread dot, so leave the list unchanged for maintenance-only releases. Mark older entries with `archive: true` to keep them in history and in catch-up views for people who skipped releases. Setup actions use the app’s existing assistant and backup controls. Preview both themes with the desktop tests.
+#### What’s new in the app
+
+The app ships its own offline highlights. GitHub release notes do not populate this list.
+
+1. During PR review, flag changes people should discover or configure. Add a plain-language bullet under `Unreleased` in [CHANGELOG.md](CHANGELOG.md) so it’s easy to find when preparing the release.
+2. When the release version is known, review those bullets and add selected changes to `releases` in [Highlights.tsx](src/ui/Highlights.tsx). Group entries by version, newest first. Give each a unique title, a short description and an icon. The newest highlighted version controls the unread dot. Leave the list unchanged for maintenance-only releases.
+3. Add an optional `action` for a current setup shortcut (`assistants` or `copies`). Remove the action when its destination is retired or replaced. Set `archive: true` to keep older items in history and catch-up views for people who skipped releases.
+4. Check the version against the planned release. Preview both themes and verify that setup works from **What’s new** and **Release history** stays read-only. Run the desktop tests and refresh the affected screenshots.
+
+#### GitHub release notes
 
 No PR title convention or label is required. For a user-facing highlight, add one bullet under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md). Use a heading such as `### Added`, `### Changed` or `### Fixed`. Include the PR number in parentheses, for example `(#123)`, to replace its automatic entry. Keep each bullet on one line. Unchanged bullets from the previous release are omitted.
 

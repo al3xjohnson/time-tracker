@@ -157,7 +157,7 @@ export function Highlights({ ui }: { ui: UI }) {
   const [destination, setDestination] = useState<Destination>();
   const returnTo = useRef<number | null>(null);
   const section = useRef<HTMLDivElement>(null);
-  const backLabel = history ? 'Back to release history' : 'Back to What’s new';
+  const backLabel = 'Back to What’s new';
   const since = releases.findIndex((item) => item.version === ui.highlights.since);
   const recent = since > 0 ? releases.slice(0, since) : releases.filter((item) => !item.archive);
   const [featured, ...others] = recent;
@@ -216,7 +216,7 @@ export function Highlights({ ui }: { ui: UI }) {
           <h2>{item.title}</h2>
           <p>{item.description}</p>
         </div>
-        {action(item)}
+        {!history && action(item)}
       </div>
     );
   }
@@ -250,7 +250,7 @@ export function Highlights({ ui }: { ui: UI }) {
         <>
           <button className="tlink back-settings" onClick={() => setReleaseIndex(null)}>
             <ChevronLeft />
-            Back to What’s new
+            {backLabel}
           </button>
           <Heading title="Release history" sub={'Clockstitch ' + versions[releaseIndex]}>
             <button

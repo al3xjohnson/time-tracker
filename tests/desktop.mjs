@@ -882,12 +882,8 @@ try {
   await click('What’s new');
   await click('Release history');
   await click('Version 0.6.0');
-  await click('Manage backups');
-  await button('Change folder').waitFor();
-  await click('Back to release history');
-  await page.getByRole('heading', { name: 'Release history' }).waitFor();
-  assert.equal(await button('Version 0.6.0').getAttribute('aria-pressed'), 'true');
-  await button('Manage backups').and(page.locator(':focus')).waitFor();
+  await page.getByRole('heading', { name: 'Keep a second copy of your backups' }).waitFor();
+  assert.equal(await button('Manage backups').count(), 0);
   await click('Settings');
   await click('Manage backups');
   await wait('Automatic backups are on');
@@ -1002,6 +998,12 @@ try {
   const previous = (await backupItems()).find((item) => item.kind === 'auto').file;
   await click('Stop Coverling');
   await count(0);
+  await click('Settings');
+  await click('What’s new');
+  await click('Manage backups');
+  await button('Change folder').waitFor();
+  await click('Back to What’s new');
+  await button('Manage backups').and(page.locator(':focus')).waitFor();
   await click('Settings');
   await click('Manage backups');
   await page.getByRole('heading', { name: 'Local backups' }).waitFor();
