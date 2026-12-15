@@ -1,13 +1,13 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Eye, EyeOff } from 'lucide-react';
 import { monthStart, dateKey, price, type Money } from '../billing';
-import type { BillingReport } from '../billing-report';
+import type { BillingReport, BudgetPace, ProjectSummary } from '../billing-report';
 import type { Charge } from '../ledger';
-import { dayStart, summary } from '../model';
+import { addDays, dayStart, summary } from '../model';
 import { api, clock, dateLabel, duration, span, style, Tile, type UI } from './shared';
-import { usage, budgetTime } from '../budget';
-import { minute } from '../duration';
-import { MeterBar, money, moneyList, useReport, periodName } from './Billing';
+import { budgetTime } from '../budget';
+import { MeterBar, money, moneyList, useReport } from './Billing';
+import { BudgetChart } from './BudgetChart';
 import { type Metric, withLiveTime } from '../report-graphs';
 import {
   type ChartState,
@@ -77,7 +77,17 @@ const statuses = {
   reviewed: 'Reviewed',
 };
 type Decide = (row: Charge, decision: 'bill' | 'exclude' | null) => void;
-function Review({ row, ui, decide }: { row: Charge; ui: UI; decide: Decide }) {
+function Review({
+  row,
+  ui,
+  decide,
+  inline = false,
+}: {
+  row: Charge;
+  ui: UI;
+  decide: Decide;
+  inline?: boolean;
+}) {
   const tracked = row.basis === 'tracked';
   const value =
     ui.billingEnabled &&
@@ -91,9 +101,11 @@ function Review({ row, ui, decide }: { row: Charge; ui: UI; decide: Decide }) {
   return (
     <div className="review-line">
       <div className="stack">
-        <strong>
-          {dateLabel(row.day, true)} · {row.method === 'daily' ? 'Day total' : clock(row.start)}
-        </strong>
+        {!inline && (
+          <strong>
+            {dateLabel(row.day, true)} · {row.method === 'daily' ? 'Day total' : clock(row.start)}
+          </strong>
+        )}
         <small>
           {span(row.over)} {row.basis} over{value && ' · ' + value} · {statuses[row.status!]}
           {tracked && ui.billingEnabled && ' · Charges unchanged'}
@@ -131,12 +143,120 @@ function Amounts({ totals }: { totals: Money }) {
   const codes = Object.keys(totals).sort();
   return <>{codes.length ? codes.map((code) => <span key={code}>{money(totals[code], code)}</span>) : '—'}</>;
 }
+// Native disclosure groups keep keyboard support and close the previous
+// project. Only mount the selected chart or entry list, even on large reports.
+export function ReportProject({
+  heading,
+  children,
+  color,
+  className,
+}: {
+  heading: ReactNode;
+  children: ReactNode;
+  color: number;
+  className: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const row = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    // At the bottom of the viewport the entire disclosure can open offscreen.
+    // Keep the summary in view even when many entries make the row taller than the window.
+    if (!expanded || !row.current?.open) return;
+    const element = row.current;
+    const viewport = element.closest('main')!;
+    element.scrollIntoView({ block: element.offsetHeight > viewport.clientHeight ? 'start' : 'nearest' });
+  }, [expanded]);
+  return (
+    <details
+      ref={row}
+      name="report-projects"
+      className={'project ' + className}
+      style={style(color)}
+      onToggle={(event) => {
+        if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);
+      }}
+    >
+      {heading}
+      {expanded && <div className="project-breakdown">{children}</div>}
+    </details>
+  );
+}
+
+export function DayEntries({
+  ui,
+  projectId,
+  reviews,
+}: {
+  ui: UI;
+  projectId: number;
+  reviews?: Map<number, ReactNode>;
+}) {
+  const { state, date, now } = ui;
+  const until = addDays(date, 1);
+  if (ui.historyStatus)
+    return <small>{ui.historyStatus === 'error' ? 'Entries unavailable' : 'Loading entries…'}</small>;
+  const entries = state.entries.filter(
+    (e) => e.projectId === projectId && Math.min(e.end ?? now, until) > Math.max(e.start, date),
+  );
+  return (
+    <ul className="report-entries" aria-label="Time entries">
+      {entries.map((e) => {
+        const end = e.end ?? now;
+        const running = e.end === null && end < until;
+        const elapsed = Math.min(end, until) - Math.max(e.start, date);
+        // A short entry can start and stop within the same clock minute.
+        const precise =
+          elapsed < 60_000 ||
+          (state.settings.seconds && (e.start % 60_000 !== 0 || (!running && end % 60_000 !== 0)));
+        return (
+          <li key={e.id}>
+            <span className="entry-range">
+              {e.start < date ? 'Earlier' : clock(e.start, precise)} –{' '}
+              {end >= until ? 'Next day' : running ? 'Now' : clock(end, precise)}
+            </span>
+            <span className="entry-note">{e.note}</span>
+            <strong className={'mono' + (running ? ' on' : '')}>
+              {duration(elapsed, state.settings.seconds || elapsed < 60_000)}
+            </strong>
+            {reviews?.get(e.id)}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function DailyBreakdown({
+  days,
+  openDay,
+  ui,
+  extra = 0,
+}: {
+  days: ProjectSummary['days'];
+  openDay: (day: number) => void;
+  ui: UI;
+  extra?: number;
+}) {
+  return days.map((d) => (
+    <div key={d.day} className="spread report-day">
+      <button className="tlink" onClick={() => openDay(d.day)}>
+        {dateLabel(d.day, true)}
+      </button>
+      <small>
+        {span(d.tracked + (d.day === dayStart(ui.now) ? extra : 0))} tracked
+        {ui.billingEnabled && ' · ' + span(d.billable) + ' billable'}
+      </small>
+    </div>
+  ));
+}
+
 function ProjectLine({
   ui,
   item,
   maxHours,
   showMoney,
   showBudget,
+  budget,
   decide,
   openDay,
 }: {
@@ -145,10 +265,11 @@ function ProjectLine({
   maxHours: number;
   showMoney: boolean;
   showBudget: boolean;
+  budget?: ReactNode;
   decide: Decide;
   openDay: (day: number) => void;
 }) {
-  const { project: p, extra } = item;
+  const { project: p } = item;
   const hidden = !showMoney;
   const rates = item.rates.map((r) =>
     r.rate === null ? 'Rate not set' : money(r.rate, r.currency, true) + '/hr',
@@ -166,94 +287,117 @@ function ProjectLine({
           ? 'Billed on start date'
           : 'Nonbillable';
   return (
-    <details
-      className={'project billing-project' + (item.overages.length ? ' review' : '')}
-      style={style(p.color)}
-    >
-      <summary className="billing-line" id={'overages-' + p.id} data-pending={pending > 0 || undefined}>
-        <span className="project-title">
-          <Tile p={p} />
-          <span className="stack">
-            <strong>{p.name}</strong>
-            {(status || p.archived) && (
-              <small>{[status, p.archived && 'Archived'].filter(Boolean).join(' · ')}</small>
-            )}
+    <ReportProject
+      className={'billing-project' + (item.overages.length ? ' review' : '')}
+      color={p.color}
+      heading={
+        <summary className="billing-line" id={'overages-' + p.id} data-pending={pending > 0 || undefined}>
+          <span className="project-title">
+            <Tile p={p} />
+            <span className="stack">
+              <strong>{p.name}</strong>
+              {(status || p.archived) && (
+                <small>{[status, p.archived && 'Archived'].filter(Boolean).join(' · ')}</small>
+              )}
+            </span>
           </span>
-        </span>
-        <HourBars row={item} max={maxHours} compare={ui.billingEnabled} />
-        <span className="amount-cell">
-          <small>Tracked</small>
-          {ui.period === 'month' ? span(item.tracked) : duration(item.tracked, ui.state.settings.seconds)}
-        </span>
-        {ui.billingEnabled && (
+          <HourBars row={item} max={maxHours} compare={ui.billingEnabled} />
           <span className="amount-cell">
-            <small>Billable</small>
-            {span(item.billable)}
+            <small>Tracked</small>
+            {ui.period === 'month' ? span(item.tracked) : duration(item.tracked, ui.state.settings.seconds)}
           </span>
-        )}
-        {!hidden && (
-          <span className="amount-cell estimate">
-            <small>Estimated</small>
-            <Amounts totals={item.earnings} />
-          </span>
-        )}
-        {showBudget && (
-          <span className="balance">
-            {item.meter ? (
-              <MeterBar meter={item.meter} name={p.name} now={ui.now} />
-            ) : (
-              <small>No budget</small>
-            )}
-          </span>
-        )}
-        <span className="line-state">
-          {pending ? (
-            <span className="needs-review">{pending} pending</span>
-          ) : item.capped > 0 ? (
-            <small>Capped</small>
-          ) : item.overages.length > 0 ? (
-            <small>Overages · {item.overages.length}</small>
-          ) : null}
-          <ChevronRight aria-hidden />
-        </span>
-      </summary>
-      <div className="project-breakdown">
-        <div className="spread">
-          <small>
-            {item.count} {item.count === 1 ? 'entry' : 'entries'}
-            {ui.billingEnabled && ' · ' + span(item.eligible) + ' eligible'}
-            {item.pending > 0 && ' · ' + span(item.pending) + ' pending review'}
-            {item.capped > 0 && ' · ' + span(item.capped) + ' beyond cap'}
-            {item.excluded > 0 && ' · ' + span(item.excluded) + ' excluded'}
-          </small>
-          {item.meter && (
-            <small>
-              {periodName(item.meter)} · {item.meter.budget.basis} · {budgetTime(item.meter.used)} of{' '}
-              {budgetTime(item.meter.budget.minutes * minute)} · {usage(item.meter, ui.now).percent}%
-            </small>
+          {ui.billingEnabled && (
+            <span className="amount-cell">
+              <small>Billable</small>
+              {span(item.billable)}
+            </span>
           )}
-        </div>
-        {item.overages.map((row, i) => (
-          <Review ui={ui} key={row.reviewKey ?? i} row={row} decide={decide} />
-        ))}
-        {ui.period !== 'day' && (
-          <details className="day-totals">
-            <summary>Daily breakdown</summary>
-            {item.days.map((d) => (
-              <div key={d.day} className="spread">
-                <button className="tlink" onClick={() => openDay(d.day)}>
-                  {dateLabel(d.day, true)}
-                </button>
-                <small>
-                  {span(d.tracked + (d.day === dayStart(ui.now) ? extra : 0))} tracked
-                  {ui.billingEnabled && ' · ' + span(d.billable) + ' billable'}
-                </small>
-              </div>
-            ))}
-          </details>
-        )}
-      </div>
-    </details>
+          {!hidden && (
+            <span className="amount-cell estimate">
+              <small>Estimated</small>
+              <Amounts totals={item.earnings} />
+            </span>
+          )}
+          {showBudget && (
+            <span className="balance">
+              {item.meter ? (
+                <MeterBar meter={item.meter} name={p.name} now={ui.now} />
+              ) : (
+                <small>No budget</small>
+              )}
+            </span>
+          )}
+          <span className="line-state">
+            {pending ? (
+              <span className="needs-review">{pending} pending</span>
+            ) : item.capped > 0 ? (
+              <small>Capped</small>
+            ) : item.overages.length > 0 ? (
+              <small>Overages · {item.overages.length}</small>
+            ) : null}
+            <ChevronRight aria-hidden />
+          </span>
+        </summary>
+      }
+    >
+      <ProjectDetails item={item} ui={ui} budget={budget} decide={decide} openDay={openDay} />
+    </ReportProject>
+  );
+}
+
+function ProjectDetails({
+  item,
+  ui,
+  budget,
+  decide,
+  openDay,
+}: {
+  item: ReportRow;
+  ui: UI;
+  budget?: ReactNode;
+  decide: Decide;
+  openDay: (day: number) => void;
+}) {
+  const entryReviews = new Map<number, ReactNode>();
+  const reviews: ReactNode[] = [];
+  for (const [i, row] of item.overages.entries()) {
+    // Daily rounding can produce one review shared by several entries.
+    if (ui.period === 'day' && row.entryId !== undefined && !ui.historyStatus) {
+      entryReviews.set(row.entryId, <Review ui={ui} row={row} decide={decide} inline />);
+    } else {
+      reviews.push(<Review ui={ui} key={row.reviewKey ?? i} row={row} decide={decide} />);
+    }
+  }
+  const counts = (
+    <small>
+      {item.count} {item.count === 1 ? 'entry' : 'entries'}
+      {ui.billingEnabled && ' · ' + span(item.eligible) + ' eligible'}
+      {item.pending > 0 && ' · ' + span(item.pending) + ' pending review'}
+      {item.capped > 0 && ' · ' + span(item.capped) + ' beyond cap'}
+      {item.excluded > 0 && ' · ' + span(item.excluded) + ' excluded'}
+    </small>
+  );
+  return (
+    <>
+      {' '}
+      {budget}
+      {ui.period === 'day' && (
+        <>
+          {counts}
+          <DayEntries ui={ui} projectId={item.projectId} reviews={entryReviews} />
+        </>
+      )}
+      {reviews}
+      {ui.period !== 'day' && (
+        <details className="day-totals" open={!budget}>
+          <summary>
+            <span>Daily breakdown</span>
+            {counts}
+          </summary>
+          <DailyBreakdown days={item.days} ui={ui} openDay={openDay} extra={item.extra} />
+        </details>
+      )}
+    </>
   );
 }
 
@@ -392,6 +536,15 @@ export function BillingReportView({
     }
     return row;
   });
+  const budgets = new Map<number, BudgetPace>();
+  for (const budget of report.budgets) {
+    if (financial || budget.budget.basis === 'tracked') budgets.set(budget.projectId, budget);
+  }
+  const reported = new Set(rows.map((r) => r.projectId));
+  const unused = [...budgets.values()].filter((b) => !reported.has(b.projectId));
+  const through = dayStart(Math.max(from, Math.min(at, until - 1)));
+  const chart = (meter?: BudgetPace) =>
+    meter && <BudgetChart meter={meter} through={through} current={through === dayStart(ui.now)} />;
   const showBudget = financial || rows.some((r) => r.meter || r.overages.length);
   const maxHours = rows.reduce((max, r) => Math.max(max, r.tracked, financial ? r.billable : 0), 1);
   const codes = showMoney ? Object.keys(t.earnings).sort() : [];
@@ -606,11 +759,39 @@ export function BillingReportView({
           maxHours={maxHours}
           showMoney={showMoney}
           showBudget={showBudget}
+          budget={chart(budgets.get(item.projectId))}
           decide={decide}
           openDay={openDay}
         />
       ))}
       {!projects.length && <div className="blank">No time tracked in this period</div>}
+      {!!unused.length && (
+        <section className="unused-budgets" aria-label="Other project budgets">
+          <div className="groupname">Projects without entries this {ui.period}</div>
+          {unused.map((meter) => {
+            const p = byId.get(meter.projectId)!;
+            return (
+              <ReportProject
+                key={p.id}
+                color={p.color}
+                className="budget-only"
+                heading={
+                  <summary className="budget-only-row">
+                    <span className="row">
+                      <Tile p={p} />
+                      <strong>{p.name}</strong>
+                    </span>
+                    <MeterBar meter={meter} name={p.name} now={ui.now} />
+                    <ChevronRight aria-hidden />
+                  </summary>
+                }
+              >
+                {chart(meter)}
+              </ReportProject>
+            );
+          })}
+        </section>
+      )}
     </div>
   );
 }

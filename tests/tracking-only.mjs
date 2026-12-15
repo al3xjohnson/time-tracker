@@ -143,10 +143,33 @@ try {
   await p.getByLabel('Choose day', { exact: true }).fill(day);
   await p.locator('.reporthead').filter({ hasText: '02:05:00' }).waitFor();
   await checkTime('daily');
+  assert.equal(await p.locator('details.time-project[open]').count(), 0);
+  const plainRows = p.locator('.time-project > summary');
+  await plainRows.filter({ hasText: 'Studio' }).press('Enter');
+  const entries = p.locator('.report-entries');
+  await entries.waitFor();
+  assert.deepEqual(await entries.locator('.mono').allTextContents(), ['00:15:00', '01:30:00']);
+  assert.deepEqual(await entries.locator('.entry-note').allTextContents(), [
+    'Private planning',
+    'Private planning',
+  ]);
+  await plainRows.filter({ hasText: 'Research' }).press('Space');
+  await p.locator('.time-project[open]').filter({ hasText: 'Research' }).locator('.report-entries').waitFor();
+  assert.equal(await p.locator('.time-project[open]').count(), 1);
+  assert.equal(await entries.locator('.mono').innerText(), '00:20:00');
+  assert.equal(await button('Show chart').count(), 0);
+  assert.equal(await button('Hide chart').count(), 0);
+  await checkTime('daily-expanded', true);
   await go('Week');
   await p.locator('.week-chart').waitFor();
   await go('Lines');
   await checkTime('weekly');
+  await go('Hide chart');
+  assert.equal(await p.locator('.week-chart .trend').count(), 0);
+  await plainRows.filter({ hasText: 'Studio' }).click();
+  await p.locator('.report-day').waitFor();
+  assert.match(await p.locator('.report-day').innerText(), /1h 45m/);
+  await checkTime('weekly-hidden', true);
   await go('Month');
   const calculated = (period = 'Month') =>
     p
@@ -160,6 +183,24 @@ try {
   };
   await calculated();
   await checkTime('monthly', true);
+  await p.locator('.trend').waitFor();
+  await go('Hide chart');
+  assert.equal(await button('Show chart').getAttribute('aria-expanded'), 'false');
+  assert.equal(await p.locator('.chart-tools').count(), 0);
+  await go('Project mix');
+  await p.locator('.share-ring').waitFor();
+  await go('Hide chart');
+  assert.equal(await p.locator('.share-ring').count(), 0);
+  await go('Show chart');
+  await p.locator('.share-ring').waitFor();
+  await go('Hide chart');
+  await go('6-month trend');
+  await p.locator('.trend').waitFor();
+  await go('Week');
+  await button('Show chart').waitFor();
+  await go('Month');
+  await calculated();
+  await button('Hide chart').waitFor();
   assert.equal(await button('Budget pace').count(), 0);
   await go('Bars');
   await go('Project mix');
@@ -179,10 +220,18 @@ try {
   await previousMonth();
   await button('Review overages').waitFor();
   await checkTime('tracked-budget', true);
-  await go('Budget pace');
-  await p.locator('.pace-caption').filter({ hasText: 'Tracked hours' }).waitFor();
-  await checkTime('tracked-pace');
-  await go('6-month trend');
+  assert.equal(await button('Budget pace').count(), 0);
+  await p.locator('#overages-1').click();
+  await p.locator('.pace-total').filter({ hasText: 'tracked' }).waitFor();
+  await checkTime('tracked-pace', true);
+  await go('Week');
+  await button('Show chart').waitFor();
+  assert.equal(await p.locator('.billing-project[open]').count(), 0);
+  await go('Show chart');
+  await p.getByRole('button', { name: 'Lines', pressed: true }).waitFor();
+  await go('Month');
+  await calculated();
+  await button('Hide chart').waitFor();
   await button('Review overages').press('Enter');
   await button('Mark reviewed').first().waitFor();
   assert.equal(await p.locator('#overages-1').evaluate((row) => document.activeElement === row), true);
@@ -258,7 +307,17 @@ try {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
     }, file);
     await p.locator('#overages-1').click();
-    if (period !== 'Day') await p.locator('.day-totals summary').first().click();
+    if (period === 'Day') {
+      await entries.waitFor();
+      assert.equal(await entries.locator('li').count(), 2);
+      assert.equal(await p.locator('.day-totals,.pace-detail,.report-charts').count(), 0);
+      assert.ok(await p.locator('#overages-1 progress').isVisible());
+    } else {
+      await p.locator('.day-totals summary').first().click();
+      await p.locator('.report-day').waitFor();
+      await p.locator('.pace-plot').waitFor();
+      assert.equal(await p.locator('.pace-crossings .reached').count(), 3);
+    }
     await checkTime('time-only-' + period);
     await go('Export time CSV');
     await p.getByText('Time CSV saved', { exact: true }).waitFor();
@@ -274,6 +333,40 @@ try {
       ],
     );
   }
+  // A short session and an overnight one should be identifiable even in a
+  // historical report whose notes were loaded separately from the ledger.
+  const midnight = new Date(start).setHours(0, 0, 0, 0);
+  const updated = await p.evaluate(async (midnight) => {
+    const api = window.clockstitch;
+    for (const [from, to, note] of [
+      [-300, 300, 'Overnight'],
+      [600, 602, 'Quick check'],
+    ]) {
+      const result = await api.dispatch((await api.get()).revision, {
+        kind: 'save',
+        projectId: 2,
+        start: midnight + from * 1000,
+        end: midnight + to * 1000,
+        note,
+      });
+      if (result.error) throw Error(result.error);
+    }
+    return (await api.get()).revision;
+  }, midnight);
+  await p.locator('[data-revision="' + updated + '"]').waitFor();
+  await go('Day');
+  await p.getByLabel('Choose day', { exact: true }).fill(day);
+  await p.locator('#overages-2').click();
+  const overnight = entries.locator('li').filter({ hasText: 'Overnight' });
+  const quick = entries.locator('li').filter({ hasText: 'Quick check' });
+  assert.match(await overnight.innerText(), /Earlier.*00:05:00/s);
+  assert.match(await quick.innerText(), /00:00:02/);
+  const [from, to] = (await quick.locator('.entry-range').innerText()).split(' – ');
+  assert.ok(to && from !== to);
+  await p.getByTitle('Previous day').click();
+  await p.locator('#overages-2').click();
+  assert.match(await overnight.innerText(), /Next day.*00:05:00/s);
+  assert.equal(await quick.count(), 0);
   assert.deepEqual(errors, []);
   await saveWindowCoverage(app);
   console.log(

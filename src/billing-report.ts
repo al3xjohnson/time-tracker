@@ -213,7 +213,7 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
   const projects = [...byProject.values()].sort((a, b) => b.tracked - a.tracked || a.projectId - b.projectId);
   // Include unused budgets without adding zero-hour projects to the report.
   const budgets: BudgetPace[] = [];
-  if (query.period === 'month') {
+  if (query.period !== 'day') {
     const ids = new Set(data.billing?.policies.filter((p) => p.terms.budget).map((p) => p.projectId));
     for (const { id, archived } of data.projects) {
       if (!ids.has(id) || (archived && !byProject.has(id))) continue;

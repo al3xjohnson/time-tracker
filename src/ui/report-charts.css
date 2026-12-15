@@ -223,9 +223,29 @@
       h2 {
         margin-right: auto;
       }
-      .seg,
-      .report-currency {
+      .chart-tools {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
         margin-bottom: 7px;
+      }
+      .chart-disclosure {
+        font-size: 12px;
+        gap: 4px;
+        min-height: 34px;
+        padding: 0 5px;
+        color: var(--dim);
+        svg {
+          width: 15px;
+          height: 15px;
+        }
+        &[aria-expanded='true'] svg {
+          transform: rotate(180deg);
+        }
+        &:hover {
+          color: var(--brand);
+        }
       }
       .graph-style button svg {
         width: 16px;
@@ -239,7 +259,7 @@
       }
       &.week-heading {
         padding-bottom: 7px;
-        .seg {
+        .chart-tools {
           margin-bottom: 0;
         }
       }
@@ -277,7 +297,6 @@
       padding: 36px 14px;
     }
     .trend-overview,
-    .budget-pace,
     .project-mix {
       display: grid;
       gap: clamp(16px, 3cqi, 34px);
@@ -518,14 +537,12 @@
         color-mix(in srgb, var(--paper) 40%, transparent) 4px 6px
       );
     }
-    .project-ranking,
-    .pace-detail {
+    .project-ranking {
       padding-left: clamp(16px, 3cqi, 34px);
       border-left: 1px solid var(--line);
       min-width: 0;
     }
     .rank-row,
-    .pace-row,
     .share-row {
       display: grid;
       width: 100%;
@@ -722,8 +739,7 @@
         color: var(--ink);
       }
     }
-    .share-list,
-    .pace-list {
+    .share-list {
       min-width: 0;
       max-height: 320px;
       overflow: auto;
@@ -771,169 +787,16 @@
       top: 0;
       background: var(--paper);
     }
-    .pace-picker,
-    .pace-detail .chart-caption small {
-      display: none;
-    }
-    .budget-pace {
-      grid-template-columns: minmax(248px, 0.85fr) minmax(0, 1.65fr);
-    }
-    .pace-list {
-      .chart-caption {
-        margin: 0 0 6px 8px;
-      }
-      .pace-row {
-        grid-template-columns: 32px minmax(0, 1fr);
-        gap: 3px 10px;
-        border: 1px solid transparent;
-        padding: 7px 10px;
-        .tile {
-          grid-row: span 3;
-        }
-        .spread {
-          gap: 4px;
-        }
-        .spread svg {
-          width: 14px;
-          height: 14px;
-          color: var(--brand);
-        }
-        small {
-          font-size: 11.5px;
-        }
-        .report-bar {
-          height: 4px;
-          margin-top: 2px;
-        }
-        &[aria-pressed='true'] {
-          background: var(--wash);
-          border-color: color-mix(in srgb, var(--tone) 36%, var(--paper));
-        }
-      }
-    }
-    .pace-detail {
-      .chart-caption strong:not(.beyond) {
-        color: var(--good);
-      }
-      .pace-caption,
-      .pace-note {
-        display: block;
-        margin-top: 4px;
-      }
-      .pace-plot {
-        position: relative;
-        height: 165px;
-        margin: 10px 7px 40px 43px;
-        svg {
-          position: absolute;
-          inset: 0;
-          width: 100%;
-          height: 100%;
-          overflow: visible;
-        }
-        > i {
-          position: absolute;
-          width: 11px;
-          height: 11px;
-          border: 2px solid var(--paper);
-          border-radius: 50%;
-          transform: translate(-50%, -50%);
-          background: var(--tone);
-        }
-        > i.beyond {
-          background: var(--bad);
-        }
-      }
-      .pace-level {
-        position: absolute;
-        right: calc(100% + 8px);
-        transform: translateY(-50%);
-        font-size: 11px;
-        font-weight: 660;
-        color: var(--dim);
-        white-space: nowrap;
-      }
-      .pace-limit {
-        position: absolute;
-        width: 100%;
-        border-top: 1px dashed var(--dim);
-        text-align: right;
-        span {
-          position: absolute;
-          bottom: 2px;
-          right: 0;
-          font-size: 12px;
-          color: var(--dim);
-          font-weight: 720;
-          background: var(--paper);
-          border-radius: 3px;
-          padding: 0 3px;
-        }
-      }
-      .pace-dates {
-        position: absolute;
-        top: calc(100% + 8px);
-        width: 100%;
-        > span {
-          position: absolute;
-          transform: translateX(-50%);
-          white-space: nowrap;
-        }
-        > span:first-child {
-          transform: none;
-          left: 0 !important;
-        }
-        > span:last-child:not(:only-child) {
-          transform: translateX(-100%);
-          left: 100% !important;
-        }
-        color: var(--dim);
-        font-size: 11.5px;
-        font-weight: 680;
-        text-align: center;
-      }
-      .pace-crossings {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
-        border-top: 1px solid var(--line);
-        row-gap: 8px;
-        padding-top: 10px;
-        text-align: center;
-        > div {
-          display: grid;
-          align-content: start;
-          gap: 2px;
-          font-size: 12px;
-        }
-        > div + div {
-          border-left: 1px solid var(--line);
-        }
-        strong {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 4px;
-        }
-        svg {
-          width: 14px;
-          height: 14px;
-          color: var(--good);
-          stroke-width: 2.4;
-        }
-      }
-    }
     @container report (width < 855px) {
       .trend-overview,
-      .project-mix,
-      .budget-pace {
+      .project-mix {
         gap: 16px;
         margin-block: 12px;
       }
       .trend-overview {
         grid-template-columns: minmax(0, 1.28fr) minmax(254px, 1fr);
       }
-      .project-ranking,
-      .pace-detail {
+      .project-ranking {
         padding-left: 15px;
       }
       .project-ranking .rank-row {
@@ -987,52 +850,10 @@
         padding-inline: 8px;
       }
     }
-    @container report (width < 835px) {
-      .monthly-heading:has(.graph-style) {
-        display: grid;
-        grid-template-columns: 1fr auto;
-        .graph-style {
-          grid-area: 1/2;
-          margin-bottom: 0;
-        }
-        .chart-controls {
-          grid-area: 2/1/3/-1;
-          justify-self: start;
-        }
-      }
-    }
-    @container report (width < 755px) {
-      .budget-pace {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 10px;
-      }
-      .pace-detail {
-        border: 0;
-        padding: 0;
-      }
-      .pace-list,
-      .pace-detail .chart-caption h2 {
-        display: none;
-      }
-      .pace-picker,
-      .pace-detail .chart-caption small {
-        display: block;
-      }
-      .pace-picker {
-        flex: 1 1 210px;
-        max-width: 100%;
-        min-width: 0;
-        color: var(--ink);
-        background-color: var(--paper);
-        border: 1px solid var(--edge);
-        height: 35px;
-        padding-block: 0;
-        padding-inline-start: 11px;
-        border-radius: var(--curve);
-        font-weight: 710;
-      }
-      .pace-detail .pace-plot {
-        margin-bottom: 47px;
+    @container report (width < 865px) {
+      .monthly-heading:has(.chart-controls) .chart-tools {
+        order: 1;
+        flex-basis: 100%;
       }
     }
     @container report (width < 710px) {
@@ -1041,23 +862,25 @@
         gap: 4px;
         padding: 0 2px;
       }
-    }
-    @container report (width < 650px) {
-      .chart-views button svg {
-        display: none;
+      .week-heading:has(.chart-controls) .chart-tools {
+        order: 1;
+        flex-basis: 100%;
       }
     }
     @container report (width < 600px) {
-      .chart-navigation.week-heading:has(.chart-controls) {
-        display: grid;
-        grid-template-columns: 1fr auto;
-        .graph-style {
-          grid-area: 1/2;
+      .chart-navigation {
+        gap: 6px;
+        .chart-tools {
+          gap: 6px;
         }
-        .chart-controls {
-          grid-area: 2/1/3/3;
-          margin: 0;
+        .chart-controls button {
+          padding-inline: 6px;
+          font-size: 11.5px;
         }
+      }
+      .monthly-heading .chart-tools {
+        order: 1;
+        flex-basis: 100%;
       }
       .trend-overview,
       .project-mix {
@@ -1072,34 +895,16 @@
         width: 175px;
       }
     }
-    @container report (width < 555px) {
-      .monthly-heading:not(:has(.graph-style)) {
-        border-bottom: 0;
-        .chart-views {
-          border-bottom: 1px solid var(--line);
-          width: 100%;
-          justify-content: space-between;
-        }
-      }
-      .monthly-heading .chart-views {
+    @container report (width < 490px) {
+      .chart-views {
         gap: 5px;
       }
-      .monthly-heading .chart-views button {
-        padding: 0 1px;
-      }
-      .chart-navigation .seg button {
-        font-size: 11.5px;
-        padding-inline: 6px;
-      }
-    }
-    @container report (width < 560px) {
-      .pace-dates span:nth-child(even):not(:last-child) {
+      .chart-views button svg {
         display: none;
       }
-    }
-    @container report (width < 490px) {
-      .pace-picker {
-        flex-basis: 100%;
+      .chart-navigation .chart-disclosure {
+        padding-inline: 1px;
+        gap: 2px;
       }
       .share-row {
         grid-template-columns: minmax(0, 1fr) 88px 50px;
@@ -1113,10 +918,6 @@
       }
       .share-head > span:nth-child(2) {
         display: none;
-      }
-
-      .pace-detail .pace-crossings {
-        grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
       }
     }
     @container report (width < 440px) {
@@ -1145,18 +946,11 @@
       }
     }
     @container report (width < 355px) {
-      .monthly-heading:has(.graph-style) {
-        display: flex;
-        .graph-style {
-          margin: 0 0 6px auto;
-        }
-        .chart-views {
-          width: 100%;
-          justify-content: space-between;
-        }
-      }
-      .chart-views button {
+      .chart-navigation :is(.chart-disclosure, .chart-views button) {
         font-size: 11px;
+      }
+      .chart-navigation .chart-disclosure svg {
+        display: none;
       }
       .trend {
         column-gap: 4px;
@@ -1169,6 +963,206 @@
         display: -webkit-box;
         -webkit-box-orient: vertical;
         -webkit-line-clamp: 2;
+      }
+    }
+  }
+  .pace-detail {
+    --space: clamp(14px, 2.5cqi, 26px);
+    .pace-heading {
+      gap: 6px 20px;
+      .row {
+        gap: 4px 9px;
+        flex-wrap: wrap;
+        align-items: baseline;
+      }
+      h3 {
+        margin: 0;
+        font: 610 15px/1.4 var(--display);
+        letter-spacing: -0.035em;
+      }
+      small {
+        font-size: 12px;
+      }
+      b:not(.beyond) {
+        color: var(--brand);
+      }
+    }
+    .pace-body {
+      display: grid;
+      grid-template-columns: minmax(0, 1.75fr) minmax(254px, 1fr);
+      gap: var(--space);
+      align-items: center;
+      margin: 12px 0 5px;
+    }
+    .pace-plot {
+      position: relative;
+      height: clamp(110px, 16vh, 156px);
+      margin: 10px 7px 29px 43px;
+      svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        overflow: visible;
+      }
+      > i {
+        position: absolute;
+        width: 11px;
+        height: 11px;
+        border: 2px solid var(--panel);
+        border-radius: 50%;
+        transform: translate(-50%, -50%);
+        background: var(--tone);
+      }
+      > i.beyond {
+        background: var(--bad);
+      }
+    }
+    .pace-level {
+      position: absolute;
+      right: calc(100% + 8px);
+      transform: translateY(-50%);
+      font-size: 11px;
+      font-weight: 660;
+      color: var(--dim);
+      white-space: nowrap;
+    }
+    .pace-limit {
+      position: absolute;
+      width: 100%;
+      border-top: 1px dashed var(--dim);
+      text-align: right;
+      span {
+        position: absolute;
+        bottom: 2px;
+        right: 0;
+        font-size: 12px;
+        color: var(--dim);
+        font-weight: 720;
+        background: var(--panel);
+        border-radius: 3px;
+        padding: 0 3px;
+      }
+    }
+    .pace-dates {
+      position: absolute;
+      top: calc(100% + 8px);
+      width: 100%;
+      > span {
+        position: absolute;
+        transform: translateX(-50%);
+        white-space: nowrap;
+      }
+      > span:first-child:not(:only-child) {
+        transform: none;
+        left: 0 !important;
+      }
+      > span:last-child:not(:only-child) {
+        transform: translateX(-100%);
+        left: 100% !important;
+      }
+      color: var(--dim);
+      font-size: 11.5px;
+      font-weight: 680;
+      text-align: center;
+    }
+
+    .pace-through {
+      position: absolute;
+      bottom: 0;
+      border-left: 1px dashed var(--dim);
+      opacity: 0.6;
+    }
+    .pace-dates .as-of {
+      font-weight: 850;
+      color: var(--ink);
+    }
+    .pace-crossings {
+      border-left: 1px solid var(--line);
+      padding-left: var(--space);
+      h4 {
+        display: flex;
+        align-items: center;
+        margin: 0 0 4px;
+        gap: 7px;
+        font-weight: 800;
+        font-size: 13px;
+        svg {
+          width: 15px;
+          height: 15px;
+        }
+      }
+      > div {
+        display: grid;
+        grid-template-columns: 16px 38px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 6px;
+        min-height: 33px;
+        font-weight: 620;
+        font-size: 12px;
+        color: var(--dim);
+        strong {
+          color: var(--ink);
+        }
+        > :last-child {
+          text-align: right;
+        }
+      }
+      > div + div {
+        border-top: 1px solid var(--line);
+      }
+      .pace-point {
+        display: grid;
+        place-items: center;
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        border: 1px solid var(--edge);
+        svg {
+          width: 11px;
+          height: 11px;
+          stroke-width: 3;
+        }
+      }
+      .reached .pace-point {
+        color: var(--good);
+        background: color-mix(in srgb, currentColor 12%, var(--panel));
+        border: none;
+      }
+      .upcoming {
+        color: var(--brand);
+        font-weight: 750;
+        .pace-point {
+          border-color: currentColor;
+        }
+      }
+    }
+    @container report (width < 780px) {
+      .pace-dates span:nth-child(even):not(:last-child) {
+        display: none;
+      }
+    }
+    @container report (width < 615px) {
+      .pace-body {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+      }
+      .pace-crossings {
+        padding: 10px 0 0;
+        border: 0;
+        border-top: 1px solid var(--line);
+      }
+    }
+    @container report (width < 390px) {
+      .pace-dates span:not(:first-child, :last-child, :nth-child(3)) {
+        display: none;
+      }
+      .pace-dates.with-year span:not(:first-child, :last-child) {
+        display: none;
+      }
+      .pace-crossings > div {
+        gap: 4px;
+        grid-template-columns: 16px 35px minmax(0, 1fr) minmax(0, 1.5fr);
       }
     }
   }
@@ -1199,23 +1193,23 @@
       }
     }
   }
+  /* Keep the axis labels on screen in the short desktop window. */
   @media (height < 575px) {
-    @container report (600px <= width < 835px) {
-      .report-charts .monthly-heading:has(.graph-style) {
-        display: flex;
+    @container report (600px <= width < 865px) {
+      .report-charts .chart-navigation:has(.chart-controls) {
         gap: 6px;
-        .chart-views {
-          gap: 5px;
-        }
-        .chart-views button,
-        .seg button {
-          font-size: 11.5px;
-        }
-        .chart-views button {
-          padding-inline: 1px;
-        }
-        .seg {
+        .chart-tools {
+          flex-basis: auto;
+          order: 0;
           margin-bottom: 3px;
+          gap: 6px;
+        }
+        .chart-views {
+          gap: 6px;
+        }
+        button {
+          font-size: 11.5px;
+          padding-inline: 2px;
         }
         .seg button {
           padding-inline: 5px;
@@ -1254,16 +1248,14 @@
       .chart-views button {
         min-height: 36px;
       }
-      .chart-navigation .seg,
-      .chart-navigation .report-currency {
+      .chart-navigation .chart-tools {
         margin-bottom: 3px;
       }
       .chart-navigation.week-heading {
         padding-bottom: 0;
       }
       .trend-overview,
-      .project-mix,
-      .budget-pace {
+      .project-mix {
         margin: 10px 0 12px;
       }
       .trend {
@@ -1281,10 +1273,6 @@
       }
       .share-ring {
         max-width: 192px;
-      }
-      .pace-detail .pace-plot {
-        height: clamp(106px, 100vh - 402px, 146px);
-        margin-bottom: 34px;
       }
     }
   }

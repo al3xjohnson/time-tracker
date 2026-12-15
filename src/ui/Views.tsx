@@ -46,7 +46,14 @@ import { addDays, ordered, dayStart, summary, weekStart } from '../model';
 import { Dialog } from './Dialogs';
 import { BackupSettings, BackupDestination } from './Backups';
 import { BillingSettings } from './BillingSettings';
-import { BillingReportView, MonthPicker, ReportExport } from './BillingReport';
+import {
+  BillingReportView,
+  DailyBreakdown,
+  DayEntries,
+  MonthPicker,
+  ReportExport,
+  ReportProject,
+} from './BillingReport';
 import { trackedWeek } from '../report-graphs';
 import { ReportCharts, useReportCharts } from './ReportCharts';
 import { ProjectBudget, ProjectRate, EntryCharge, DailyDetails, useReport } from './Billing';
@@ -538,6 +545,7 @@ export function Reports({ ui }: { ui: UI }) {
   );
   const picker = monthly ? <MonthPicker ui={ui} /> : <Picker ui={ui} weekly={week} />;
   const detailed = monthly || ui.billingEnabled || hasBudgets;
+  const days = week && !detailed ? trackedWeek(state.entries, from, now) : [];
   return (
     <>
       <div className="report-toolbar">
@@ -569,7 +577,7 @@ export function Reports({ ui }: { ui: UI }) {
             {week ? (
               <ReportCharts
                 ui={ui}
-                days={trackedWeek(state.entries, from, now)}
+                days={days}
                 charts={charts}
                 select={openDay}
                 rows={projects.map((project) => ({
@@ -587,16 +595,36 @@ export function Reports({ ui }: { ui: UI }) {
               Project<span>Tracked time</span>
             </div>
             {projects.map((p) => (
-              <div key={p.id} className="project entry" style={style(p.color)}>
-                <Tile p={p} />
-                <div className="stack expand">
-                  <strong className="cut">{p.name}</strong>
-                  <small>
-                    {d.counts.get(p.id)} {d.counts.get(p.id) === 1 ? 'entry' : 'entries'}
-                  </small>
-                </div>
-                <span className="mono">{duration(d.totals.get(p.id)!, state.settings.seconds)}</span>
-              </div>
+              <ReportProject
+                key={ui.period + ':' + from + ':' + p.id}
+                color={p.color}
+                className="time-project"
+                heading={
+                  <summary className="project entry">
+                    <Tile p={p} />
+                    <span className="stack expand">
+                      <strong className="cut">{p.name}</strong>
+                      <small>
+                        {d.counts.get(p.id)} {d.counts.get(p.id) === 1 ? 'entry' : 'entries'}
+                      </small>
+                    </span>
+                    <ChevronRight aria-hidden />
+                    <span className="mono">{duration(d.totals.get(p.id)!, state.settings.seconds)}</span>
+                  </summary>
+                }
+              >
+                {week ? (
+                  <DailyBreakdown
+                    ui={ui}
+                    openDay={openDay}
+                    days={days
+                      .filter((d) => d.byProject[p.id])
+                      .map((d) => ({ day: d.day, tracked: d.byProject[p.id].tracked, billable: 0 }))}
+                  />
+                ) : (
+                  <DayEntries ui={ui} projectId={p.id} />
+                )}
+              </ReportProject>
             ))}
             {!projects.length && <Empty>No time tracked in this period</Empty>}
           </>

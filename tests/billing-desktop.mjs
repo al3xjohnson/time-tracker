@@ -117,7 +117,7 @@ try {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       for (const node of document.querySelectorAll(
-        'main,dialog[open],.billing-report,.report-toolbar,.report-export,.export-status,.chart-navigation,.chart-views,.chart-controls,.graph-style,.trend-panel,.trend,.week-chart,.week-heading,.plot-value,.project-ranking,.line-list,.line-row,.lines-total,.share-row,.pace-list,.pace-detail,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
+        'main,dialog[open],.billing-report,.report-toolbar,.report-export,.export-status,.chart-navigation,.chart-views,.chart-controls,.graph-style,.trend-panel,.trend,.week-chart,.week-heading,.plot-value,.project-ranking,.line-list,.line-row,.lines-total,.share-row,.chart-tools,.project-breakdown,.report-entries,.pace-body,.pace-detail,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.billing-line,.billing-fields,.billing-preview',
       )) {
         if (node.scrollWidth > node.clientWidth + 1)
           throw Error(node.className + ' overflow ' + node.scrollWidth + ' > ' + node.clientWidth);
@@ -354,6 +354,9 @@ try {
   const selectedMonth = p.locator('.trend button[aria-pressed=true]');
   await selectedMonth.waitFor();
   assert.equal(await months.count(), 6);
+  assert.equal(await p.getByRole('button', { name: 'Budget pace' }).count(), 0);
+  assert.equal(await p.locator('.billing-project[open]').count(), 0);
+  assert.equal(await p.getByRole('button', { name: 'Hide chart' }).getAttribute('aria-expanded'), 'true');
   assert.match(await selectedMonth.getAttribute('title'), /2,?000\.00 USD/);
   await snap('monthly-trend');
   const assertPicked = (name) => p.getByRole('button', { name, exact: true, pressed: true }).waitFor();
@@ -597,6 +600,14 @@ try {
   await p.locator('.day-totals button').click();
   await p.getByRole('button', { name: 'Day', exact: true, pressed: true }).waitFor();
   await p.locator('.billing-totals').waitFor();
+  await p.locator('#overages-1').click();
+  await p.locator('.report-entries').waitFor();
+  assert.equal(await p.locator('.report-entries li').count(), 4);
+  assert.equal(await p.locator('.report-entries .review-line').count(), 1);
+  assert.equal(await p.locator('.pace-detail,.day-totals,.report-charts').count(), 0);
+  assert.ok(await p.locator('#overages-1 progress').isVisible());
+  await snap('day-report-entries');
+  await audit('Daily report entries and tracked review');
   await editStudio();
   await savedDates.selectOption(effective);
   await go('Budget');
@@ -716,27 +727,39 @@ try {
   await p.setViewportSize({ width: 640, height: 770 });
   await snap('monthly-dark');
   await audit('Dark and narrow monthly report');
-  await go('Budget pace');
-  const budgetPicker = p.getByLabel('Project budget', { exact: true });
-  await budgetPicker.selectOption('2');
-  assert.match(await p.locator('.pace-caption').innerText(), /Lifetime/);
+  const inspectBudget = async (name) => {
+    const row = p
+      .locator('details[name="report-projects"]')
+      .filter({ has: p.locator('summary').filter({ hasText: name }) });
+    if (!(await row.evaluate((el) => el.open))) await row.locator('summary').first().press('Enter');
+    await row.locator('.pace-plot').waitFor();
+    assert.equal(await p.locator('details[name="report-projects"][open]').count(), 1);
+    assert.equal(await p.locator('.pace-detail:visible').count(), 1);
+  };
+  await inspectBudget('Studio support');
+  assert.match(await p.locator('.pace-heading').innerText(), /Lifetime budget/);
   await snap('budget-compact');
   await audit('Narrow budget chart');
 
-  // A resize switches the budget control without changing the project or report period.
+  // Resizing keeps the expanded project and its budget period.
   await p.setViewportSize({ width: 1056, height: 754 });
-  assert.ok(await budgetPicker.isHidden());
-  assert.match(await p.locator('.pace-row[aria-pressed=true]').innerText(), /Studio support/);
+  const selectedBudget = p.locator('details[name="report-projects"][open] > summary');
+  assert.match(await selectedBudget.innerText(), /Studio support/);
   const smallWindow = { width: 680, height: 520 };
   await p.setViewportSize(smallWindow);
-  await p.locator('main').evaluate((el) => (el.scrollTop = 0));
+  assert.match(await selectedBudget.innerText(), /Studio support/);
+  await selectedBudget.press('Enter');
+  await p.locator('.pace-plot').waitFor({ state: 'detached' });
+  await inspectBudget('Studio support');
+  assert.match(await p.locator('.pace-heading').innerText(), /Lifetime budget/);
   await snap('budget-small-window');
-  assert.ok(await budgetPicker.isVisible());
-  assert.equal(await budgetPicker.inputValue(), '2');
-  assert.match(await p.locator('.pace-caption').innerText(), /Lifetime/);
   const plot = await p.locator('.pace-plot').boundingBox();
-  assert.ok(plot.y + plot.height <= smallWindow.height, 'Show the budget plot without scrolling');
-
+  assert.ok(
+    plot.y >= 0 && plot.y + plot.height <= smallWindow.height,
+    'Expanding a row brings its budget into view',
+  );
+  await selectedBudget.press('Enter');
+  await p.locator('main').evaluate((el) => (el.scrollTop = 0));
   await go('6-month trend');
   await p.getByRole('region', { name: 'Earnings trend' }).waitFor();
   assert.ok(
@@ -1215,8 +1238,9 @@ try {
   assert.ok((await ring.locator('circle.project').count()) > 5);
   await snap('project-mix');
   await audit('Project mix with multiple currencies and unpriced work');
-  await go('Budget pace');
-  const inspectBudget = async (name) => p.locator('.pace-row').filter({ hasText: name }).click();
+  await go('Hide chart');
+  await p.getByRole('button', { name: 'Show chart' }).waitFor();
+  assert.equal(await ring.count(), 0);
   await inspectBudget('Design studio');
   assert.deepEqual(await p.locator('.pace-crossings strong').allTextContents(), [
     '80%',
@@ -1226,16 +1250,18 @@ try {
     '100%',
   ]);
   await inspectBudget('Retainer');
-  assert.match(await p.locator('.pace-caption').innerText(), /Billable hours before cap/);
+  assert.match(await p.locator('.pace-total').innerText(), /billable before cap/);
   const retainer = reportData.budgets.find((b) => b.projectId === projectsByName.get('Retainer'));
   assert.ok(retainer.used > 60 * minute);
   assert.equal(reportData.projects.find((q) => q.projectId === retainer.projectId).billable, 60 * minute);
   await inspectBudget('Unused budget');
-  assert.match(await p.locator('.pace-caption').innerText(), /Tracked hours .*Q[1-4]/);
+  assert.match(await p.locator('.pace-caption').innerText(), /Q[1-4]/);
+  assert.match(await p.locator('.pace-total').innerText(), /tracked/);
+  assert.equal(await p.locator('.unused-budgets .day-totals').count(), 0);
   assert.match(await p.locator('.pace-detail').innerText(), /0 min of 20h/);
   await inspectBudget('Euro account');
   assert.match(await p.locator('.pace-note').innerText(), /only when usage goes over budget/);
-  await snap('budget-pace');
+  await snap('budget-in-project');
   await audit('Budget chart with overage-only alerts');
   await go('6-month trend');
   await go('Hide amounts');
@@ -1256,7 +1282,7 @@ try {
   await noAmounts();
   await go('Project mix');
   await noAmounts();
-  await go('Budget pace');
+  await inspectBudget('Retainer');
   await noAmounts();
   for (const period of ['Week', 'Day', 'Month']) {
     await go(period);
@@ -1272,10 +1298,12 @@ try {
   }
   await go('Show amounts');
   await p.getByRole('button', { name: 'Hide amounts', exact: true }).waitFor();
-  await p.locator('.pace-detail').waitFor();
+  await p.locator('.billing-totals .earnings').waitFor();
+  await inspectBudget('Retainer');
   assert.equal((await getState(p)).billing.hideAmounts, false);
   await p.getByLabel('Choose month', { exact: true }).fill(local(date(-14)).slice(0, 7));
-  await p.getByText(/No active budgets/).waitFor();
+  await p.getByText('No time tracked in this period').waitFor();
+  assert.equal(await p.locator('.pace-detail,.unused-budgets,.meter').count(), 0);
   await go('Project mix');
   await p.getByText(/No projects recorded/).waitFor();
   await go('6-month trend');

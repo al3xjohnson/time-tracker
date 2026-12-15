@@ -458,11 +458,35 @@ test('budget pace uses the actual reset day, pre-cap hours and earlier work acro
     [65, 117, 177],
   );
   assert.deepEqual(report(data, month, now).budgets[0].days, []);
-  for (const period of ['day', 'week'] as const) {
-    const r = report(data, { day: dec, period }, asOf);
-    assert.deepEqual(r.budgets, []);
-    assert.deepEqual(r.trend, []);
-  }
+  const daily = report(data, { day: dec, period: 'day' }, asOf);
+  assert.deepEqual(daily.budgets, []);
+  assert.deepEqual(daily.trend, []);
+  assert.equal(daily.projects[0].meter?.used, 177 * minute);
+  const weekly = report(data, { day: dec, period: 'week' }, asOf);
+  assert.deepEqual(weekly.budgets, report(data, month, asOf).budgets);
+  assert.deepEqual(weekly.trend, []);
+});
+
+test('weekly project details use the full allowance window and stop at the end of the selected week', () => {
+  const first = monthStart(day);
+  const start = addDays(day, -7);
+  const data = fixture([entry(first, 35), entry(start, 20, 2), entry(day, 90, 3), entry(first, 21, 4, 2)]);
+  data.projects.push(project(2));
+  data.billing!.policies.push(policy(terms, 2));
+  const weekly = report(data, { day: start, period: 'week' }, now);
+  assert.equal(weekly.until, day);
+  assert.deepEqual(
+    weekly.projects.map((p) => p.projectId),
+    [1],
+  );
+  assert.equal(weekly.totals.tracked, 20 * minute);
+  assert.equal(weekly.totals.billable, 30 * minute);
+  assert.deepEqual(weekly.budgets[0].days, [
+    { day: first, used: hour },
+    { day: start, used: 90 * minute },
+  ]);
+  assert.deepEqual(weekly.budgets[1].days, [{ day: first, used: 30 * minute }]);
+  assert.equal(weekly.budgets[0].used, weekly.projects[0].meter?.used);
 });
 
 test('monthly budget charts include unused budgets, respect effective dates and keep lifetime history sparse', () => {
