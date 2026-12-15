@@ -303,6 +303,7 @@ export async function desktop(t, options = {}) {
     './updates': { Updates, InstallError, ManualInstallError },
     './install-update': installation,
     'node:original-fs': load('node:fs'),
+    'node:worker_threads': options.workerThreads,
     './store': { Tracker: TestTracker },
     './service': {
       Service: class extends Service {

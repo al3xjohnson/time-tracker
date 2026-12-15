@@ -158,6 +158,7 @@ try {
   assert.equal(entries[0].note, 'Planning and next steps');
   assert.equal(entries[0].end - entries[0].start, 25 * 60000);
   assert.equal(entries[1].billing, 'non-billable');
+  await saveWindowCoverage(app, 'main');
   await app.close();
   app = undefined;
   const again = await openDesktop(dir);

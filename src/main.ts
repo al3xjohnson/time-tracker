@@ -641,17 +641,24 @@ async function importInvites(email?: string) {
     workerData: { file: result.filePaths[0], email },
     resourceLimits: { maxOldGenerationSizeMb: 128 },
   });
-  try {
-    return await new Promise<ImportBatch>((resolve, reject) => {
-      worker.once('message', resolve);
-      worker.once('error', reject);
-      worker.once('exit', () => reject(Error('Calendar worker exited')));
-      const timeout = setTimeout(() => reject(Error('Calendar file too complex')), 10000);
-      worker.once('exit', () => clearTimeout(timeout));
+  return new Promise<ImportBatch>((resolve, reject) => {
+    // A result can arrive before the worker has closed its file. Wait for
+    // clean shutdown and only force termination when the deadline expires.
+    let batch: ImportBatch | undefined;
+    const timeout = setTimeout(() => {
+      void worker.terminate();
+      reject(Error('Calendar file too complex'));
+    }, 10000);
+    worker.once('message', (result) => {
+      batch = result;
     });
-  } finally {
-    void worker.terminate();
-  }
+    worker.once('error', reject);
+    worker.once('exit', (code) => {
+      clearTimeout(timeout);
+      if (code === 0 && batch) resolve(batch);
+      else reject(Error('Calendar worker exited'));
+    });
+  });
 }
 function createCalendar(store: Tracker) {
   async function requireProtection() {
