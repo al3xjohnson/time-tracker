@@ -16,6 +16,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Timer,
+  Sparkles,
   ListClock,
   ChartColumn,
   Settings,
@@ -65,6 +66,7 @@ export const pages = {
   reports: ['Reports', ChartColumn],
   bot: ['Integrations', Plug],
   settings: ['Settings', Settings],
+  highlights: ['What’s new', Sparkles],
 } as const;
 export type Page = keyof typeof pages;
 export const destinations = ['history', 'projects', 'reports', 'settings'] as const;
@@ -82,6 +84,8 @@ export type UI = {
   updateBannerVisible: boolean;
   period: Period;
   setPeriod: (value: Period) => void;
+  highlights: { unread: boolean; since?: string };
+  backupConfigured: boolean;
   state: State;
   now: number;
   setup: Setup;

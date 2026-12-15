@@ -57,6 +57,8 @@ const mac = process.platform === 'darwin';
 const override = process.env.CLOCKSTITCH_DATA_DIR;
 const root = (process.platform === 'win32' && process.env.LOCALAPPDATA) || app.getPath('appData');
 const dir = resolve(profileDir(root, override));
+// Check before opening the tracker creates a new database.
+const existingProfile = existsSync(databasePath(dir));
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
@@ -192,6 +194,7 @@ function loginEnabled() {
 
 function setup(): Setup {
   return {
+    existingProfile,
     login: loginEnabled(),
     installed: app.isPackaged,
     moveToApplications: mac && app.isPackaged && !app.isInApplicationsFolder(),
@@ -1113,7 +1116,10 @@ function boot() {
             { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
             {
               label: 'Help',
-              submenu: [{ label: 'Local backups and integrations', click: () => showMain('settings') }],
+              submenu: [
+                { label: 'What’s new', click: () => showMain('highlights') },
+                { label: 'Local backups and integrations', click: () => showMain('settings') },
+              ],
             },
             { role: 'windowMenu' },
           ]
@@ -1132,7 +1138,10 @@ function boot() {
             { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
             {
               label: 'Help',
-              submenu: [{ label: 'Local backups and integrations', click: () => showMain('settings') }],
+              submenu: [
+                { label: 'What’s new', click: () => showMain('highlights') },
+                { label: 'Local backups and integrations', click: () => showMain('settings') },
+              ],
             },
             { role: 'windowMenu' },
           ],

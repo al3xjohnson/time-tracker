@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { latestVersion, nextVersion } from './release-policy.mjs';
 import { pendingChanges, releaseChanges } from './release-notes.mjs';
+import { catalogPath, historyPath, planHighlights, publishedHistory } from './highlights.mjs';
 
 const git = (...args) =>
   execFileSync('git', args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }).trimEnd();
@@ -46,6 +47,11 @@ export function stageRelease(bump, expectedTree) {
 
   const previousNotes = file(tag, 'CHANGELOG.md');
   releaseChanges(previousNotes, previous);
+  const { history: highlightHistory, pending } = planHighlights(
+    JSON.parse(file('HEAD', catalogPath)),
+    publishedHistory(tag, JSON.parse(file('HEAD', historyPath))),
+    version,
+  );
   const subjects = git('log', '--first-parent', '--format=%s', base + '..HEAD', '--', 'src', 'assets')
     .split('\n')
     .filter(Boolean);
@@ -69,11 +75,12 @@ export function stageRelease(bump, expectedTree) {
     writeFileSync(name, JSON.stringify(data, null, 2) + '\n');
   }
   writeFileSync('CHANGELOG.md', changelog);
-  git('add', '--', 'package.json', 'package-lock.json', 'CHANGELOG.md');
+  writeFileSync(historyPath, JSON.stringify(highlightHistory, null, 2) + '\n');
+  git('add', '--', 'package.json', 'package-lock.json', 'CHANGELOG.md', historyPath);
   const tree = git('write-tree');
   if (expectedTree !== undefined && tree !== expectedTree)
     throw Error('Release inputs changed. Start a new release from main.');
-  return { version, tree, changes, previous };
+  return { version, tree, changes, previous, pending };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
@@ -81,7 +88,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   const plan = process.argv[2] === '--plan';
   if (!plan && !RELEASE_TREE) throw Error('Missing planned release tree.');
   if (plan && (!GITHUB_OUTPUT || !GITHUB_STEP_SUMMARY)) throw Error('Missing workflow outputs.');
-  const { version, tree, changes } = stageRelease(RELEASE_BUMP, plan ? undefined : RELEASE_TREE);
+  const { version, tree, changes, pending } = stageRelease(RELEASE_BUMP, plan ? undefined : RELEASE_TREE);
   console.log('Clockstitch ' + version + ' · ' + tree);
   if (plan) {
     appendFileSync(GITHUB_OUTPUT, 'version=' + version + '\ntree=' + tree + '\n');
@@ -91,6 +98,15 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
         version +
         '\n\n' +
         changes +
+        '\n\n### What’s new in the app\n\n' +
+        (pending.length
+          ? pending
+              .map(
+                ({ title, description, action }) =>
+                  '- ' + title + ' — ' + description + (action ? ' (setup: ' + action + ')' : ''),
+              )
+              .join('\n')
+          : 'No new highlights. The unread indicator stays unchanged.') +
         '\n\nSource commit `' +
         git('rev-parse', 'HEAD') +
         '`\n',

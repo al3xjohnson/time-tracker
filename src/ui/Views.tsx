@@ -20,6 +20,7 @@ import {
   Wallet,
   HardDrive,
   Plug,
+  Sparkles,
 } from 'lucide-react';
 import {
   type UI,
@@ -726,7 +727,17 @@ export function Settings({ ui }: { ui: UI }) {
   const downloading = update?.stage === 'downloading';
   return (
     <>
-      <Heading title={pages.settings[0]} />
+      <Heading title={pages.settings[0]}>
+        <button
+          className="outline"
+          aria-description={ui.highlights.unread ? 'New release highlights' : undefined}
+          onClick={() => ui.go('highlights')}
+        >
+          <Sparkles />
+          What’s new
+          {ui.highlights.unread && <i className="news-dot" aria-hidden="true" />}
+        </button>
+      </Heading>
       <div className="preferences">
         <SettingsNavigation billingEnabled={ui.billingEnabled} />
         <div className="settings-groups">

@@ -1,0 +1,68 @@
+[
+  {
+    "id": "project-report-details",
+    "title": "Explore time and budgets by project",
+    "description": "Expand a project in Reports to see individual entries in Day, or check budget progress and alert thresholds in Week and Month. Choose Hide chart for more room."
+  },
+  {
+    "id": "release-highlights",
+    "title": "Catch up on past releases",
+    "description": "Choose Release history to browse earlier versions. You can return to What’s new from Settings or Help at any time.",
+    "icon": "History"
+  },
+  {
+    "id": "chat-timers",
+    "title": "Track time from chat",
+    "description": "Ask your assistant to start a timer or log past work. You choose which actions need your approval.",
+    "icon": "Plug",
+    "action": "assistants"
+  },
+  {
+    "id": "upgrade-copy",
+    "title": "A safety copy before database upgrades",
+    "description": "If an update needs to change your database, Clockstitch first saves a verified copy under Local backups.",
+    "icon": "ShieldCheck",
+    "archive": true
+  },
+  {
+    "id": "background-updates",
+    "title": "Update on your schedule",
+    "description": "Updates download in the background. Restart when you’re ready. Your timers keep counting.",
+    "icon": "RefreshCw"
+  },
+  {
+    "id": "multiple-assistants",
+    "title": "Connect multiple assistants",
+    "description": "Review recent activity and undo automatic time entries from your connected assistants.",
+    "icon": "MessageSquareText",
+    "archive": true
+  },
+  {
+    "id": "backup-destination",
+    "title": "Keep a second copy of your backups",
+    "description": "Save new backups to a private folder in OneDrive, Google Drive or another location.",
+    "icon": "CloudCheck",
+    "action": "copies"
+  },
+  {
+    "id": "confirm-deletion",
+    "title": "Confirm before deleting an entry",
+    "description": "Clockstitch asks you to confirm when you delete a time entry from another screen.",
+    "icon": "Trash2",
+    "archive": true
+  },
+  {
+    "id": "parallel-projects",
+    "title": "Track several projects at once",
+    "description": "Start multiple timers and see where work overlaps in Time entries under Timeline.",
+    "icon": "Timer",
+    "archive": true
+  },
+  {
+    "id": "mini-timer",
+    "title": "Use the mini timer",
+    "description": "Start and stop timers from the menu bar or system tray. Press Escape to hide the panel and keep tracking.",
+    "icon": "PanelTop",
+    "archive": true
+  }
+]

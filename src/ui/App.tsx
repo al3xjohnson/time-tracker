@@ -34,21 +34,27 @@ import { Timers } from './Timers';
 import { useBudgets } from './Billing';
 import { Day, History, Reports, Projects, Settings } from './Views';
 import { Bot } from './Integrations';
+import { Highlights, useHighlights } from './Highlights';
 import { ConfirmStart, EditorDialog, RequestDialog } from './Dialogs';
 
-function Navigation({ ui }: { ui: UI }) {
+function useBackupIndicator() {
   const [backupWarning, setBackupWarning] = useState('');
+  const [backupConfigured, setBackupConfigured] = useState(false);
   useEffect(() => {
+    if (compact) return;
     let pending = true;
     const off = api.onBackup((status) => {
       pending = false;
       setBackupWarning(status.warning || status.destination?.warning || '');
+      setBackupConfigured(!!status.destination?.folder);
     });
     void api
       .backup({ kind: 'list' })
       .then((reply) => {
-        if (pending)
+        if (pending) {
           setBackupWarning(reply.status?.warning || reply.status?.destination?.warning || reply.error || '');
+          setBackupConfigured(!!reply.status?.destination?.folder);
+        }
       })
       .catch(() => {
         if (pending) setBackupWarning('Check backups');
@@ -58,12 +64,23 @@ function Navigation({ ui }: { ui: UI }) {
       off();
     };
   }, []);
+  return { backupWarning, backupConfigured };
+}
+function Navigation({ ui, backupWarning }: { ui: UI; backupWarning: string }) {
   const count = running(ui.state).length;
+  const current =
+    ui.page === 'day' ? 'history' : ui.page === 'bot' || ui.page === 'highlights' ? 'settings' : ui.page;
   function link(page: Page) {
     const [label, Icon] = pages[page];
-    const selected = (ui.page === 'day' ? 'history' : ui.page === 'bot' ? 'settings' : ui.page) === page;
-    const description =
-      page === 'settings' ? backupWarning : page === 'timers' && count ? count + ' running' : '';
+    const selected = current === page;
+    const unread = page === 'settings' && ui.highlights.unread && !backupWarning;
+    const description = unread
+      ? 'New release highlights'
+      : page === 'settings'
+        ? backupWarning
+        : page === 'timers' && count
+          ? count + ' running'
+          : '';
     return (
       <button
         key={page}
@@ -76,6 +93,7 @@ function Navigation({ ui }: { ui: UI }) {
       >
         {page === 'settings' && backupWarning ? <TriangleAlert className="danger" /> : <Icon />}
         <span>{label}</span>
+        {unread && <i className="news-dot" aria-hidden="true" />}
         {page === 'timers' && count > 0 && (
           <b className="badge active-count" aria-hidden="true">
             {count}
@@ -142,6 +160,7 @@ const screens = {
   reports: Reports,
   projects: Projects,
   settings: Settings,
+  highlights: Highlights,
   bot: Bot,
 };
 function App({ initial, setup }: { initial: State; setup: Setup }) {
@@ -176,6 +195,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     return off;
   }, []);
   const [page, setPage] = useState<Page>('timers');
+  const { backupWarning, backupConfigured } = useBackupIndicator();
+  const highlights = useHighlights(setup.existingProfile, page);
   const [login, setLogin] = useState(!!setup.login);
   const [csv, setCsv] = useState({ busy: false, failed: false, message: '' });
   const [preferencesVisit, visitPreferences] = useState(0);
@@ -186,6 +207,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const { sundayStart } = state.settings;
   const visibleClock =
     page !== 'settings' &&
+    page !== 'highlights' &&
     page !== 'bot' &&
     (!past ||
       (page === 'reports' && weekly && weekStart(past, sundayStart) === weekStart(Date.now(), sundayStart)) ||
@@ -312,7 +334,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         setPage('timers');
         setEditor({ kind: 'project' });
       } else if (Object.hasOwn(pages, view)) {
-        if (view === 'settings') visitPreferences((n) => n + 1);
+        if (view === 'settings' || view === 'highlights') visitPreferences((n) => n + 1);
         setPage(view as Page);
         setEditor(null);
       }
@@ -445,6 +467,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     updateBannerVisible,
     period,
     setPeriod,
+    backupConfigured,
+    highlights,
     state: displayed,
     undo:
       undo?.revision === revision
@@ -532,9 +556,13 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         <Timers ui={ui} />
       ) : (
         <div className="page">
-          <Navigation ui={ui} />
+          <Navigation ui={ui} backupWarning={backupWarning} />
           {update && updateBannerVisible && <UpdateBanner update={update} busy={updating} />}
-          <main className="main" inert={updating} key={page === 'settings' ? page + preferencesVisit : page}>
+          <main
+            className="main"
+            inert={updating}
+            key={page === 'settings' || page === 'highlights' ? page + preferencesVisit : page}
+          >
             <Screen ui={ui} />
           </main>
         </div>

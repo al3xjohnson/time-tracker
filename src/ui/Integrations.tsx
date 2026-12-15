@@ -452,10 +452,10 @@ function NewConnection({ ui, onClose }: { ui: UI; onClose: (name?: string) => vo
   );
 }
 
-export function Bot({ ui }: { ui: UI }) {
+export function Bot({ ui, back }: { ui: UI; back?: { label: string; go: () => void } }) {
   const { clients = [], activity = [] } = ui.state;
   const [history, setHistory] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(!!back && !clients.length);
   const addButton = useRef<HTMLButtonElement>(null);
   const [opened, setOpened] = useState<string>();
   const [confirm, setConfirm] = useState<
@@ -469,9 +469,9 @@ export function Bot({ ui }: { ui: UI }) {
   const close = () => setConfirm(undefined);
   return (
     <>
-      <button className="tlink back-settings" onClick={() => ui.go('settings')}>
+      <button className="tlink back-settings" onClick={back?.go ?? (() => ui.go('settings'))}>
         <ChevronLeft />
-        Back to settings
+        {back?.label ?? 'Back to settings'}
       </button>
       <Heading title="Integrations" sub="Connect assistants to Clockstitch on this computer." />
       <section className="assistants" aria-label="Assistant connections">
@@ -501,6 +501,7 @@ export function Bot({ ui }: { ui: UI }) {
           <NewConnection
             ui={ui}
             onClose={(chosen) => {
+              if (!chosen && back && !clients.length) return back.go();
               setAdding(false);
               setOpened(chosen);
               if (!chosen) requestAnimationFrame(() => addButton.current?.focus());

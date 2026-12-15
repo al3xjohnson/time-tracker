@@ -5,6 +5,7 @@ import { cp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { highlightDefines } from '../scripts/highlights.mjs';
 import {
   launchElectron,
   captureFailure,
@@ -34,7 +35,7 @@ try {
     bundle: true,
     minify: true,
     outfile: join(view, 'ui.js'),
-    define: { 'process.env.NODE_ENV': '"production"' },
+    define: { 'process.env.NODE_ENV': '"production"', ...highlightDefines() },
   });
   app = await launchElectron({ args: [resolve('tests/visual-app.cjs')], env });
   const page = await app.firstWindow();

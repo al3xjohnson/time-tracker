@@ -1,6 +1,7 @@
 import { build } from 'esbuild';
 import { mkdir, writeFile, readFile, copyFile, readdir } from 'node:fs/promises';
 import { icons } from './icons.mjs';
+import { highlightDefines } from './highlights.mjs';
 await mkdir('build', { recursive: true });
 const release = JSON.parse(await readFile('package.json', 'utf8'));
 const common = { bundle: true, metafile: true, minify: true, legalComments: 'inline' };
@@ -22,7 +23,7 @@ const jobs = await Promise.all([
     target: 'chrome135',
     entryPoints: ['src/ui/App.tsx'],
     outfile: 'build/ui.js',
-    define: { 'process.env.NODE_ENV': '"production"' },
+    define: { 'process.env.NODE_ENV': '"production"', ...highlightDefines() },
   }),
   build({
     entryPoints: ['src/ui/style.css'],

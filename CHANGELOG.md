@@ -10,6 +10,7 @@
 - Switch between bars and lines in Week and Month. Each remembers its graph style and whether you hid the chart. Compare tracked and billable hours, explore earnings by project or select a day or month for details.
 - Expand a project in Day to see individual entries. In Week and Month, expand a project to see budget usage, alert thresholds and daily totals.
 - See six months of trends and check each project’s share. Export a billing CSV or hide financial amounts to share hours only.
+- Open **Settings → What’s new** to browse release history and go straight to assistant or backup setup. A small dot marks unread highlights. (#43)
 - Skip releases and keep your time entries. Clockstitch saves a verified **Before update** backup before upgrading the database and rolls back the changes if an upgrade fails. (#27)
 
 ### Changed
