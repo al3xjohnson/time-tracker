@@ -240,7 +240,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   );
   const [error, setError] = useState('');
   const [message, notify] = useState('');
-  const budgets = useBudgets(state, now, notify);
+  const budgets = useBudgets(state, now, notify, page);
   const [undo, setUndo] = useState<{ entry: Entry; revision: number; count: number }>();
   const stopping = useRef<number | null>(null);
   const submitting = useRef<number | null>(null);

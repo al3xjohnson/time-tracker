@@ -6,7 +6,7 @@ import { usage, budgetTime, type BudgetUpdate, type LiveMeter } from '../budget'
 import { billableHoursMs, type Charge, type Meter } from '../ledger';
 import { dayStart, type Project, type State } from '../model';
 import { minute, type TimeRange } from '../duration';
-import { api, compact, live, span, style, type UI } from './shared';
+import { api, compact, live, span, type UI } from './shared';
 
 export function money(amount: number, currency: string, rate = false) {
   const formatted = new Intl.NumberFormat(undefined, {
@@ -58,7 +58,7 @@ export function useReport(ui: UI, period: Period, enabled = true) {
   };
 }
 
-export function useBudgets(state: State, now: number, notify: (message: string) => void) {
+export function useBudgets(state: State, now: number, notify: (message: string) => void, page: UI['page']) {
   const [value, setValue] = useState<BudgetUpdate>();
   const enabled = state.billing?.policies.some((p) => !!p.terms.budget);
   useEffect(() => {
@@ -84,14 +84,26 @@ export function useBudgets(state: State, now: number, notify: (message: string) 
   const current =
     enabled && value?.revision === state.revision && value.day === dayStart(now) ? value : undefined;
   useEffect(() => {
-    if (!compact && current?.alerts.length)
-      notify(
-        current.alerts
-          .map(
-            (a) => (state.projects.find((p) => p.id === a.projectId)?.name ?? 'Project') + ' · ' + a.message,
-          )
-          .join(' / '),
-      );
+    if (compact || !current?.alerts.length) return;
+    // Timers already shows the live warning with a choice to stop or continue.
+    const alerts = current.alerts.filter(
+      ({ projectId }) =>
+        page !== 'timers' ||
+        !current.meters.some((m) => {
+          if (m.projectId !== projectId || !m.active) return false;
+          const progress = usage(m, now);
+          return progress.warning || progress.remaining <= 0;
+        }),
+    );
+    if (!alerts.length) return;
+    const projects = new Set(alerts.map((a) => a.projectId));
+    if (projects.size > 1) {
+      notify('Budget alerts for ' + projects.size + ' projects. See Projects for details.');
+    } else {
+      const alert = alerts[alerts.length - 1];
+      const name = state.projects.find((p) => p.id === alert.projectId)?.name ?? 'Project';
+      notify(name + ' · ' + alert.message);
+    }
   }, [current]);
   return current;
 }
@@ -109,7 +121,25 @@ export function periodName(m: Meter) {
       return new Date(m.from).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
   }
 }
-export function MeterBar({ meter, now, name }: { meter: LiveMeter; now: number; name: string }) {
+const cadence = {
+  week: 'Weekly',
+  month: 'Monthly',
+  quarter: 'Quarterly',
+  lifetime: 'Lifetime',
+  custom: 'Date range',
+};
+
+export function MeterBar({
+  meter,
+  now,
+  name,
+  detail = false,
+}: {
+  meter: LiveMeter;
+  now: number;
+  name: string;
+  detail?: boolean;
+}) {
   const { limit, used, remaining, percent, attention } = usage(meter, now);
   const label =
     remaining < 0
@@ -117,99 +147,140 @@ export function MeterBar({ meter, now, name }: { meter: LiveMeter; now: number; 
       : remaining === 0
         ? 'Limit reached'
         : budgetTime(remaining) + ' left';
+  const period = meter.startPeriod ? 'Start date' : cadence[meter.budget.period];
+  const basis = meter.budget.basis;
+  const explanation =
+    (meter.startPeriod ? 'Billed on start date · ' : '') +
+    periodName(meter) +
+    ' · ' +
+    budgetTime(used) +
+    ' of ' +
+    budgetTime(limit) +
+    ' ' +
+    basis +
+    (meter.active?.rounding ? ' if stopped now' : '') +
+    ' · ' +
+    percent +
+    '%';
   return (
-    <div className={'meter' + (remaining < 0 ? ' over' : attention ? ' near' : '')}>
-      <div className="spread">
+    <span className={'meter' + (remaining < 0 ? ' over' : attention ? ' near' : '')} title={explanation}>
+      <span className="spread">
         <small>
-          {meter.startPeriod && 'Billed on start date · '}
-          {periodName(meter)} · {meter.budget.basis} · {budgetTime(used)} of {budgetTime(limit)}
-          {meter.active?.rounding && ' if stopped now'}
+          {period} · {budgetTime(limit)}
         </small>
-        <strong>
-          {label} · {percent}%
-        </strong>
-      </div>
+        <strong>{label}</strong>
+      </span>
       <progress
-        aria-label={name + ' ' + meter.budget.basis + ' hours used'}
+        aria-label={name + ' ' + basis + ' hours used'}
+        aria-valuetext={explanation}
         value={Math.min(used, limit)}
         max={limit}
       />
-    </div>
-  );
-}
-export function ProjectBudget({ p, ui }: { p: Project; ui: UI }) {
-  const meters = ui.budgets?.meters.filter((x) => x.projectId === p.id) ?? [];
-  const m =
-    meters.find((x) => x.active && usage(x, ui.now).attention) ?? meters.find((x) => x.active) ?? meters[0];
-  const [dismissed, dismiss] = useState('');
-  const { billable, rate, currency, rounding } = policyAt(ui.state.billing, p.id, dateKey(ui.now));
-  const details = ui.page === 'projects' && billable;
-  if (!m && !details) return null;
-  const progress = m && usage(m, ui.now);
-  const active = m?.active;
-  const id = [m?.from, active?.id, progress?.warning, progress?.remaining && progress.remaining < 0].join(
-    ':',
-  );
-  const warn =
-    ui.page === 'timers' &&
-    active &&
-    progress &&
-    (progress.warning || progress.remaining <= 0) &&
-    dismissed !== id &&
-    active.id === live(ui.state, p)?.id;
-  return (
-    <div className="project project-budget" style={style(p.color)}>
-      {details && (
+      {(detail || meter.active?.rounding || meter.startPeriod) && (
         <small>
-          {ui.state.billing?.hideAmounts
-            ? 'Rate hidden'
-            : rate === null
-              ? 'Rate not set'
-              : money(rate, currency, true) + '/hour'}
-          {' · '}
-          {rounding.mode === 'off'
-            ? 'Exact time'
-            : (rounding.mode === 'nearest'
-                ? 'Nearest '
-                : rounding.mode === 'up'
-                  ? 'Round up to '
-                  : 'Round down to ') +
-              rounding.increment +
-              ' min per ' +
-              rounding.scope}
-          {!m && ' · No active budget'}
+          {budgetTime(used)} {basis}
+          {meter.active?.rounding ? ' if stopped now' : ' · ' + percent + '%'}
         </small>
       )}
-      {meters.map((meter) => (
-        <MeterBar key={meter.from} meter={meter} now={ui.now} name={p.name} />
-      ))}
-      {warn && (
-        <div className="budget-warning">
-          <TriangleAlert />
-          <span>
-            {progress.warning && progress.remaining > 0
-              ? 'The next ' + budgetTime(progress.next) + ' billing increment will put you over budget.'
-              : progress.remaining < 0
-                ? m.budget.basis === 'billable'
-                  ? 'Stopping now would put you ' + budgetTime(-progress.remaining) + ' over budget.'
-                  : 'You’re ' + budgetTime(-progress.remaining) + ' over budget.'
-                : 'You’ve reached the budget.'}
-          </span>
-          <div className="row">
-            <button className="ghost" onClick={() => dismiss(id)}>
-              Keep running
-            </button>
-            <button
-              className="outline"
-              onClick={() => {
-                if (live(ui.state, p)?.id === active.id) void ui.act({ kind: 'stop', id: p.id });
-              }}
-            >
-              Stop timer
-            </button>
-          </div>
-        </div>
+    </span>
+  );
+}
+
+function roundingLabel(rounding: ReturnType<typeof policyAt>['rounding']) {
+  if (rounding.mode === 'off') return 'Exact time';
+  const mode = { nearest: 'Nearest', up: 'Round up to', down: 'Round down to' }[rounding.mode];
+  return mode + ' ' + rounding.increment + ' min per ' + rounding.scope;
+}
+
+export function ProjectRate({ p, ui }: { p: Project; ui: UI }) {
+  const { billable, rate, currency, rounding } = policyAt(ui.state.billing, p.id, dateKey(ui.now));
+  const rateLabel = ui.state.billing?.hideAmounts
+    ? 'Rate hidden'
+    : rate === null
+      ? 'Set hourly rate'
+      : money(rate, currency, true) + '/hr';
+  return (
+    <button
+      className="edit-terms project-rate"
+      onClick={() => ui.open({ kind: 'project', project: p, section: 'billing' })}
+      title={'Edit billing for ' + p.name}
+    >
+      {billable ? (
+        <>
+          <strong>{rateLabel}</strong>
+          <small>{roundingLabel(rounding)}</small>
+        </>
+      ) : (
+        <small>Set up billing</small>
       )}
+    </button>
+  );
+}
+
+export function ProjectBudget({ p, ui }: { p: Project; ui: UI }) {
+  const meters = ui.budgets?.meters.filter((x) => x.projectId === p.id) ?? [];
+  const manage = ui.page === 'projects';
+  if (!meters.length && !manage) return null;
+  const budget = policyAt(ui.state.billing, p.id, dateKey(ui.now)).budget;
+  return (
+    <button
+      className="edit-terms project-budget"
+      title={'Edit budget for ' + p.name}
+      onClick={() => ui.open({ kind: 'project', project: p, section: 'budget' })}
+    >
+      {meters.map((meter) => (
+        <MeterBar key={meter.from} meter={meter} now={ui.now} name={p.name} detail={manage} />
+      ))}
+      {!meters.length && (
+        <small>
+          {!budget
+            ? 'Set budget'
+            : p.archived
+              ? cadence[budget.period] + ' · ' + budgetTime(budget.minutes * minute)
+              : ui.budgets?.failed
+                ? 'Usage unavailable'
+                : !ui.budgets
+                  ? 'Loading…'
+                  : 'Outside budget dates'}
+        </small>
+      )}
+    </button>
+  );
+}
+
+export function BudgetWarning({ p, ui }: { p: Project; ui: UI }) {
+  const [dismissed, dismiss] = useState('');
+  const m = ui.budgets?.meters.find((x) => x.projectId === p.id && x.active && usage(x, ui.now).attention);
+  if (!m?.active || m.active.id !== live(ui.state, p)?.id) return null;
+  const progress = usage(m, ui.now);
+  const active = m.active;
+  const id = [m.from, active.id, progress.warning, progress.remaining && progress.remaining < 0].join(':');
+  if ((!progress.warning && progress.remaining > 0) || dismissed === id) return null;
+  return (
+    <div className="budget-warning" role="status">
+      <TriangleAlert />
+      <span>
+        {progress.warning && progress.remaining > 0
+          ? 'The next ' + budgetTime(progress.next) + ' billing increment will put you over budget.'
+          : progress.remaining < 0
+            ? m.budget.basis === 'billable'
+              ? 'Stopping now would put you ' + budgetTime(-progress.remaining) + ' over budget.'
+              : 'You’re ' + budgetTime(-progress.remaining) + ' over budget.'
+            : 'You’ve reached the budget.'}
+      </span>
+      <div className="row">
+        <button className="ghost" onClick={() => dismiss(id)}>
+          Keep running
+        </button>
+        <button
+          className="outline"
+          onClick={() => {
+            if (live(ui.state, p)?.id === active.id) void ui.act({ kind: 'stop', id: p.id });
+          }}
+        >
+          Stop timer
+        </button>
+      </div>
     </div>
   );
 }
@@ -228,28 +299,92 @@ export function MiniWarning({ ui, p }: { ui: UI; p: Project }) {
   );
 }
 
-export function entryLabel(row: Charge, hidden: boolean) {
-  if (row.method === 'continued') return 'Billed on start date';
-  const value = row.amount === null ? 'Rate not set' : money(row.amount, row.currency);
+export function EntryCharge({
+  row,
+  hidden,
+  daily,
+  running,
+  loading,
+}: {
+  row?: Charge;
+  hidden: boolean;
+  daily: boolean;
+  running: boolean;
+  loading: boolean;
+}) {
+  if (!row || row.method === 'continued') {
+    const reason = running
+      ? 'Running'
+      : loading
+        ? '…'
+        : row
+          ? 'Billed on start date'
+          : daily
+            ? 'By day'
+            : 'Nonbillable';
+    return (
+      <>
+        <span className="entry-charge">
+          <small>{reason}</small>
+        </span>
+        {!hidden && <span className="entry-value">—</span>}
+      </>
+    );
+  }
+  const pending = row.status === 'pending' && row.basis === 'billable';
+  const held =
+    pending && row.rate !== null ? price(row.billable, row.rate, row.currency) - row.amount! : null;
+  const status =
+    row.status === 'capped'
+      ? 'Capped'
+      : row.status === 'exclude'
+        ? 'Excess excluded'
+        : row.status === 'pending'
+          ? pending
+            ? 'Pending'
+            : 'Flagged'
+          : '';
   return (
-    span(billableHoursMs(row)) +
-    ' billable' +
-    (row.method === 'override' ? ' (manual)' : '') +
-    (hidden ? '' : ' · ' + value) +
-    (row.status === 'pending' ? ' · Review' : row.status === 'capped' ? ' · Capped' : '')
+    <>
+      <span className="entry-charge">
+        <span>{span(billableHoursMs(row))}</span>
+        {row.method === 'override' && <small>Manual</small>}
+        {status && (hidden || held === null) && (
+          <small className={row.status === 'pending' ? 'held' : ''}>{status}</small>
+        )}
+      </span>
+      {!hidden && (
+        <span className="entry-value">
+          {row.amount === null ? (
+            <small>Rate not set</small>
+          ) : (
+            <>
+              {(!pending || row.eligible > 0) && <span>{money(row.amount, row.currency)}</span>}
+              {held !== null && <small className="held">{money(held, row.currency)} pending</small>}
+            </>
+          )}
+        </span>
+      )}
+    </>
   );
+}
+
+export function invalidMinutes(value: string | null) {
+  return value !== null && (!/^\d+$/.test(value) || Number(value) > 60_000_000);
 }
 
 // Null means calculate automatically. An explicit zero is a real override.
 export function BillableField({
   ui,
   project,
+  day,
   range,
   draft,
   setDraft,
 }: {
   ui: UI;
   project: number;
+  day: number;
   range?: TimeRange;
   draft: string | null;
   setDraft: (value: string | null) => void;
@@ -257,13 +392,13 @@ export function BillableField({
   const { billable, rate, currency, rounding, budget } = policyAt(
     ui.state.billing,
     project,
-    dateKey(range?.start ?? ui.now),
+    dateKey(range?.start ?? day),
   );
   const manual = draft !== null;
   if (!billable && !manual) return null;
   const daily = rounding.mode !== 'off' && rounding.scope === 'day';
   const amount = range && (manual ? Number(draft) * minute : rounded(range.end - range.start, rounding));
-  const invalid = manual && (!/^\d+$/.test(draft) || Number(draft) > 60_000_000);
+  const invalid = invalidMinutes(draft);
   const overnight = range && dayStart(range.start) !== dayStart(range.end - 1);
   const show =
     billable &&
@@ -282,15 +417,16 @@ export function BillableField({
             Reset to automatic
           </button>
         ) : (
-          !daily && (
-            <button
-              type="button"
-              className="tlink"
-              onClick={() => setDraft(String(Math.ceil((amount ?? 0) / minute)))}
-            >
-              Override
-            </button>
-          )
+          <button
+            type="button"
+            className="tlink"
+            disabled={!range}
+            onClick={() =>
+              setDraft(String(Math.ceil((daily && range ? range.end - range.start : (amount ?? 0)) / minute)))
+            }
+          >
+            Override
+          </button>
         )}
       </div>
       {manual && (
@@ -305,18 +441,18 @@ export function BillableField({
             value={draft}
             aria-invalid={invalid}
             onChange={(ev) => setDraft(ev.target.value)}
+            onFocus={(ev) => ev.target.select()}
           />
           {invalid && <small className="error">Enter 0 to 60,000,000 whole minutes.</small>}
         </label>
       )}
       {show && (
-        <small aria-live="polite">
-          {span(amount)} billable
-          {!ui.state.billing?.hideAmounts &&
-            rate !== null &&
-            ' · ' + money(price(amount, rate, currency), currency)}
-          {budget?.basis === 'billable' && budget.overage !== 'warn' && ' before budget adjustments'}
-        </small>
+        <div className="spread entry-estimate" aria-live="polite">
+          <strong>{span(amount)}</strong>
+          {!ui.state.billing?.hideAmounts && rate !== null && (
+            <strong>{money(price(amount, rate, currency), currency)}</strong>
+          )}
+        </div>
       )}
       <small>
         {!billable
@@ -324,10 +460,10 @@ export function BillableField({
           : manual
             ? 'Manual minutes are billed separately. Tracked time stays unchanged.'
             : daily
-              ? 'Rounding applies to the project day. See Reports for the total.'
-              : rounding.scope === 'entry'
-                ? 'Billed once on the start date.'
-                : 'Billable time follows tracked time.'}
+              ? roundingLabel(rounding) + '. See Reports for the daily total.'
+              : roundingLabel(rounding) +
+                (overnight && rounding.scope === 'entry' ? '. Billed once on the start date.' : '')}
+        {show && budget?.basis === 'billable' && budget.overage !== 'warn' && ' · Before budget adjustments'}
       </small>
     </div>
   );

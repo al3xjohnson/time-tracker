@@ -8,7 +8,19 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import { ArrowUpRight, Pin, PinOff, Pencil, Plus, ChevronRight, Clock3 } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Pin,
+  PinOff,
+  Pencil,
+  Plus,
+  ChevronRight,
+  Clock3,
+  SlidersHorizontal,
+  Wallet,
+  HardDrive,
+  Plug,
+} from 'lucide-react';
 import {
   type UI,
   pages,
@@ -31,11 +43,12 @@ import {
   api,
 } from './shared';
 import { addDays, ordered, dayStart, summary, weekStart } from '../model';
+import { dateKey, policyAt } from '../billing';
 import { Dialog } from './Dialogs';
 import { BackupSettings, BackupDestination } from './Backups';
 import { BillingSettings } from './BillingSettings';
-import { BillingReportView, MonthPicker } from './BillingReport';
-import { ProjectBudget, entryLabel, useReport, moneyList } from './Billing';
+import { BillingReportView, MonthPicker, ReportExport } from './BillingReport';
+import { ProjectBudget, ProjectRate, EntryCharge, useReport, moneyList } from './Billing';
 
 function Empty({ children }: { children: ReactNode }) {
   return (
@@ -87,16 +100,26 @@ export function Projects({ ui }: { ui: UI }) {
           {projects.length} {projects.length === 1 ? 'project' : 'projects'}
         </small>
       </div>
-      <div className={archived ? 'groupname project-heading archived' : 'groupname project-heading'}>
-        Project<span>Time today</span>
+      <div className="groupname project-columns">
+        <span>Project</span>
+        <span>Billing</span>
+        <span>Hour budget</span>
       </div>
       {projects.map((p) => {
         const edit = () => open({ kind: 'project', project: p });
         return (
-          <Fragment key={p.id}>
-            <div className="project entry" style={style(p.color)}>
-              <Name p={p} sub={archived && 'Archived'} onClick={edit} />
-              <span className="mono">{duration(data.totals.get(p.id) ?? 0, state.settings.seconds)}</span>
+          <div className="project entry project-columns" key={p.id} style={style(p.color)}>
+            <div className="project-identity">
+              <Name p={p} onClick={edit} />
+              <small>
+                {archived
+                  ? 'Archived'
+                  : duration(data.totals.get(p.id) ?? 0, state.settings.seconds) + ' today'}
+              </small>
+            </div>
+            <ProjectRate p={p} ui={ui} />
+            <ProjectBudget p={p} ui={ui} />
+            <div className="row project-actions">
               {!archived && (
                 <button
                   className="iconbutton"
@@ -131,8 +154,7 @@ export function Projects({ ui }: { ui: UI }) {
                 <TimerButton ui={ui} p={p} />
               )}
             </div>
-            <ProjectBudget ui={ui} p={p} />
-          </Fragment>
+          </div>
         );
       })}
       {!projects.length && <Empty>{archived ? 'No archived projects' : 'No active projects'}</Empty>}
@@ -204,36 +226,72 @@ export function History({ ui }: { ui: UI }) {
     until = addDays(date, 1);
   const es = state.entries.filter((e) => e.start < until && (e.end ?? now) > date);
   const total = summary(es, date, until, now);
-  const { report, failed, retry } = useReport(ui, 'day', !!state.billing?.policies.length);
+  const billing = !!state.billing?.policies.some((p) => p.terms.billable);
+  const hidden = !!state.billing?.hideAmounts;
+  const ledgerClass = billing ? ' ledger-row' + (hidden ? ' hours-only' : '') : '';
+  const { report, failed, retry } = useReport(ui, 'day', billing);
   const byId = useMemo(() => new Map(state.projects.map((p) => [p.id, p])), [state.projects]);
   if (ui.historyStatus === 'loading' || ui.historyStatus === 'error') return <EntriesHeader ui={ui} />;
   return (
     <>
       <EntriesHeader ui={ui} />
-      <div className="groupname">
-        {es.length} {es.length === 1 ? 'entry' : 'entries'}
-        <span>{span(total.total)} tracked</span>
-      </div>
+      {billing && es.length > 0 ? (
+        <>
+          <div className="spread ledger-total">
+            <small>
+              {es.length} {es.length === 1 ? 'entry' : 'entries'}
+            </small>
+            <div className="row">
+              <span>
+                <b>{span(total.total)}</b> tracked
+              </span>
+              {report && (
+                <span>
+                  <b>{span(report.totals.billable)}</b> billable
+                </span>
+              )}
+              {report && !hidden && (
+                <span>
+                  <b>{moneyList(report.totals.earnings)}</b> estimated
+                </span>
+              )}
+            </div>
+          </div>
+          {report?.projects
+            .filter((p) => p.daily)
+            .map((p) => (
+              <div className="spread daily-charge" key={p.projectId}>
+                <small>{byId.get(p.projectId)?.name} · Rounded by day</small>
+                <strong>
+                  {span(p.billable)} billable{!hidden && ' · ' + moneyList(p.earnings)}
+                </strong>
+              </div>
+            ))}
+          <div className={'groupname' + ledgerClass}>
+            <span>Project &amp; note</span>
+            <span>Time</span>
+            <span>Tracked</span>
+            <span>Billable</span>
+            {!hidden && <span>Estimated</span>}
+          </div>
+        </>
+      ) : (
+        <div className="groupname">
+          {es.length} {es.length === 1 ? 'entry' : 'entries'}
+          <span>{span(total.total)} tracked</span>
+        </div>
+      )}
       {es.map((e) => {
         const p = byId.get(e.projectId)!;
         const row = report?.entries[e.id];
+        const policy =
+          billing && !row && policyAt(state.billing, e.projectId, dateKey(Math.max(e.start, date)));
+        const daily =
+          policy && policy.billable && policy.rounding.scope === 'day' && policy.rounding.mode !== 'off';
         const edit = () => ui.open({ kind: 'session', date, entry: e });
         return (
-          <div key={e.id} className="project entry" style={style(p.color)}>
-            <Name
-              p={p}
-              sub={
-                row ? (
-                  <>
-                    {e.note && <span className="cut">{e.note}</span>}
-                    {entryLabel(row, !!state.billing?.hideAmounts)}
-                  </>
-                ) : (
-                  e.note || 'Time entry'
-                )
-              }
-              onClick={edit}
-            />
+          <div key={e.id} className={'project entry' + ledgerClass} style={style(p.color)}>
+            <Name p={p} sub={e.note || (billing ? undefined : 'Time entry')} onClick={edit} />
             <span className="range">
               {e.start < date ? 'Earlier' : clock(e.start)} –{' '}
               {(e.end ?? now) >= until ? 'Next day' : e.end === null ? 'Now' : clock(e.end)}
@@ -241,6 +299,15 @@ export function History({ ui }: { ui: UI }) {
             <span className={'mono ' + (e.end === null ? 'on' : '')}>
               {duration(Math.min(until, e.end ?? now) - Math.max(e.start, date), state.settings.seconds)}
             </span>
+            {billing && (
+              <EntryCharge
+                row={row}
+                hidden={hidden}
+                daily={daily}
+                running={e.end === null}
+                loading={!report}
+              />
+            )}
             <button className="iconbutton" onClick={edit} title={'Edit ' + p.name + ' time entry'}>
               <Pencil />
             </button>
@@ -255,16 +322,6 @@ export function History({ ui }: { ui: UI }) {
           </button>
         </p>
       )}
-      {report?.projects
-        .filter((p) => p.daily)
-        .map((p) => (
-          <div className="spread daily-charge" key={p.projectId}>
-            <small className="cut">{byId.get(p.projectId)?.name} · Day total</small>
-            <strong>
-              {span(p.billable)} billable{!state.billing?.hideAmounts && ' · ' + moneyList(p.earnings)}
-            </strong>
-          </div>
-        ))}
       {!es.length && (
         <Empty>
           {state.projects.length
@@ -282,6 +339,7 @@ export function Day({ ui }: { ui: UI }) {
     hour = 3600000;
   const es = state.entries.filter((e) => e.start < until && (e.end ?? now) > date);
   const data = summary(es, date, until, now);
+  const { report } = useReport(ui, 'day', !!state.billing?.policies.some((p) => p.terms.billable));
   const projects = [
     ...ordered(state.projects),
     ...state.projects.filter((p) => p.archived && data.totals.has(p.id)),
@@ -436,6 +494,20 @@ export function Day({ ui }: { ui: UI }) {
         {!projects.length && <Empty>Add a project to see your timeline</Empty>}
         <div className="footday">
           <Stats data={data} />
+          {report && (
+            <div className="row timeline-billing">
+              <div className="stat">
+                <strong>{span(report.totals.billable)}</strong>
+                <small>Billable</small>
+              </div>
+              {!state.billing?.hideAmounts && (
+                <div className="stat">
+                  <strong>{moneyList(report.totals.earnings)}</strong>
+                  <small>Estimated</small>
+                </div>
+              )}
+            </div>
+          )}
           {today ? (
             <Running ui={ui} />
           ) : (
@@ -459,25 +531,33 @@ export function Reports({ ui }: { ui: UI }) {
   const projects = state.projects
     .filter((p) => d.totals.has(p.id))
     .sort((a, b) => d.totals.get(b.id)! - d.totals.get(a.id)!);
+  const periods = (
+    <div className="seg" role="group" aria-label="Report period">
+      {(['day', 'week', 'month'] as const).map((v) => (
+        <button
+          key={v}
+          className={ui.period === v ? 'picked' : ''}
+          aria-pressed={ui.period === v}
+          onClick={() => ui.setPeriod(v)}
+        >
+          {v[0].toUpperCase() + v.slice(1)}
+        </button>
+      ))}
+    </div>
+  );
+  const picker = monthly ? <MonthPicker ui={ui} /> : <Picker ui={ui} weekly={week} />;
+  const showBilling = monthly || billing;
   return (
     <>
       <Heading title={pages.reports[0]}>
-        <div className="seg" role="group" aria-label="Report period">
-          {(['day', 'week', 'month'] as const).map((v) => (
-            <button
-              key={v}
-              className={ui.period === v ? 'picked' : ''}
-              aria-pressed={ui.period === v}
-              onClick={() => ui.setPeriod(v)}
-            >
-              {v[0].toUpperCase() + v.slice(1)}
-            </button>
-          ))}
-        </div>
+        {showBilling ? <ReportExport key={ui.period + ':' + date} ui={ui} /> : periods}
       </Heading>
-      <div className="spread">{monthly ? <MonthPicker ui={ui} /> : <Picker ui={ui} weekly={week} />}</div>
+      <div className="spread report-toolbar">
+        {picker}
+        {showBilling && periods}
+      </div>
       <HistoryStatus ui={ui} />
-      {monthly ? (
+      {showBilling ? (
         <BillingReportView ui={ui} />
       ) : (
         ui.historyStatus !== 'loading' &&
@@ -497,28 +577,23 @@ export function Reports({ ui }: { ui: UI }) {
               Elapsed time counts overlapping time only once.
             </div>
             <Strip data={d} ui={ui} />
-            {billing ? (
-              <BillingReportView ui={ui} />
-            ) : (
-              <>
-                <div className="groupname">
-                  Project<span>Tracked time</span>
+
+            <div className="groupname">
+              Project<span>Tracked time</span>
+            </div>
+            {projects.map((p) => (
+              <div key={p.id} className="project entry" style={style(p.color)}>
+                <Tile p={p} />
+                <div className="stack expand">
+                  <strong className="cut">{p.name}</strong>
+                  <small>
+                    {d.counts.get(p.id)} {d.counts.get(p.id) === 1 ? 'entry' : 'entries'}
+                  </small>
                 </div>
-                {projects.map((p) => (
-                  <div key={p.id} className="project entry" style={style(p.color)}>
-                    <Tile p={p} />
-                    <div className="stack expand">
-                      <strong className="cut">{p.name}</strong>
-                      <small>
-                        {d.counts.get(p.id)} {d.counts.get(p.id) === 1 ? 'entry' : 'entries'}
-                      </small>
-                    </div>
-                    <span className="mono">{duration(d.totals.get(p.id)!, state.settings.seconds)}</span>
-                  </div>
-                ))}
-                {!projects.length && <Empty>No time tracked in this period</Empty>}
-              </>
-            )}
+                <span className="mono">{duration(d.totals.get(p.id)!, state.settings.seconds)}</span>
+              </div>
+            ))}
+            {!projects.length && <Empty>No time tracked in this period</Empty>}
           </>
         )
       )}
@@ -619,180 +694,285 @@ export function Settings({ ui }: { ui: UI }) {
   return (
     <>
       <Heading title={pages.settings[0]} />
-      {update && (
-        <Setting
-          label={
-            <>
-              Current version <span className="current-version">{update.current}</span>
-            </>
-          }
-          sub={
-            ui.updateBannerVisible
-              ? 'Updating keeps your projects, timers and backup settings in place.'
-              : (update.error ??
-                (downloading
-                  ? 'Downloading Clockstitch ' + update.latest + ' in the background.'
-                  : update.stage === 'current'
-                    ? 'You have the latest version.'
-                    : 'Clockstitch checks for updates automatically every six hours.'))
-          }
-        >
-          <div className="update-actions">
-            {update.manualDownload && (
-              <button className="outline" onClick={() => void api.updates('releases')}>
-                Open releases
-                <ArrowUpRight />
-              </button>
+      <div className="preferences">
+        <SettingsNavigation />
+        <div className="settings-groups">
+          <section aria-labelledby="general">
+            <h2 tabIndex={-1} id="general">
+              General
+            </h2>
+            {update && (
+              <Setting
+                label={
+                  <>
+                    Current version <span className="current-version">{update.current}</span>
+                  </>
+                }
+                sub={
+                  ui.updateBannerVisible
+                    ? 'Updating keeps your projects, timers and backup settings in place.'
+                    : (update.error ??
+                      (downloading
+                        ? 'Downloading Clockstitch ' + update.latest + ' in the background.'
+                        : update.stage === 'current'
+                          ? 'You have the latest version.'
+                          : 'Clockstitch checks for updates automatically every six hours.'))
+                }
+              >
+                <div className="update-actions">
+                  {update.manualDownload && (
+                    <button className="outline" onClick={() => void api.updates('releases')}>
+                      Open releases
+                      <ArrowUpRight />
+                    </button>
+                  )}
+                  {downloading ? (
+                    <div className="update-progress">
+                      {update.progress === undefined ? 'Downloading…' : update.progress + '%'}
+                      <progress aria-label="Download progress" value={update.progress} max={100} />
+                    </div>
+                  ) : (
+                    !ui.updateBannerVisible && (
+                      <button
+                        className="outline"
+                        disabled={update.stage === 'checking'}
+                        onClick={() => void api.updates('check')}
+                      >
+                        {update.stage === 'checking' ? 'Checking…' : 'Check for updates'}
+                      </button>
+                    )
+                  )}
+                </div>
+              </Setting>
             )}
-            {downloading ? (
-              <div className="update-progress">
-                {update.progress === undefined ? 'Downloading…' : update.progress + '%'}
-                <progress aria-label="Download progress" value={update.progress} max={100} />
-              </div>
-            ) : (
-              !ui.updateBannerVisible && (
+            <Setting label="Appearance" sub="System follows your computer’s light or dark mode.">
+              <Appearance ui={ui} />
+            </Setting>
+            {ui.setup.moveToApplications && (
+              <Setting
+                label="Install Clockstitch"
+                sub="Move the app to Applications before copying your connector settings."
+              >
                 <button
                   className="outline"
-                  disabled={update.stage === 'checking'}
-                  onClick={() => void api.updates('check')}
+                  onClick={async () => {
+                    try {
+                      if (await api.moveToApplications()) return;
+                    } catch {
+                      /* Show manual fallback below. */
+                    }
+                    setLoginError('Quit Clockstitch and drag the app to Applications.');
+                  }}
                 >
-                  {update.stage === 'checking' ? 'Checking…' : 'Check for updates'}
+                  Move to Applications
                 </button>
-              )
+              </Setting>
             )}
+            {ui.setup.installed && (
+              <Setting
+                label="Open at login"
+                sub="Start in the menu bar or system tray with the main window hidden."
+              >
+                <input
+                  className="toggle"
+                  role="switch"
+                  type="checkbox"
+                  aria-label="Open at login"
+                  checked={login}
+                  onChange={async (e) => {
+                    const enabled = e.target.checked;
+                    setLoginError('');
+                    try {
+                      const saved = await api.setLogin(enabled);
+                      setLogin(saved);
+                      if (saved === enabled) return;
+                    } catch {
+                      /* Report the OS refusal. */
+                    }
+                    setLoginError('Could not change startup. Check your system login settings.');
+                  }}
+                />
+              </Setting>
+            )}
+            <div role="alert">{loginError}</div>
+          </section>
+          <section aria-labelledby="billing">
+            <h2 tabIndex={-1} id="billing">
+              Billing
+            </h2>
+            <BillingSettings ui={ui} />
+            <Setting
+              label="Project rules"
+              sub="Set hourly rates, rounding and hour budgets for each project."
+            >
+              <button className="outline" onClick={() => ui.go('projects')}>
+                Manage projects <ChevronRight />
+              </button>
+            </Setting>
+          </section>
+          <section aria-labelledby="tracking">
+            <h2 tabIndex={-1} id="tracking">
+              Time tracking
+            </h2>
+            <Setting label="Show seconds" sub="Show seconds on timers and time entries.">
+              <Switch ui={ui} k="seconds" label="Show seconds" />
+            </Setting>
+            <Setting
+              label="Start weeks on Sunday"
+              sub="Reports and the local connector use Monday by default."
+            >
+              <Switch ui={ui} k="sundayStart" label="Start weeks on Sunday" />
+            </Setting>
+            <Setting
+              label="Number shortcuts"
+              sub="Use 1–9 to toggle projects in list order while Timers, Timeline or the mini timer has focus."
+            >
+              <Switch ui={ui} k="shortcuts" label="Number shortcuts" />
+            </Setting>
+          </section>
+          <section aria-labelledby="data">
+            <h2 tabIndex={-1} id="data">
+              Data &amp; backups
+            </h2>
+            <Setting
+              label="Local backups"
+              sub="Save a copy or restore a backup from this computer or a file."
+            >
+              <button ref={manageBackups} className="outline" onClick={() => setBackups(true)}>
+                Manage backups
+                <ChevronRight />
+              </button>
+            </Setting>
+            <BackupDestination />
+            <Setting
+              label="Projects and time entries"
+              sub="Export includes notes and time tracked so far. Import adds stopped entries and skips duplicates."
+            >
+              <div className="row">
+                <button className="outline" disabled={busy} onClick={() => transfer('import')}>
+                  Import CSV
+                </button>
+                <button className="outline" disabled={busy} onClick={() => transfer('export')}>
+                  Export CSV
+                </button>
+              </div>
+            </Setting>
+            <div className="error" role="alert">
+              {failed ? message : ''}
+            </div>
+            <div className="on" role="status">
+              {failed ? '' : message}
+            </div>
+            <details className="csv-help">
+              <summary>Which CSV format can I import?</summary>
+              <p>
+                Use a Project column for a list of names. To include time, add Start and End with a date, time
+                and time zone. Note is optional. Export a CSV to get a template.
+              </p>
+              <code>
+                Project,Start,End,Note
+                <br />
+                Planning,2026-01-08T15:00:00Z,2026-01-08T15:30:00Z,Review
+              </code>
+            </details>
+            <Setting
+              label="Local data"
+              sub="Your projects and time entries are saved in SQLite on this computer."
+            >
+              <button
+                className="outline"
+                onClick={async () => {
+                  const opened = await api.openDataFolder().catch(() => false);
+                  setFolderError(!opened);
+                }}
+              >
+                Open data folder
+              </button>
+            </Setting>
+            {folderError && (
+              <div role="alert">Could not open the data folder. Check your folder permissions.</div>
+            )}
+          </section>
+          <section aria-labelledby="connections">
+            <h2 tabIndex={-1} id="connections">
+              Connections
+            </h2>
+            <Setting
+              label="Assistants and local apps"
+              sub="Connect assistants, manage permissions and review recent changes."
+            >
+              <button className="outline" onClick={() => ui.go('bot')}>
+                Integrations
+                <ChevronRight />
+              </button>
+            </Setting>
+          </section>
+          <div className="settings-footer">
+            <Setting
+              label="Close or quit"
+              sub="Closing the window keeps Clockstitch in the tray or menu bar. Timers include sleep and time while the app is closed. Stop them to finish tracking."
+            >
+              <button onClick={() => api.quit()} className="outline">
+                Quit Clockstitch
+              </button>
+            </Setting>
           </div>
-        </Setting>
-      )}
-      <Setting label="Appearance" sub="System follows your computer’s light or dark mode.">
-        <Appearance ui={ui} />
-      </Setting>
-      <Setting
-        label="Assistants and local apps"
-        sub="Connect assistants, manage permissions and review recent changes."
-      >
-        <button className="outline" onClick={() => ui.go('bot')}>
-          Integrations
-          <ChevronRight />
-        </button>
-      </Setting>
-      <Setting label="Local backups" sub="Save a copy or restore a backup from this computer or a file.">
-        <button ref={manageBackups} className="outline" onClick={() => setBackups(true)}>
-          Manage backups
-          <ChevronRight />
-        </button>
-      </Setting>
-      <BackupDestination />
-      <Setting
-        label="Projects and time entries"
-        sub="Export includes notes and time tracked so far. Import adds stopped entries and skips duplicates."
-      >
-        <div className="row">
-          <button className="outline" disabled={busy} onClick={() => transfer('import')}>
-            Import CSV
-          </button>
-          <button className="outline" disabled={busy} onClick={() => transfer('export')}>
-            Export CSV
-          </button>
         </div>
-      </Setting>
-      <div className="error" role="alert">
-        {failed ? message : ''}
       </div>
-      <div className="on" role="status">
-        {failed ? '' : message}
-      </div>
-      <details className="csv-help">
-        <summary>Which CSV format can I import?</summary>
-        <p>
-          Use a Project column for a list of names. To include time, add Start and End with a date, time and
-          time zone. Note is optional. Export a CSV to get a template.
-        </p>
-        <code>
-          Project,Start,End,Note
-          <br />
-          Planning,2026-01-08T15:00:00Z,2026-01-08T15:30:00Z,Review
-        </code>
-      </details>
-      {ui.setup.moveToApplications && (
-        <Setting
-          label="Install Clockstitch"
-          sub="Move the app to Applications before copying your connector settings."
-        >
-          <button
-            className="outline"
-            onClick={async () => {
-              try {
-                if (await api.moveToApplications()) return;
-              } catch {
-                /* Show manual fallback below. */
-              }
-              setLoginError('Quit Clockstitch and drag the app to Applications.');
-            }}
-          >
-            Move to Applications
-          </button>
-        </Setting>
-      )}
-      {ui.setup.installed && (
-        <Setting
-          label="Open at login"
-          sub="Start in the menu bar or system tray with the main window hidden."
-        >
-          <input
-            className="toggle"
-            role="switch"
-            type="checkbox"
-            aria-label="Open at login"
-            checked={login}
-            onChange={async (e) => {
-              const enabled = e.target.checked;
-              setLoginError('');
-              try {
-                const saved = await api.setLogin(enabled);
-                setLogin(saved);
-                if (saved === enabled) return;
-              } catch {
-                /* Report the OS refusal. */
-              }
-              setLoginError('Could not change startup. Check your system login settings.');
-            }}
-          />
-        </Setting>
-      )}
-      <div role="alert">{loginError}</div>
-      <Setting label="Show seconds" sub="Show seconds on timers and time entries.">
-        <Switch ui={ui} k="seconds" label="Show seconds" />
-      </Setting>
-      <Setting label="Start weeks on Sunday" sub="Reports and the local connector use Monday by default.">
-        <Switch ui={ui} k="sundayStart" label="Start weeks on Sunday" />
-      </Setting>
-      <BillingSettings ui={ui} />
-      <Setting
-        label="Number shortcuts"
-        sub="Use 1–9 to toggle projects in list order while Timers, Timeline or the mini timer has focus."
-      >
-        <Switch ui={ui} k="shortcuts" label="Number shortcuts" />
-      </Setting>
-      <Setting label="Local data" sub="Your projects and time entries are saved in SQLite on this computer.">
+    </>
+  );
+}
+
+const preferenceLinks = [
+  ['general', 'General', SlidersHorizontal],
+  ['billing', 'Billing', Wallet],
+  ['tracking', 'Time tracking', Clock3],
+  ['data', 'Data & backups', HardDrive],
+  ['connections', 'Connections', Plug],
+] as const;
+
+function SettingsNavigation() {
+  const nav = useRef<HTMLElement>(null);
+  const [active, setActive] = useState<string>('general');
+  useLayoutEffect(() => {
+    const root = nav.current!.closest('main')!;
+    const sections = [...root.querySelectorAll<HTMLElement>('.settings-groups h2[id]')];
+    function markSection() {
+      const top = root.getBoundingClientRect().top + parseFloat(getComputedStyle(root).scrollPaddingTop) + 6;
+      const current = sections.findLast((s) => s.getBoundingClientRect().top <= top);
+      const atBottom = root.scrollTop + root.clientHeight >= root.scrollHeight - 1;
+      setActive((previous) => {
+        if (atBottom && sections.some((s) => s.id === previous && s.getBoundingClientRect().top >= top - 7))
+          return previous;
+        return current?.id ?? 'general';
+      });
+    }
+    markSection();
+    root.addEventListener('scroll', markSection);
+    window.addEventListener('resize', markSection);
+    return () => {
+      root.removeEventListener('scroll', markSection);
+      window.removeEventListener('resize', markSection);
+    };
+  }, []);
+  return (
+    <nav ref={nav} className="settings-navigation" aria-label="Settings sections">
+      {preferenceLinks.map(([id, title, Icon]) => (
         <button
-          className="outline"
-          onClick={async () => {
-            const opened = await api.openDataFolder().catch(() => false);
-            setFolderError(!opened);
+          type="button"
+          key={id}
+          aria-current={active === id ? 'location' : undefined}
+          onClick={() => {
+            const target = document.getElementById(id)!;
+            target.focus({ preventScroll: true });
+            target.scrollIntoView({ block: 'start' });
+            setActive(id);
           }}
         >
-          Open data folder
+          <Icon />
+          {title}
         </button>
-      </Setting>
-      {folderError && <div role="alert">Could not open the data folder. Check your folder permissions.</div>}
-      <Setting
-        label="Close or quit"
-        sub="Closing the window keeps Clockstitch in the tray or menu bar. Timers include sleep and time while the app is closed. Stop them to finish tracking."
-      >
-        <button onClick={() => api.quit()} className="outline">
-          Quit Clockstitch
-        </button>
-      </Setting>
-    </>
+      ))}
+    </nav>
   );
 }

@@ -707,8 +707,17 @@ try {
   await click('Restore');
   await click('Time entries');
   await click('Add time');
-  assert.equal(await page.getByRole('dialog').locator('input').count(), 1);
+  // Start, day, note and billing overrides stay optional. The primary fields match Edit time.
+  assert.deepEqual(
+    await page
+      .getByRole('dialog')
+      .locator('input')
+      .evaluateAll((fields) => fields.map((el) => el.name)),
+    ['hours', 'minutes'],
+  );
+  await page.getByLabel('Minutes', { exact: true }).fill('30');
   await page.getByLabel('Hours', { exact: true }).fill('1.75');
+  assert.equal(await page.getByLabel('Minutes', { exact: true }).inputValue(), '');
   await snap('add-time');
   await click('Change day');
   const historical = new Date(Date.now() - 2 * 86400000);

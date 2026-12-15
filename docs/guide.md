@@ -10,13 +10,15 @@ Find the copy in [**Settings → Manage backups**](../screenshots/backups.png). 
 
 ## Project billing and hour budgets
 
-Open **Projects**, edit a project and expand **Billing & budgets**. You can track hours without billing, make a project billable without a rate, or enter an hourly rate and currency to see estimated earnings. An empty rate leaves those hours unpriced. A zero rate is an explicit price.
+In **Projects**, select a rate or **Set up billing** to open [**Billing**](../screenshots/project-billing.png). Select the budget meter or **Set budget** to open [**Budget**](../screenshots/project-budget.png). These sections sit next to **Details** in the project editor. You can switch between sections and save once.
 
-Choose **Effective from** before changing the terms. Earlier work keeps its previous settings. Choose a future date to schedule a new rate, or an earlier date to apply settings to work you already recorded. **Saved dates** shows previous and scheduled changes. Saving on an existing date replaces that version until the next saved date. Shared rounding defaults have their own history.
+Turn on **Billable project** to set your rate and rounding. You can track hours without billing, make a project billable without a rate, or enter an hourly rate and currency to see estimated earnings. An empty rate leaves those hours unpriced. A zero rate is an explicit price.
+
+Choose **Effective from** before changing the terms. Billing and Budget share this date. Earlier work keeps its previous settings. Choose a future date to schedule a new rate, or an earlier date to apply settings to work you already recorded. **Saved dates** shows previous and scheduled changes. Saving on an existing date replaces that version until the next saved date. Shared rounding defaults have their own history.
 
 ### Round billable time
 
-**Settings → Default rounding** starts off. Each billable project can inherit that rule, choose its own or turn rounding off. Choose a preset or a whole number of minutes from 1 to 1,440. Nearest rounds ties up. Six minutes rounds to ten with nearest ten. Five minutes rounds to 30 with round up to 30, or zero with round down to 30. Your timeline keeps the actual interval in every case.
+**Settings → Billing → Default rounding** starts off. Each billable project can inherit that rule, choose its own or turn rounding off. Choose a preset or a whole number of minutes from 1 to 1,440. Nearest rounds ties up. Six minutes rounds to ten with nearest ten. Five minutes rounds to 30 with round up to 30, or zero with round down to 30. Your timeline keeps the actual interval in every case.
 
 | Rounding up to 30 minutes | Three calls of 5, 6 and 15 minutes on the same project and day |
 | --- | --- |
@@ -25,28 +27,30 @@ Choose **Effective from** before changing the terms. Earlier work keeps its prev
 
 Tracked time splits at local midnight. With per-entry rounding, a call from 11:55 PM to 12:05 AM counts as five tracked minutes each day and one 30-minute charge on the start date, at that date’s rate. Project-day rounding groups each day’s share separately. Weeks and months add up the calculated charges without rounding them again.
 
-To set an exception on a finished entry, choose **Override** and enter whole billable minutes, including zero. **Reset to automatic** removes the exception. An override stays separate if you later switch to project-day rounding. Only the other entries are rounded together.
+When adding or editing time, choose **Override** and enter whole billable minutes, including zero. **Reset to automatic** removes the exception. With project-day rounding, overrides are billed separately. The other entries are rounded together. In **Time entries**, look for **By day** and the project total above the list.
 
 ### Watch a budget
 
-Enable **Hour budget** for a weekly, monthly, quarterly, custom or lifetime allowance. Custom ranges include both dates. Weeks use your week-start preference. Recurring budgets restart automatically. **Tracked hours** counts actual work. **Billable hours** measures calculated time before any cap so you can see how far over you went.
+In the project’s **Budget** section, enable **Hour budget** for a weekly, monthly, quarterly, custom or lifetime allowance. Custom ranges include both dates. Weeks use your week-start preference. Recurring budgets restart automatically. **Tracked hours** counts actual work. **Billable hours** measures calculated time before any cap so you can see how far over you went.
 
 Set the percentages when you want a warning. A jump across several thresholds produces one message for the most urgent one. Warnings are remembered for the period. Desktop notifications are optional. While the timer runs, the budget meter can show the effect of stopping now and warn about the next billing increment. You decide whether to stop or keep running.
 
 - **Warn only** keeps the whole bill.
 - **Flag for review** on a tracked budget highlights the extra time. Choose **Mark reviewed** to acknowledge it. Charges stay the same.
-- **Flag for review** on a billable budget holds back only the excess. In **Reports**, choose **Bill excess** or **Exclude**. Use **Reopen review** to reconsider.
+- **Flag for review** on a billable budget holds back only the excess. In **Reports**, select **Review overages** and choose **Bill excess** or **Exclude**. Use **Reopen review** to reconsider.
 - **Cap billable hours** is available only for billable budgets. It limits billable time and preserves the entire tracked interval.
 
 For example, 19 hours plus three six-minute calls gives 19h 18m tracked. Rounding each call up to half an hour gives 20h 30m calculated. Against a 20-hour billable budget at $100/hour, review shows $2,000 estimated and $50 pending. A hard cap leaves 20h billable and shows the extra 30 minutes separately.
 
 ### Read and share a report
 
-**Reports → Month** shows estimated earnings from completed work and a six-month trend by currency. Running timers contribute tracked time. Unpriced work and pending billable overages stay out of earnings. Estimates do not record payments. For the current month, the projection uses each active project’s average calculated hours per calendar day through today, then applies scheduled rates and available billable allowances to the remaining days. There is no currency conversion.
+Choose a date and **Day**, **Week** or **Month** in **Reports**. Select a project row to see the budget period, eligible time and review decisions. In a weekly or monthly report, expand **Daily breakdown** and select a date to see its day report. Open **How totals are calculated** to check how overlap, rounding and budgets affect the totals.
+
+**Reports → Month** shows estimated earnings from completed work. Select **6-month trend** to compare months by currency, then choose a bar to open that month. Running timers contribute tracked time. Unpriced work and pending billable overages stay out of earnings. Estimates do not record payments. For the current month, the projection uses each active project’s average calculated hours per calendar day through today, then applies scheduled rates and available billable allowances to the remaining days. There is no currency conversion.
 
 **Export billing CSV** uses the same calculations as the selected report. Calculated hours show time before a hard cap. Eligible hours are the portion included after caps, exclusions and pending billable reviews. Daily rounding produces a project-day row. Notes stay out of this export.
 
-Turn on **Settings → Hide financial amounts** before screen sharing. Rate fields, earnings and charts disappear. **Export hours CSV** omits rates, currencies and monetary values. Turn amounts back on for a priced file. Full backups still contain rates. The ordinary [transfer CSV](#move-projects-and-entries-with-csv) keeps original timestamps and notes and omits billing details. Connected assistants do not receive rates, estimates or billing overrides.
+Turn on **Settings → Billing → Hide financial amounts** before screen sharing. Rate fields, earnings and charts disappear. **Export hours CSV** omits rates, currencies and monetary values. Turn amounts back on for a priced file. Full backups still contain rates. The ordinary [transfer CSV](#move-projects-and-entries-with-csv) keeps original timestamps and notes and omits billing details. Connected assistants do not receive rates, estimates or billing overrides.
 
 ## Local backups and restore
 

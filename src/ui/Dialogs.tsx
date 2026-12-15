@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import { X, Clock3, CalendarDays, NotebookPen, TriangleAlert, ArrowRightLeft, Play } from 'lucide-react';
-import { type Choice, type Project, type Entry, dayStart, weekStart, ordered } from '../model';
+import { type Choice, type Entry, dayStart, weekStart, ordered } from '../model';
 import {
   minute,
   splitDuration,
@@ -13,7 +13,7 @@ import {
 } from '../duration';
 import { readLocal } from '../time-format';
 import { BillingFields } from './BillingSettings';
-import { BillableField } from './Billing';
+import { BillableField, invalidMinutes } from './Billing';
 import type { BillingChange } from '../billing-model';
 import {
   type UI,
@@ -227,7 +227,13 @@ function ErrorLine({ error }: { error: string }) {
     </div>
   );
 }
-function ProjectEditor({ ui, close, error, project: p }: Props & { project?: Project }) {
+function ProjectEditor({
+  ui,
+  close,
+  error,
+  project: p,
+  section = 'details',
+}: Props & Extract<Editor, { kind: 'project' }>) {
   const [billing, setBilling] = useState<BillingChange | null>();
   const [color, setColor] = useState(p?.color ?? ui.state.projects.length % colors.length);
   const [icon, setIcon] = useState(p?.icon ?? ui.state.projects.length % symbols.length);
@@ -248,11 +254,11 @@ function ProjectEditor({ ui, close, error, project: p }: Props & { project?: Pro
   }
   return (
     <Dialog title={p ? 'Edit project' : 'New project'} close={close}>
-      <form onSubmit={save}>
+      <form className="project-editor" onSubmit={save}>
         <label>
           Project name
           <input
-            data-initial
+            data-initial={section === 'details' || undefined}
             name="name"
             defaultValue={p?.name}
             required
@@ -262,57 +268,58 @@ function ProjectEditor({ ui, close, error, project: p }: Props & { project?: Pro
             placeholder="e.g. Website redesign"
           />
         </label>
-        {!p && (
-          <label className="check">
-            <input type="checkbox" name="start" />
-            Start timer now
-          </label>
-        )}
-        <details name="project-options" className="customize" open={!!p}>
-          <summary>Color, icon and pin</summary>
-          <fieldset>
-            <legend>Color</legend>
-            <div className="row">
-              {colors.map(([label], i) => (
-                <label className="swatch" key={i}>
-                  <input
-                    title={label}
-                    aria-label={label}
-                    type="radio"
-                    name="color"
-                    className="project"
-                    style={style(i)}
-                    checked={color === i}
-                    onChange={() => setColor(i)}
-                  />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          <fieldset>
-            <legend>Icon</legend>
-            <div className="row project iconpicker" style={style(color)}>
-              {symbols.map((I, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  title={symbolNames[i]}
-                  className="iconbutton"
-                  aria-pressed={icon === i}
-                  onClick={() => setIcon(i)}
-                >
-                  <I />
-                </button>
-              ))}
-            </div>
-          </fieldset>
-          <label className="check">
-            <input type="checkbox" name="pinned" defaultChecked={p?.pinned} />
-            Pin to top
-          </label>
-        </details>
-        <BillingFields ui={ui} project={p} onChange={setBilling} />
+        <BillingFields ui={ui} project={p} initial={section} onChange={setBilling}>
+          {!p && (
+            <label className="check">
+              <input type="checkbox" name="start" />
+              Start timer now
+            </label>
+          )}
+          <details className="customize" open={!!p}>
+            <summary>Color, icon and pin</summary>
+            <fieldset>
+              <legend>Color</legend>
+              <div className="row">
+                {colors.map(([label], i) => (
+                  <label className="swatch" key={i}>
+                    <input
+                      title={label}
+                      aria-label={label}
+                      type="radio"
+                      name="color"
+                      className="project"
+                      style={style(i)}
+                      checked={color === i}
+                      onChange={() => setColor(i)}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Icon</legend>
+              <div className="row project iconpicker" style={style(color)}>
+                {symbols.map((I, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    title={symbolNames[i]}
+                    className="iconbutton"
+                    aria-pressed={icon === i}
+                    onClick={() => setIcon(i)}
+                  >
+                    <I />
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+            <label className="check">
+              <input type="checkbox" name="pinned" defaultChecked={p?.pinned} />
+              Pin to top
+            </label>
+          </details>
+        </BillingFields>
         <ErrorLine error={error} />
         <div className="toolbar">
           {p && (
@@ -337,10 +344,55 @@ function ProjectEditor({ ui, close, error, project: p }: Props & { project?: Pro
     </Dialog>
   );
 }
+function DurationInputs({
+  hours,
+  minutes,
+  change,
+  input,
+}: {
+  hours: string;
+  minutes: string;
+  change: (field: 'hours' | 'minutes', value: string) => void;
+  input?: React.Ref<HTMLInputElement>;
+}) {
+  return (
+    <div className="duration-inputs">
+      <label>
+        Hours
+        <input
+          data-initial
+          ref={input}
+          name="hours"
+          inputMode="decimal"
+          placeholder="0"
+          maxLength={8}
+          value={hours}
+          onFocus={(ev) => ev.target.select()}
+          onChange={(ev) => change('hours', ev.target.value)}
+        />
+      </label>
+      <label>
+        Minutes
+        <input
+          name="minutes"
+          inputMode="numeric"
+          placeholder="0"
+          maxLength={2}
+          value={minutes}
+          onFocus={(ev) => ev.target.select()}
+          onChange={(ev) => change('minutes', ev.target.value)}
+        />
+      </label>
+    </div>
+  );
+}
+
 function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor, { kind: 'add' }>) {
   const projects = ordered(ui.state.projects);
   const [project, select] = useState(projectId ?? projects[0]?.id);
   const [hours, setHours] = useState('');
+  const [minutes, setMinutes] = useState('');
+  const [billable, setBillable] = useState<string | null>(null);
   const [openedAt] = useState(ui.now);
   const [day, setDay] = useState(date);
   const [startTime, setStart] = useState<string | null>(null);
@@ -371,7 +423,7 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
   const prior = older?.week === week && older.revision === revision ? older : undefined;
   const entries = past ? [...ui.state.entries, ...(prior?.entries ?? [])] : ui.state.entries;
   const parts = /^(\d+):([0-5]\d)$/.exec(hours.trim());
-  const amount = durationMs({ hours: parts?.[1] ?? hours, minutes: parts?.[2] ?? '' });
+  const amount = durationMs({ hours: parts?.[1] ?? hours, minutes: parts?.[2] ?? minutes });
   const start = startTime ? readLocal(local(day).slice(0, 10) + 'T' + startTime) : undefined;
   const range =
     amount && start !== undefined
@@ -382,35 +434,51 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
   const dayText = day === dayStart(openedAt) ? 'Today' : dateLabel(day, true);
   const issue = !projects.some((p) => p.id === project)
     ? 'Choose an active project.'
-    : past && !prior?.entries
-      ? prior
-        ? 'Could not load that week. Choose another day or reopen Add time.'
-        : 'Checking this week…'
-      : !amount
-        ? 'Enter hours like 1.5 or 1:30.'
-        : start !== undefined && !Number.isFinite(start)
-          ? 'Choose a valid start time.'
-          : !range
-            ? 'No free time fits. Try fewer hours or change the day.'
-            : range.end > Date.now()
-              ? 'This would end in the future. Choose an earlier start or change the day.'
-              : entries.some(
-                    (e) =>
-                      e.projectId === project && e.start < range.end && (e.end ?? Infinity) > range.start,
-                  )
-                ? 'This overlaps another entry for the same project.'
-                : '';
+    : parts && Number(minutes)
+      ? 'Use hours and minutes or a single duration like 1:30.'
+      : past && !prior?.entries
+        ? prior
+          ? 'Could not load that week. Choose another day or reopen Add time.'
+          : 'Checking this week…'
+        : !amount
+          ? 'Enter hours like 1.5 or 1:30, or fill in minutes.'
+          : start !== undefined && !Number.isFinite(start)
+            ? 'Choose a valid start time.'
+            : !range
+              ? 'No free time fits. Try fewer hours or change the day.'
+              : range.end > Date.now()
+                ? 'This would end in the future. Choose an earlier start or change the day.'
+                : entries.some(
+                      (e) =>
+                        e.projectId === project && e.start < range.end && (e.end ?? Infinity) > range.start,
+                    )
+                  ? 'This overlaps another entry for the same project.'
+                  : '';
   function submit(event: FormEvent) {
     event.preventDefault();
     setSubmitted(true);
-    if (!issue && range) ui.act({ kind: 'save', projectId: project, ...range, note: note ?? '' });
+    if (!issue && range && !invalidMinutes(billable))
+      ui.act({
+        kind: 'save',
+        projectId: project,
+        ...range,
+        note: note ?? '',
+        ...(billable !== null && { billableMinutes: Number(billable) }),
+      });
   }
   return (
     <Dialog title="Add time" close={close}>
-      <form onSubmit={submit}>
+      <form className="time-editor" onSubmit={submit}>
         <label>
           Project
-          <select name="project" value={project} onChange={(e) => select(Number(e.target.value))}>
+          <select
+            name="project"
+            value={project}
+            onChange={(e) => {
+              select(Number(e.target.value));
+              setBillable(null);
+            }}
+          >
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -418,18 +486,16 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
             ))}
           </select>
         </label>
-        <label>
-          Hours
-          <input
-            name="hours"
-            data-initial
-            inputMode="decimal"
-            placeholder="e.g. 1.5"
-            maxLength={8}
-            value={hours}
-            onChange={(e) => setHours(e.target.value)}
-          />
-        </label>
+        <DurationInputs
+          hours={hours}
+          minutes={minutes}
+          change={(field, value) => {
+            if (field === 'hours') {
+              setHours(value);
+              if (/[.,:]/.test(value)) setMinutes('');
+            } else setMinutes(value);
+          }}
+        />
         <div className="time-summary" aria-live="polite">
           <b>{dayText}</b>
           {range && !issue
@@ -491,6 +557,14 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
             <input type="time" name="start" value={startTime} onChange={(e) => setStart(e.target.value)} />
           </label>
         )}
+        <BillableField
+          ui={ui}
+          day={day}
+          project={project}
+          draft={billable}
+          setDraft={setBillable}
+          range={issue ? undefined : range}
+        />
         {note !== null && (
           <label>
             Note (optional)
@@ -504,7 +578,7 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
             />
           </label>
         )}
-        <div aria-live="polite" className="error" hidden={!issue || !(submitted || hours)}>
+        <div aria-live="polite" className="error" hidden={!issue || !(submitted || hours || minutes)}>
           {issue}
         </div>
         <ErrorLine error={error} />
@@ -512,7 +586,7 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
           <button type="button" className="ghost" onClick={close}>
             Cancel
           </button>
-          <button type="submit" className="primary">
+          <button type="submit" className="primary" disabled={invalidMinutes(billable)}>
             Add time
           </button>
         </div>
@@ -595,7 +669,7 @@ function SessionEditor({
   const [project, setProject] = useState(e.projectId);
   const [billable, setBillable] = useState<string | null>(e.billableMinutes?.toString() ?? null);
   const [explicit, setExplicit] = useState<TimeRange | null>();
-  const invalidBillable = billable !== null && (!/^\d+$/.test(billable) || Number(billable) > 60_000_000);
+  const invalidBillable = invalidMinutes(billable);
   const [exact, setExact] = useState(live);
   const [fixed, setFixed] = useState<TimeRange | undefined>(() =>
     e.end !== null ? { start: e.start, end: e.end } : undefined,
@@ -755,6 +829,7 @@ function SessionEditor({
   return (
     <Dialog title="Edit time entry" close={close}>
       <form
+        className="time-editor"
         ref={formRef}
         onSubmit={(ev) => {
           ev.preventDefault();
@@ -821,34 +896,12 @@ function SessionEditor({
           </>
         ) : (
           <div className="duration-editor">
-            <div className="duration-inputs">
-              <label>
-                Hours
-                <input
-                  data-initial
-                  ref={hoursInput}
-                  name="hours"
-                  inputMode="decimal"
-                  placeholder="0"
-                  maxLength={8}
-                  value={fields.hours}
-                  onFocus={(ev) => ev.target.select()}
-                  onChange={(ev) => change('hours', ev.target.value)}
-                />
-              </label>
-              <label>
-                Minutes
-                <input
-                  name="minutes"
-                  inputMode="numeric"
-                  placeholder="0"
-                  maxLength={2}
-                  value={fields.minutes}
-                  onFocus={(ev) => ev.target.select()}
-                  onChange={(ev) => change('minutes', ev.target.value)}
-                />
-              </label>
-            </div>
+            <DurationInputs
+              input={hoursInput}
+              hours={fields.hours}
+              minutes={fields.minutes}
+              change={change}
+            />
             <div className="spread time-preview">
               <small aria-live="polite">
                 {preview}
@@ -894,6 +947,7 @@ function SessionEditor({
         {!live && (
           <BillableField
             ui={ui}
+            day={e.start}
             project={project}
             draft={billable}
             setDraft={setBillable}
@@ -969,7 +1023,7 @@ function SessionEditor({
 }
 export function EditorDialog(props: Props & { editor: Editor }) {
   const { editor, close, ui, error } = props;
-  if (editor.kind === 'project') return <ProjectEditor {...props} project={editor.project} />;
+  if (editor.kind === 'project') return <ProjectEditor {...props} {...editor} />;
   if (editor.kind === 'add') return <AddEntry {...props} {...editor} />;
   if (editor.kind === 'session') return <SessionEditor {...props} {...editor} />;
   const stop = editor.kind === 'stopAll';

@@ -1,11 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import { ChartColumn, ChevronLeft, ChevronRight, Download } from 'lucide-react';
 import { monthStart, dateKey, price, type Money } from '../billing';
 import { type BillingReport, type ProjectSummary } from '../billing-report';
 import type { Charge } from '../ledger';
 import { dayStart, summary } from '../model';
 import { api, clock, dateLabel, duration, span, style, Tile, type UI } from './shared';
-import { MeterBar, money, moneyList, useReport } from './Billing';
+import { usage, budgetTime } from '../budget';
+import { minute } from '../duration';
+import { MeterBar, money, moneyList, useReport, periodName } from './Billing';
 
 function monthName(t: number, short = false) {
   return new Date(t).toLocaleDateString(
@@ -65,7 +67,7 @@ function Trend({ ui, trend }: { ui: UI; trend: BillingReport['trend'] }) {
   const currencies = [...new Set(trend.flatMap((m) => Object.keys(m.earnings)))].sort();
   if (!currencies.length) return null;
   return (
-    <section aria-label="Earnings trend" className="earnings-trend">
+    <section aria-label="Earnings trend" className="earnings-trend" tabIndex={-1}>
       <div className="spread">
         <h2>Monthly earnings</h2>
         <small>Estimated from completed work</small>
@@ -81,12 +83,12 @@ function Trend({ ui, trend }: { ui: UI; trend: BillingReport['trend'] }) {
                 <button
                   key={month}
                   title={monthName(month) + ' · ' + label}
-                  aria-label={monthName(month) + ' · ' + label}
+                  aria-description={monthName(month)}
                   aria-pressed={month === monthStart(ui.date)}
                   disabled={month < 0}
                   onClick={() => ui.setDate(month === monthStart(ui.now) ? dayStart(ui.now) : month)}
                 >
-                  <span className="trend-value">{label}</span>
+                  <span className="trend-value">{label} </span>
                   <span className="bar-track">
                     <span style={{ blockSize: (100 * amount) / max + '%' }} />
                   </span>
@@ -175,99 +177,112 @@ function ProjectLine({
   decide: Decide;
 }) {
   const p = ui.state.projects.find((p) => p.id === item.projectId)!;
-  const hidden = ui.state.billing?.hideAmounts;
+  const hidden = !!ui.state.billing?.hideAmounts;
   const rates = item.rates.map((r) =>
     r.rate === null ? 'Rate not set' : money(r.rate, r.currency, true) + '/hr',
   );
   const pending = item.overages.filter((r) => r.status === 'pending').length;
+  const status = item.rates.length
+    ? hidden
+      ? 'Billable'
+      : rates.join(' · ')
+    : item.running
+      ? 'Running'
+      : item.continued
+        ? 'Billed on start date'
+        : 'Nonbillable';
   return (
-    <section className="project billing-project" style={style(p.color)} aria-label={p.name}>
-      <div className="billing-line">
-        <Tile p={p} />
-        <div className="stack">
-          <strong>{p.name}</strong>
-          <small>
-            {item.rates.length
-              ? hidden
-                ? 'Billable'
-                : rates.join(' · ')
-              : item.running
-                ? 'Running'
-                : item.continued
-                  ? 'Billed on start date'
-                  : 'Nonbillable'}
-            {!item.meter && ' · No active budget'}
-            {ui.period !== 'month' && ' · ' + item.count + (item.count === 1 ? ' entry' : ' entries')}
-            {p.archived && ' · Archived'}
-          </small>
-        </div>
-        <div className="stack">
-          <small>Tracked</small>
-          <span>
-            {ui.period === 'month'
-              ? span(item.tracked + extra)
-              : duration(item.tracked + extra, ui.state.settings.seconds)}
+    <details
+      className={'project billing-project' + (item.overages.length ? ' review' : '')}
+      style={style(p.color)}
+    >
+      <summary className="billing-line" id={'overages-' + p.id} data-pending={pending > 0 || undefined}>
+        <span className="project-title">
+          <Tile p={p} />
+          <span className="stack">
+            <strong>{p.name}</strong>
+            <small>
+              {status}
+              {p.archived && ' · Archived'}
+            </small>
           </span>
-        </div>
-        <div className="stack">
+        </span>
+        <span className="balance">
+          {item.meter ? <MeterBar meter={item.meter} name={p.name} now={ui.now} /> : <small>No budget</small>}
+        </span>
+        <span className="amount-cell">
+          <small>Tracked</small>
+          {ui.period === 'month'
+            ? span(item.tracked + extra)
+            : duration(item.tracked + extra, ui.state.settings.seconds)}
+        </span>
+        <span className="amount-cell">
           <small>Billable</small>
-          <span>{span(item.billable)}</span>
-        </div>
+          {span(item.billable)}
+        </span>
         {!hidden && (
-          <div className="stack">
+          <span className="amount-cell estimate">
             <small>Estimated</small>
-            <strong>
-              <Amounts totals={item.earnings} />
-            </strong>
-          </div>
+            <Amounts totals={item.earnings} />
+          </span>
+        )}
+        <span className="line-state">
+          {pending ? (
+            <span className="needs-review">{pending} pending</span>
+          ) : item.capped > 0 ? (
+            <small>Capped</small>
+          ) : item.overages.length > 0 ? (
+            <small>Overages · {item.overages.length}</small>
+          ) : null}
+          <ChevronRight aria-hidden />
+        </span>
+      </summary>
+      <div className="project-breakdown">
+        <div className="spread">
+          <small>
+            {item.count} {item.count === 1 ? 'entry' : 'entries'} · {span(item.eligible)} eligible
+            {item.pending > 0 && ' · ' + span(item.pending) + ' pending review'}
+            {item.capped > 0 && ' · ' + span(item.capped) + ' beyond cap'}
+            {item.excluded > 0 && ' · ' + span(item.excluded) + ' excluded'}
+          </small>
+          {item.meter && (
+            <small>
+              {periodName(item.meter)} · {item.meter.budget.basis} · {budgetTime(item.meter.used)} of{' '}
+              {budgetTime(item.meter.budget.minutes * minute)} · {usage(item.meter, ui.now).percent}%
+            </small>
+          )}
+        </div>
+        {item.overages.map((row, i) => (
+          <Review ui={ui} key={row.reviewKey ?? i} row={row} decide={decide} />
+        ))}
+        {ui.period !== 'day' && (
+          <details className="day-totals">
+            <summary>Daily breakdown</summary>
+            {item.days.map((d) => (
+              <div key={d.day} className="spread">
+                <button
+                  className="tlink"
+                  onClick={() => {
+                    ui.setDate(d.day);
+                    ui.setPeriod('day');
+                  }}
+                >
+                  {dateLabel(d.day, true)}
+                </button>
+                <small>
+                  {span(d.tracked + (d.day === dayStart(ui.now) ? extra : 0))} tracked · {span(d.billable)}{' '}
+                  billable
+                </small>
+              </div>
+            ))}
+          </details>
         )}
       </div>
-      {(item.eligible !== item.billable || item.capped > 0) && (
-        <p>
-          {span(item.eligible)} eligible
-          {item.pending > 0 && ' · ' + span(item.pending) + ' pending review'}
-          {item.capped > 0 && ' · ' + span(item.capped) + ' beyond cap'}
-          {item.excluded > 0 && ' · ' + span(item.excluded) + ' excluded'}
-        </p>
-      )}
-      {item.meter && <MeterBar meter={item.meter} name={p.name} now={ui.now} />}
-      {item.overages.length > 0 && (
-        <details className="review" open={pending > 0}>
-          <summary id={'overages-' + p.id}>
-            {pending ? 'Review overages · ' + pending + ' pending' : 'Overages · ' + item.overages.length}
-          </summary>
-          {item.overages.map((row, i) => (
-            <Review ui={ui} key={row.reviewKey ?? i} row={row} decide={decide} />
-          ))}
-        </details>
-      )}
-      {ui.period !== 'day' && (
-        <details className="day-totals">
-          <summary>Daily breakdown</summary>
-          {item.days.map((d) => (
-            <div key={d.day} className="spread">
-              <button
-                className="tlink"
-                onClick={() => {
-                  ui.setDate(d.day);
-                  ui.setPeriod('day');
-                }}
-              >
-                {dateLabel(d.day, true)}
-              </button>
-              <small>
-                {span(d.tracked + (d.day === dayStart(ui.now) ? extra : 0))} tracked · {span(d.billable)}{' '}
-                billable
-              </small>
-            </div>
-          ))}
-        </details>
-      )}
-    </section>
+    </details>
   );
 }
 
-function Export({ ui }: { ui: UI }) {
+export function ReportExport({ ui }: { ui: UI }) {
   const [status, setStatus] = useState('');
   const busy = status === 'Saving…';
   const hidden = !!ui.state.billing?.hideAmounts;
@@ -304,8 +319,11 @@ export function BillingReportView({ ui }: { ui: UI }) {
   };
   useLayoutEffect(() => {
     if (!review || !report || ui.state.revision < review.revision) return;
-    if (ui.state.revision === review.revision && document.activeElement === document.body)
-      document.getElementById('overages-' + review.projectId)?.focus();
+    if (ui.state.revision === review.revision && document.activeElement === document.body) {
+      const row = document.getElementById('overages-' + review.projectId);
+      if (row?.dataset.pending) row.closest('details')!.open = true;
+      row?.focus();
+    }
     setReview(undefined);
   }, [review, report, ui.state.revision]);
   if (failed)
@@ -331,29 +349,46 @@ export function BillingReportView({ ui }: { ui: UI }) {
   const financial = ui.state.billing?.policies.some((x) => x.terms.billable);
   const monthly = ui.period === 'month';
   const running = t.running + extra.total;
+  const showMoney = !hidden && financial;
+  const hasReviews = t.flagged > 0 || t.pending > 0;
+  const formatTime = (ms: number) => (monthly ? span(ms) : duration(ms, ui.state.settings.seconds));
+  const tracked = t.tracked + extra.total;
+  const wallTime = elapsed + extra.elapsed;
+  const reviewNext = () => {
+    const next = container.current?.querySelector<HTMLElement>('summary[data-pending]');
+    if (next) {
+      next.closest('details')!.open = true;
+      next.focus({ preventScroll: true });
+      next.scrollIntoView({ block: 'center' });
+    }
+  };
   return (
-    <div className="billing-report" ref={container}>
-      <div className={(monthly ? 'reporthead ' : '') + 'billing-totals'}>
-        {monthly && (
-          <div>
-            <small>Tracked hours</small>
-            <strong>{span(t.tracked + extra.total)}</strong>
+    <div className={'billing-report' + (hidden ? ' hours-only' : '')} ref={container}>
+      <div className="reporthead billing-totals">
+        {(!monthly || !showMoney) && (
+          <div className="stat">
+            <small>Elapsed</small>
+            <strong>{formatTime(wallTime)}</strong>
           </div>
         )}
-        <div>
+        <div className="stat">
+          <small>Tracked hours</small>
+          <strong>{formatTime(tracked)}</strong>
+        </div>
+        <div className="stat">
           <small>Billable hours</small>
           <strong>{span(t.billable)}</strong>
         </div>
-        {!hidden && financial && (
-          <div>
+        {showMoney && (
+          <div className="stat earnings">
             <small>Estimated earnings</small>
             <strong>
               <Amounts totals={t.earnings} />
             </strong>
           </div>
         )}
-        {!hidden && financial && projection && (
-          <div>
+        {showMoney && projection && (
+          <div className="stat projection">
             <small>Projected month-end</small>
             <strong>
               {Object.keys(projection).length ? <Amounts totals={projection} /> : 'Unavailable'}
@@ -361,51 +396,92 @@ export function BillingReportView({ ui }: { ui: UI }) {
           </div>
         )}
       </div>
-      <div className="billing-notes">
-        {monthly && (
-          <p>{span(elapsed + extra.elapsed)} elapsed · Overlapping time counts once in elapsed time.</p>
-        )}
+      {hasReviews && (
+        <div className="spread review-callout">
+          <div className="stack">
+            {t.pending > 0 && (
+              <p className="review-note">
+                <strong>{span(t.pending)} pending review</strong>
+                {!hidden && Object.keys(t.held).length > 0 && ' · ' + moneyList(t.held)} · Excluded from
+                estimates
+              </p>
+            )}
+            {t.flagged > 0 && (
+              <p className="review-note">{span(t.flagged)} tracked over budget · Charges unchanged</p>
+            )}
+          </div>
+          <button className="outline" onClick={reviewNext}>
+            Review overages <ChevronRight />
+          </button>
+        </div>
+      )}
+      <div className="report-flags">
         {running > 0 && <p>{span(running)} still running. Billable hours update when timers stop.</p>}
-        {financial && !hidden && (
-          <p>
-            Estimates include eligible completed work.
-            {projection &&
-              Object.keys(projection).length > 0 &&
-              ' The projection uses average daily billable hours through today, scheduled rates and budget limits.'}
-            {projection &&
-              !Object.keys(projection).length &&
-              ' Add a rate and finish a billable entry to see a projection.'}
-          </p>
-        )}
         {hidden && <p>Financial amounts are hidden. The CSV includes hours only.</p>}
-        {!financial && (
-          <p>To estimate earnings, open a project and enable billing under Billing &amp; budgets.</p>
-        )}
+        {!financial && <p>To estimate earnings, turn on Billing in a project and set an hourly rate.</p>}
         {!hidden && t.unpriced > 0 && <p>{span(t.unpriced)} has no rate and is excluded from earnings.</p>}
         {!hidden && report.missingFutureRate && (
-          <p>Some upcoming work has no scheduled rate and is excluded from the projection.</p>
+          <p>Some upcoming work has no rate and is excluded from the projection.</p>
         )}
-        {(t.eligible !== t.billable || t.capped > 0) && (
+        {(t.capped > 0 || t.excluded > 0) && (
           <p>
             <strong>{span(t.eligible)} eligible</strong>
             {t.capped > 0 && ' · ' + span(t.capped) + ' beyond cap'}
             {t.excluded > 0 && ' · ' + span(t.excluded) + ' excluded'}
           </p>
         )}
-        {t.pending > 0 && (
-          <p className="review-note">
-            {span(t.pending)} pending review
-            {!hidden && Object.keys(t.held).length > 0 && ' · ' + moneyList(t.held)} · Excluded from estimates
-          </p>
-        )}
-        {t.flagged > 0 && (
-          <p className="review-note">{span(t.flagged)} tracked over budget · Charges unchanged</p>
-        )}
       </div>
-      <div className="spread report-actions">
-        <h2>Projects</h2>
-        <Export ui={ui} />
+      <div className="report-actions">
+        <div className="row">
+          <h2>Projects</h2>
+          {!hidden && trend.some((t) => Object.keys(t.earnings).length > 0) && (
+            <button
+              className="tlink"
+              onClick={() => {
+                const chart = container.current?.querySelector<HTMLElement>('.earnings-trend');
+                chart?.focus({ preventScroll: true });
+                chart?.scrollIntoView({ block: 'start' });
+              }}
+            >
+              <ChartColumn />
+              6-month trend
+            </button>
+          )}
+        </div>
+        <details className="billing-notes">
+          <summary>How totals are calculated</summary>
+          <div className="stack">
+            <p>
+              {formatTime(wallTime)} elapsed. Overlapping time counts once in elapsed time.
+              {tracked > wallTime &&
+                ' Overlapping timers add ' + formatTime(tracked - wallTime) + ' to tracked hours.'}
+            </p>
+            <p>
+              Billable hours reflect rounding, manual overrides and caps. {span(t.eligible)} is eligible after
+              reviews and exclusions.
+            </p>
+            {showMoney && (
+              <p>
+                Estimates include eligible completed work with a rate.
+                {projection &&
+                  (Object.keys(projection).length > 0
+                    ? ' The projection uses average daily billable hours through today, scheduled rates and budget limits.'
+                    : ' Add a rate and finish a billable entry to see a projection.')}
+              </p>
+            )}
+          </div>
+        </details>
       </div>
+      {!!projects.length && (
+        <div className="billing-line groupname" aria-hidden>
+          <span>Project</span>
+          <span>Hour budget</span>
+          <span>Tracked</span>
+          <span>Billable</span>
+          {!hidden && <span>Estimated</span>}
+          <span>Details</span>
+        </div>
+      )}
       {projects.map((item) => (
         <ProjectLine
           key={item.projectId}

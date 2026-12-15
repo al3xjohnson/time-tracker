@@ -129,6 +129,14 @@ try {
   await p.setViewportSize({ width: 1040, height: 840 });
   await p.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await go('Settings');
+  await go('Billing');
+  await p.getByRole('heading', { name: 'Billing', exact: true }).evaluate((el) => {
+    if (
+      document.activeElement !== el ||
+      el.getBoundingClientRect().top < el.closest('main').getBoundingClientRect().top
+    )
+      throw Error('The settings link should reveal and focus Billing');
+  });
   await go('Edit default rounding');
   await dialog.getByLabel('Effective from').fill(effective);
   const rounding = dialog.getByRole('combobox', { name: 'Rounding', exact: true });
@@ -148,14 +156,19 @@ try {
   await go('Timers');
   await go('Create your first project');
   await dialog.getByLabel('Project name').fill('Design studio');
-  await dialog.getByText('Billing & budgets', { exact: true }).click();
+  await go('Billing');
   await dialog.getByLabel('Effective from').fill(effective);
   await dialog.getByLabel('Billable project').check();
   await dialog.getByLabel('Hourly rate').fill('100');
+  await go('Budget');
   await dialog.getByLabel('Hour budget').check();
   await dialog.getByLabel('Budget hours').fill('20');
   await dialog.getByLabel('Alert thresholds (%)').fill('80,80');
   assert.ok(await dialog.getByRole('button', { name: 'Create project' }).isDisabled());
+  await go('Billing');
+  assert.equal(await dialog.getByLabel('Hourly rate').inputValue(), '100');
+  assert.ok(await dialog.getByRole('button', { name: 'Create project' }).isDisabled());
+  await go('Budget');
   await dialog.getByLabel('Alert thresholds (%)').fill('80, 90, 100');
   await dialog.getByLabel('When over budget').selectOption('cap');
   await dialog.getByLabel('Count toward limit').selectOption('tracked');
@@ -183,24 +196,26 @@ try {
   await go('Reports');
   await go('Month');
   if (offset) await p.getByTitle('Previous month').click();
+  await go('Review overages');
   await p.locator('.review-line').waitFor();
   assert.match(await p.locator('.billing-totals').innerText(), /19h 18m/);
   assert.match(await p.locator('.billing-totals').innerText(), /20h 30m/);
   assert.match(await p.locator('.billing-totals').innerText(), /2,?000\.00/);
   assert.match(await p.locator('.review-note').innerText(), /50\.00/);
-  assert.match(await p.locator('.meter strong').innerText(), /30 min over · 102\.5%/);
+  assert.match(await p.locator('.meter strong').innerText(), /30 min over/);
+  assert.match(await p.locator('.project-breakdown').innerText(), /102\.5%/);
   await snap('monthly-review');
   await audit('Monthly report and pending charge');
   await go('Bill excess');
   await p.getByText('Overages · 1', { exact: true }).waitFor();
-  assert.ok(await p.locator('.review summary').evaluate((s) => s === document.activeElement));
+  assert.ok(await p.locator('.review > summary').evaluate((s) => s === document.activeElement));
   assert.deepEqual((await report()).totals.earnings, { USD: 205000 });
-  await p.locator('.review summary').click();
+  await p.locator('.review > summary').click();
   await go('Reopen review');
   await go('Exclude');
   await p.getByText('Overages · 1', { exact: true }).waitFor();
   assert.equal((await report()).totals.excluded, 30 * minute);
-  await p.locator('.review summary').click();
+  await p.locator('.review > summary').click();
   await go('Reopen review');
   await p.locator('.review-line').waitFor();
   const exportCsv = async (hidden) => {
@@ -237,13 +252,24 @@ try {
   await p.getByRole('switch', { name: 'Hide financial amounts', checked: true }).waitFor();
   await go('Reports');
   if (offset) await p.getByTitle('Previous month').click();
+  await go('Review overages');
   await p.locator('.review-line').waitFor();
+  assert.equal(await p.locator('.earnings-trend').count(), 0);
   assert.doesNotMatch(await p.locator('main').innerHTML(), /\$|USD|2,000|50\.00/);
   await exportCsv(true);
+  await go('Time entries');
+  await p.getByLabel('Choose day').fill(weekDay);
+  await p.locator('.entry-charge .held').first().waitFor();
+  assert.equal(await p.locator('.entry-value').count(), 0);
+  assert.doesNotMatch(await p.locator('main').innerHTML(), /\$|USD|2,000|50\.00/);
+  await go('Timeline');
+  await p.locator('.timeline-billing').waitFor();
+  assert.doesNotMatch(await p.locator('main').innerHTML(), /\$|USD|2,000|50\.00/);
+  await go('List');
   await go('Projects');
   assert.doesNotMatch(await p.locator('main').innerHTML(), /\$|USD/);
   await p.getByTitle('Edit Design studio', { exact: true }).first().click();
-  await dialog.getByText('Billing & budgets', { exact: true }).click();
+  await go('Billing');
   assert.equal(await dialog.getByLabel('Hourly rate', { exact: true }).count(), 0);
   assert.doesNotMatch(await dialog.innerHTML(), /\$|USD/);
   await go('Cancel');
@@ -253,16 +279,19 @@ try {
   await go('Time entries');
   await p.getByLabel('Choose day').fill(weekDay);
   const edit = p.getByTitle('Edit Design studio time entry', { exact: true }).first();
+  await p
+    .locator('.entry-value .held')
+    .filter({ hasText: /50\.00 USD pending/ })
+    .waitFor();
   await edit.click();
   await go('Override');
   await dialog.getByLabel('Billable minutes').fill('0');
   await snap('override');
   await go('Save');
   await close();
-  await p
-    .getByText(/0h 00m billable \(manual\)/)
-    .first()
-    .waitFor();
+  const manual = p.locator('.entry-charge').filter({ hasText: 'Manual' }).first();
+  await manual.waitFor();
+  assert.match(await manual.innerText(), /0h 00m\s*Manual/);
   assert.equal((await report()).totals.billable, 20 * 60 * minute);
   await edit.click();
   await go('Reset to automatic');
@@ -272,7 +301,7 @@ try {
   const editStudio = async () => {
     await go('Projects');
     await p.getByTitle('Edit Design studio', { exact: true }).first().click();
-    await dialog.getByText('Billing & budgets', { exact: true }).click();
+    await go('Billing');
   };
   const saveTerms = async () => {
     await go('Save');
@@ -295,6 +324,7 @@ try {
   await savedDates.selectOption(effective);
   assert.equal(await hourlyRate.inputValue(), '100');
   assert.equal(await dialog.getByLabel('Currency').inputValue(), 'USD');
+  await go('Budget');
   await dialog.getByLabel('When over budget').selectOption('cap');
   await saveTerms();
   const capped = (await report()).totals;
@@ -304,6 +334,7 @@ try {
   assert.deepEqual(capped.earnings, { USD: 200000 });
   await editStudio();
   await savedDates.selectOption(effective);
+  await go('Budget');
   await dialog.getByLabel('Count toward limit').selectOption('tracked');
   await dialog.getByLabel('Budget hours').fill('19');
   await dialog.getByLabel('Extra minutes').fill('15');
@@ -314,16 +345,19 @@ try {
   const tracked = (await report()).totals;
   assert.equal(tracked.flagged, 3 * minute);
   assert.deepEqual(tracked.earnings, { USD: 205000 });
+  await go('Review overages');
   await go('Mark reviewed');
   await p.getByText('Overages · 1', { exact: true }).waitFor();
   assert.equal((await report()).totals.flagged, 0);
   assert.deepEqual((await report()).totals.earnings, tracked.earnings);
+  await p.locator('.review > summary').click();
   await p.locator('.day-totals summary').click();
   await p.locator('.day-totals button').click();
   await p.getByRole('button', { name: 'Day', exact: true, pressed: true }).waitFor();
   await p.locator('.billing-totals').waitFor();
   await editStudio();
   await savedDates.selectOption(effective);
+  await go('Budget');
   await dialog.getByLabel('Count toward limit').selectOption('billable');
   await dialog.getByLabel('Budget hours').fill('20');
   await dialog.getByLabel('Extra minutes').fill('0');
@@ -420,15 +454,28 @@ try {
   await go('Projects');
   await p.getByText(/125\.00 USD/).waitFor();
   await snap('projects');
+  for (const section of ['Billing', 'Budget']) {
+    const shortcut = p.getByTitle('Edit ' + section.toLowerCase() + ' for Studio support');
+    await shortcut.press('Enter');
+    const selected = dialog.getByRole('button', { name: section, exact: true, pressed: true });
+    assert.ok(await selected.evaluate((el) => document.activeElement === el));
+    if (section === 'Billing') assert.equal(await hourlyRate.inputValue(), '125');
+    else assert.equal(await dialog.getByLabel('Extra minutes').inputValue(), '45');
+    await go('Cancel');
+    await close();
+    assert.ok(await shortcut.evaluate((el) => document.activeElement === el));
+  }
   await go('Reports');
   if (offset) await p.getByTitle('Previous month').click();
-  await p.locator('.review-line').first().waitFor();
+  await go('Review overages');
+  await p.locator('.review-line:visible').first().waitFor();
   await snap('monthly');
   await p.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await p.setViewportSize({ width: 640, height: 770 });
   await snap('monthly-dark');
   await audit('Dark and narrow monthly report');
-  await p.locator('main').evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await go('6-month trend');
+  assert.ok(await p.locator('.earnings-trend').evaluate((el) => document.activeElement === el));
   await snap('trend-dark');
   await p.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await p.setViewportSize({ width: 1040, height: 840 });
@@ -438,6 +485,36 @@ try {
   await p.locator('.billing-totals').waitFor();
   await go('Day');
   await p.locator('.billing-totals').waitFor();
+  await go('Time entries');
+  await chooseDay.fill(weekDay);
+  await go('Add time');
+  await dialog.locator('select[name=project]').selectOption('2');
+  await dialog.getByLabel('Minutes', { exact: true }).fill('6');
+  await dialog.getByText(/See Reports for the daily total/).waitFor();
+  await go('Override');
+  const manualMinutes = dialog.getByLabel('Billable minutes');
+  assert.equal(await manualMinutes.inputValue(), '6');
+  await manualMinutes.fill('0');
+  await dialog.getByRole('button', { name: 'Add time', exact: true }).click();
+  await close();
+  await manual.waitFor();
+  const savedEntries = await p.evaluate(async (day) => {
+    const { entries, revision } = await window.clockstitch.get();
+    return [...entries, ...(await window.clockstitch.history(day, revision))];
+  }, base);
+  assert.ok(
+    savedEntries.some((e) => e.projectId === 2 && e.end - e.start === 6 * minute && e.billableMinutes === 0),
+  );
+  await p.setViewportSize({ width: 404, height: 610 });
+  await snap('entries-compact');
+  const listItem = p.locator('.ledger-row.entry').first();
+  assert.ok(
+    await listItem.evaluate(
+      (el) =>
+        el.querySelector('.name').getBoundingClientRect().top <
+        el.querySelector('.range').getBoundingClientRect().top,
+    ),
+  );
   await saveWindowCoverage(app);
   assert.deepEqual(errors, []);
   console.log(

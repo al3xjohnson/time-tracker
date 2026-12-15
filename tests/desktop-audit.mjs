@@ -115,9 +115,11 @@ try {
   for (const icon of await p.locator('.iconpicker button').all()) await icon.click();
   await audit('New project');
   await checkProjectColors(p);
-  await p.getByText('Billing & budgets', { exact: true }).click();
+  await go('Billing');
   await p.getByLabel('Billable project').check();
   await p.getByRole('combobox', { name: 'Rounding' }).selectOption('up');
+  await audit('Project billing');
+  await go('Budget');
   await p.getByLabel('Hour budget').check();
   await p.getByLabel('Budget hours').fill('20');
   await audit('Project billing and budgets');

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { dateKey, defaultAt, rounded, termsAt } from '../billing';
 import {
@@ -13,7 +13,7 @@ import {
 } from '../billing-model';
 import { durationMs, minute, splitDuration, type DurationFields } from '../duration';
 import type { Project } from '../model';
-import type { UI } from './shared';
+import type { ProjectSection, UI } from './shared';
 import { Dialog } from './Dialogs';
 
 const presets = [1, 5, 6, 10, 15, 30, 60];
@@ -210,10 +210,12 @@ function RoundingFields({
         <small id={incrementError} className="error" role="alert">
           Use 1 to 1,440 whole minutes.
         </small>
+      ) : !active ? (
+        <small>Billable time follows tracked time.</small>
       ) : (
         <div className="billing-preview" aria-live="polite">
           <small>
-            {sample.join(' + ')} min · {sampleTotal} min tracked
+            Example · {sample.join(' + ')} min = {sampleTotal} min tracked
           </small>
           <div className="billing-pair">
             <div className={active === 'day' ? 'selected' : ''}>
@@ -223,13 +225,10 @@ function RoundingFields({
               Per entry <b>{entries.reduce((sum, n) => sum + n, 0)} min</b>
             </div>
           </div>
-          {active && <small>Rounded separately · {entries.join(' + ')} min</small>}
           <small>
-            {rule.mode === 'off'
-              ? 'Billable time follows tracked time.'
-              : rule.scope === 'entry'
-                ? 'Overnight entries bill once on the start date.'
-                : 'Daily rounding excludes manual billable overrides.'}
+            {rule.scope === 'entry'
+              ? 'Overnight entries bill once on the start date.'
+              : 'Daily rounding excludes manual billable overrides.'}
           </small>
         </div>
       )}
@@ -261,7 +260,7 @@ function DefaultRounding({ ui, close }: { ui: UI; close: () => void }) {
           }
         }}
       >
-        <p>Only billable projects using the default will change. Tracked time stays exact.</p>
+        <small>Applies to billable projects using the default. Tracked time stays exact.</small>
         <EffectiveDate
           date={date}
           history={data?.defaults ?? []}
@@ -508,41 +507,43 @@ function BudgetFields({
           )}
         </>
       )}
-      <div className="stack">
-        <label>
-          When over budget
-          <select
-            value={value.overage}
-            aria-describedby={overageHelp}
-            onChange={(e) => update({ overage: e.target.value as Budget['overage'] })}
-          >
-            <option value="warn">Warn only</option>
-            <option value="review">Flag for review</option>
-            {value.basis === 'billable' && <option value="cap">Cap billable hours</option>}
-          </select>
-        </label>
-        <small id={overageHelp} aria-live="polite">
-          {overageHint(value, billable)}
-        </small>
-      </div>
-      <div className="stack">
-        <label>
-          Alert thresholds (%)
-          <input
-            value={value.thresholds}
-            placeholder="80, 90, 100"
-            aria-invalid={invalidPoints}
-            aria-describedby={alertHint}
-            onChange={(e) => update({ thresholds: e.target.value })}
-          />
-        </label>
-        {invalidPoints ? (
-          <small id={alertHint} className="error" role="alert">
-            Use up to 10 different whole percentages from 1 to 100, separated by commas.
+      <div className="billing-pair overage-options">
+        <div className="stack">
+          <label>
+            When over budget
+            <select
+              value={value.overage}
+              aria-describedby={overageHelp}
+              onChange={(e) => update({ overage: e.target.value as Budget['overage'] })}
+            >
+              <option value="warn">Warn only</option>
+              <option value="review">Flag for review</option>
+              {value.basis === 'billable' && <option value="cap">Cap billable hours</option>}
+            </select>
+          </label>
+          <small id={overageHelp} aria-live="polite">
+            {overageHint(value, billable)}
           </small>
-        ) : (
-          <small id={alertHint}>Separate percentages with commas. Leave blank for overage alerts only.</small>
-        )}
+        </div>
+        <div className="stack">
+          <label>
+            Alert thresholds (%)
+            <input
+              value={value.thresholds}
+              placeholder="80, 90, 100"
+              aria-invalid={invalidPoints}
+              aria-describedby={alertHint}
+              onChange={(e) => update({ thresholds: e.target.value })}
+            />
+          </label>
+          {invalidPoints ? (
+            <small id={alertHint} className="error" role="alert">
+              Use up to 10 different whole percentages from 1 to 100, separated by commas.
+            </small>
+          ) : (
+            <small id={alertHint}>Separate with commas. Leave blank to alert only on overages.</small>
+          )}
+        </div>
       </div>
       <label className="check">
         <input
@@ -577,14 +578,19 @@ function projectValue(date: string, draft: ProjectDraft, saved: BillingTerms, hi
 export function BillingFields({
   ui,
   project,
+  initial,
+  children,
   onChange,
 }: {
   ui: UI;
+  initial: ProjectSection;
+  children: ReactNode;
   project?: Project;
   onChange: (change: BillingChange | null | undefined) => void;
 }) {
   const data = ui.state.billing;
   const hidden = data?.hideAmounts ?? false;
+  const [section, setSection] = useState(initial);
   const rateError = useId();
   const [date, setDate] = useState(() => dateKey(ui.now));
   const [draft, setDraft] = useState<ProjectDraft>();
@@ -612,96 +618,164 @@ export function BillingFields({
     });
   }
 
+  const errors = result.error?.issues ?? [];
+  const invalidBudget = errors.some((issue) => issue.path.includes('budget'));
+  const invalidBilling = errors.some(
+    (issue) => !issue.path.includes('budget') && !issue.path.includes('effective'),
+  );
+  const tabs = [
+    ['details', 'Details', false],
+    ['billing', 'Billing', invalidBilling],
+    ['budget', 'Budget', invalidBudget],
+  ] as const;
+
   return (
-    <details name="project-options" className="customize">
-      <summary>
-        Billing &amp; budgets{!result.success && <span className="error"> · Check fields</span>}
-      </summary>
-      <div className="billing-fields">
-        <EffectiveDate
-          date={date}
-          history={data?.policies.filter((row) => row.projectId === project?.id) ?? []}
-          onDate={(day) => edit(draft, day)}
-          reset={
-            draft || !validDate(date)
-              ? () => edit(undefined, validDate(date) ? date : dateKey(ui.now))
-              : undefined
-          }
-        />
-        <div className="billing-section">
-          <label className="check">
-            <input type="checkbox" checked={billable} onChange={(e) => toggleBilling(e.target.checked)} />
-            Billable project
-          </label>
-          {!billable && (
-            <small>Enable a rate and rounding for this project. Tracked time always stays exact.</small>
-          )}
-          {billable && (
-            <>
-              {hidden ? (
-                <small>Hourly rates are hidden. Show financial amounts in Settings to edit them.</small>
-              ) : (
+    <>
+      <div className="seg project-tabs" role="group" aria-label="Project settings">
+        {tabs.map(([key, title, invalid]) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={section === key}
+            className={section === key ? 'picked' : ''}
+            data-initial={(key === initial && key !== 'details') || undefined}
+            aria-label={title}
+            onClick={() => setSection(key)}
+          >
+            {title}
+            {invalid && (
+              <span className="invalid-tab" title="Check fields" aria-hidden="true">
+                !
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+      <div hidden={section !== 'details'} className="project-details">
+        {children}
+      </div>
+      {section !== 'details' && (
+        <div className="billing-fields" key={section}>
+          <EffectiveDate
+            date={date}
+            history={data?.policies.filter((row) => row.projectId === project?.id) ?? []}
+            onDate={(day) => edit(draft, day)}
+            reset={
+              draft || !validDate(date)
+                ? () => edit(undefined, validDate(date) ? date : dateKey(ui.now))
+                : undefined
+            }
+          />
+          {section === 'billing' ? (
+            <div className="billing-section">
+              <label className="check section-control">
+                <input
+                  className="toggle"
+                  role="switch"
+                  type="checkbox"
+                  checked={billable}
+                  onChange={(e) => toggleBilling(e.target.checked)}
+                />
+                Billable project
+              </label>
+              {!billable && (
+                <p className="setup-hint">
+                  Turn on billing to set an hourly rate and round billable time. Your recorded time stays
+                  exact.
+                </p>
+              )}
+              {billable && (
                 <>
-                  <div className="billing-pair">
-                    <label>
-                      Hourly rate
-                      <input
-                        inputMode="decimal"
-                        autoComplete="off"
-                        value={rate}
-                        placeholder="Optional"
-                        aria-invalid={invalidRate}
-                        aria-describedby={invalidRate ? rateError : undefined}
-                        onChange={(e) => edit({ ...fields, rate: e.target.value })}
-                      />
-                    </label>
-                    <label>
-                      Currency
-                      <select
-                        value={currency}
-                        onChange={(e) => edit({ ...fields, currency: e.target.value })}
-                      >
-                        {currencyOptions}
-                      </select>
-                    </label>
-                  </div>
-                  {invalidRate && (
-                    <small id={rateError} className="error" role="alert">
-                      Use 0 to 1,000,000 with up to four decimal places.
-                    </small>
+                  {hidden ? (
+                    <small>Hourly rates are hidden. Show financial amounts in Settings to edit them.</small>
+                  ) : (
+                    <>
+                      <div className="billing-pair">
+                        <label>
+                          Hourly rate
+                          <input
+                            inputMode="decimal"
+                            autoComplete="off"
+                            value={rate}
+                            placeholder="Optional"
+                            aria-invalid={invalidRate}
+                            aria-describedby={invalidRate ? rateError : undefined}
+                            onChange={(e) => edit({ ...fields, rate: e.target.value })}
+                          />
+                        </label>
+                        <label>
+                          Currency
+                          <select
+                            value={currency}
+                            onChange={(e) => edit({ ...fields, currency: e.target.value })}
+                          >
+                            {currencyOptions}
+                          </select>
+                        </label>
+                      </div>
+                      {invalidRate && (
+                        <small id={rateError} className="error" role="alert">
+                          Use 0 to 1,000,000 with up to four decimal places.
+                        </small>
+                      )}
+                    </>
                   )}
+                  <RoundingFields
+                    value={rule}
+                    change={(rule) => edit({ ...fields, rule })}
+                    fallback={fallback}
+                  />
                 </>
               )}
-              <RoundingFields value={rule} change={(rule) => edit({ ...fields, rule })} fallback={fallback} />
-            </>
+            </div>
+          ) : (
+            <div className="billing-section">
+              <label className="check section-control">
+                <input
+                  className="toggle"
+                  role="switch"
+                  type="checkbox"
+                  checked={enabled}
+                  onChange={(e) => edit({ ...fields, enabled: e.target.checked })}
+                />
+                Hour budget
+              </label>
+              {!enabled && (
+                <p className="setup-hint">
+                  Set an hour limit, choose when it resets and get alerts as you approach it.
+                </p>
+              )}
+              {!billable && enabled && budget.basis === 'tracked' && (
+                <small>
+                  Only tracked hours count until you turn on Billing. A hard cap requires billable hours.
+                </small>
+              )}
+              {!billable && enabled && budget.basis === 'billable' && (
+                <small role="status">
+                  With billing off, this budget uses tracked hours
+                  {budget.overage === 'cap' ? ' and flags extra time for review' : ''}.
+                </small>
+              )}
+              {enabled && (
+                <BudgetFields
+                  effective={date}
+                  value={availableBudget(fields)}
+                  billable={billable}
+                  change={(budget) => edit({ ...fields, budget })}
+                />
+              )}
+            </div>
           )}
         </div>
-        <div className="billing-section">
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(e) => edit({ ...fields, enabled: e.target.checked })}
-            />
-            Hour budget
-          </label>
-          {!enabled && <small>Set a time allowance and get a warning before you reach it.</small>}
-          {!billable && enabled && budget.basis === 'billable' && (
-            <small role="status">
-              With billing off, this budget uses tracked hours
-              {budget.overage === 'cap' ? ' and flags extra time for review' : ''}.
-            </small>
-          )}
-          {enabled && (
-            <BudgetFields
-              effective={date}
-              value={availableBudget(fields)}
-              billable={billable}
-              change={(budget) => edit({ ...fields, budget })}
-            />
-          )}
-        </div>
-      </div>
-    </details>
+      )}
+      {!result.success &&
+        ((section === 'details' && !validDate(date)) ||
+          (section !== 'billing' && invalidBilling) ||
+          (section !== 'budget' && invalidBudget)) && (
+          <small role="alert" className="error">
+            Check {invalidBudget && section !== 'budget' ? 'Budget' : 'Billing'} before saving.
+          </small>
+        )}
+    </>
   );
 }

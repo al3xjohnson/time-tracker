@@ -51,7 +51,7 @@ Open the [mini timer](screenshots/README.md#mini-tracker) from the Windows syste
 
 ### Add or correct time
 
-- **Missed a timer?** Choose [**Add time**](screenshots/add-time.png), select a project and enter a duration. Both `1.5` and `1:30` mean an hour and a half. Review the suggested time range before saving.
+- **Missed a timer?** Choose [**Add time**](screenshots/add-time.png), select a project and enter a duration. Enter hours and minutes separately, or type `1.5` or `1:30` in Hours for an hour and a half. Review the suggested time range before saving.
 - **Left a timer running?** Stop it, then select the entry in **Time entries → List** or the [Timeline](screenshots/day.png). Edit the duration or choose **Adjust times** to set the exact start and end.
 - **Just stopped a 15-minute timer and meant to record 30 minutes?** Enter 30 minutes. If extending the end would run into the future or another entry on the project, Clockstitch previews an earlier start. If neither range fits, you can use the longest available duration or adjust the times yourself. Nothing moves until you save.
 - **Deleted an entry by mistake?** For a finished entry on an active project, choose **Undo** at the top of **Time entries** before making another change or quitting.
@@ -64,9 +64,9 @@ Choose **Day**, **Week** or **Month**. Click the date range to [pick another wee
 
 ### Set a project rate or hour budget
 
-Open a project’s **Billing & budgets** to set an hourly rate, choose how to round billable hours, or get a warning as you approach your allowance. Each project can use different rules. Tracking stays exact, even when five minutes rounds up to half an hour or down to zero.
+In **Projects**, choose a project’s **Billing** cell to set an hourly rate and rounding rule. Select its **Hour budget** cell to set an allowance and alerts. Each project can use different rules. Tracking stays exact, even when five minutes rounds up to half an hour or down to zero.
 
-Use **Reports → Month** to compare estimated earnings, see a month-end projection and review extra hours. For screen sharing, turn on **Settings → Hide financial amounts**. The [billing guide](docs/guide.md#project-billing-and-hour-budgets) explains effective dates, caps, privacy and exports.
+Use **Reports → Month** to compare estimated earnings, see a month-end projection and review extra hours. For screen sharing, turn on **Settings → Billing → Hide financial amounts**. The [billing guide](docs/guide.md#project-billing-and-hour-budgets) explains effective dates, caps, privacy and exports.
 
 ## Keyboard shortcuts
 

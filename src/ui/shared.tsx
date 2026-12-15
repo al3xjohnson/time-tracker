@@ -70,8 +70,9 @@ export const pages = {
 } as const;
 export type Page = keyof typeof pages;
 export const destinations = ['history', 'projects', 'reports', 'settings'] as const;
+export type ProjectSection = 'details' | 'billing' | 'budget';
 export type Editor =
-  | { kind: 'project'; project?: Project }
+  | { kind: 'project'; project?: Project; section?: ProjectSection }
   | { kind: 'add'; projectId?: number; date: number }
   | { kind: 'session'; entry: Entry; externallyStopped?: boolean; date: number }
   | { kind: 'stopAll' }

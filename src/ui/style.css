@@ -704,13 +704,6 @@
     font-size: 13px;
     min-width: 0;
   }
-  /* Keep the time label above the totals, before edit and timer controls. */
-  .project-heading {
-    padding-inline-end: calc(91px + 2 * 32px + 3 * 15px);
-  }
-  .project-heading.archived {
-    padding-inline-end: calc(91px + 32px + 2 * 15px);
-  }
   .project-restore {
     width: 91px;
   }
@@ -2096,13 +2089,13 @@ select {
       padding: 1px 4px;
       min-width: 16px;
     }
-    .timerow {
+    .timerow:not(.timed) {
       gap: 18px;
     }
     .timerow .clock {
       font-size: 19px;
     }
-    .toc .total-label {
+    .toc:not(.timed) .total-label {
       margin-right: 29px;
     }
     .setting:has(.appearance) {
@@ -2410,13 +2403,6 @@ select {
     .reporthead strong {
       font-size: 21px;
     }
-    .project-heading,
-    .project-heading.archived {
-      padding-inline-end: 0;
-    }
-    .project-heading span {
-      display: none;
-    }
     .day .gantt {
       --label: 112px;
       --side: 82px;
@@ -2467,4 +2453,114 @@ select {
   justify-content: space-between;
   min-height: 38px;
   min-width: 0;
+}
+
+#root .td {
+  .main:has(.preferences) {
+    scroll-padding-top: 24px;
+  }
+  .preferences {
+    display: grid;
+    grid-template-columns: 173px minmax(0, 1fr);
+    gap: clamp(26px, 4cqw, 60px);
+    align-items: start;
+  }
+  .settings-navigation {
+    display: grid;
+    align-content: start;
+    gap: 5px;
+    position: sticky;
+    top: 22px;
+    padding-right: 12px;
+    border-right: 1px solid var(--line);
+    button {
+      justify-content: flex-start;
+      min-height: 38px;
+      font-size: 13px;
+      padding: 6px 10px;
+      gap: 10px;
+      font-weight: 680;
+      color: var(--dim);
+      &[aria-current] {
+        background: var(--tint);
+        color: var(--brand);
+        font-weight: 790;
+      }
+    }
+  }
+  .settings-groups {
+    display: grid;
+    min-width: 0;
+    gap: 32px;
+    section {
+      min-width: 0;
+    }
+    h2 {
+      margin: 3px 0 6px;
+      font-size: 18px;
+      &:focus {
+        outline: none;
+      }
+    }
+    .setting {
+      padding-block: 15px;
+      &:last-child {
+        border-bottom: none;
+      }
+    }
+    .setting p {
+      max-width: 54ch;
+      line-height: 1.5;
+    }
+    .settings-footer {
+      border-top: 1px solid var(--line);
+    }
+  }
+  @container stage (width < 890px) {
+    .main:has(.preferences) {
+      scroll-padding-top: 74px;
+    }
+    .preferences {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 18px;
+    }
+    .settings-navigation {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      top: 0;
+      background: var(--paper);
+      z-index: 1;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      padding: 8px 0;
+      overflow-x: auto;
+      margin-top: -12px;
+      button {
+        padding-inline: 10px;
+      }
+    }
+  }
+  @container stage (width < 495px) {
+    .settings-navigation {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .settings-navigation button {
+      justify-content: center;
+      min-height: 30px;
+    }
+    .main:has(.preferences) {
+      scroll-padding-top: 92px;
+    }
+  }
+  @container stage (width < 725px) {
+    .settings-navigation button {
+      font-size: 12px;
+      padding-inline: 9px;
+    }
+    .settings-navigation button svg {
+      display: none;
+    }
+  }
 }

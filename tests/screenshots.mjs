@@ -53,11 +53,11 @@ try {
     );
     console.log(id);
   };
-  const show = async (id) => {
+  const show = async (id, maxHeight = 1350) => {
     const target = await p
       .locator('main')
       .evaluate((el) => el.scrollHeight + window.innerHeight - el.clientHeight + 4);
-    if (target > 726) await size(1056, Math.min(target, 1350));
+    if (target > 726) await size(1056, Math.min(target, maxHeight));
     await take(id);
   };
   const go = (label) => click(p, label);
@@ -115,7 +115,23 @@ try {
   await close();
   await p.getByTitle('Edit Studio', { exact: true }).last().click();
   await take('edit-project');
+  await size(1056, 850);
+  const project = p.locator('dialog[open]');
+  await go('Billing');
+  await project.getByLabel('Billable project').check();
+  await project.getByLabel('Hourly rate').fill('100');
+  await project.getByRole('combobox', { name: 'Rounding', exact: true }).selectOption('up');
+  await project.getByRole('combobox', { name: 'Increment', exact: true }).selectOption('30');
+  await project.getByLabel('Round each').selectOption('entry');
+  await take('project-billing');
+  await go('Budget');
+  await project.getByLabel('Hour budget').check();
+  await project.getByLabel('Budget hours').fill('20');
+  await project.getByLabel('Budget period').selectOption('month');
+  await project.getByLabel('When over budget').selectOption('review');
+  await take('project-budget');
   await close();
+  await size();
   await go('Archived');
   await take('archived');
   await go('Reports');
@@ -129,9 +145,9 @@ try {
   await p.keyboard.press('Escape');
   await load();
   await go('Settings');
-  await show('settings');
+  await show('settings', 2100);
   await p.locator('.csv-help summary').click();
-  await show('csv');
+  await show('csv', 2100);
   await size();
   await go('Manage backups');
   await p.locator('.backup-entry').first().waitFor();

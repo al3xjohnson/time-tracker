@@ -1,7 +1,7 @@
 import { Pencil, ArrowUpRight, Maximize2, ChevronDown, Plus, Timer, PictureInPicture2 } from 'lucide-react';
 import { dayStart, ordered, summary } from '../model';
 import { Fragment } from 'react';
-import { MiniWarning, ProjectBudget } from './Billing';
+import { BudgetWarning, MiniWarning, ProjectBudget } from './Billing';
 import {
   type UI,
   api,
@@ -30,6 +30,10 @@ export function Timers({ ui }: { ui: UI }) {
   const start = dayStart(now),
     data = summary(state.entries, start, now, now),
     projects = ordered(state.projects);
+  // Keep columns stable between a timer action and the worker's next usage update.
+  const withBudgets =
+    !compact &&
+    (ui.budgets ? !!ui.budgets.meters.length : !!state.billing?.policies.some((row) => row.terms.budget));
   const rows = projects.map((p) => {
     const current = live(state, p),
       last = lastStop(state, p.id);
@@ -46,12 +50,16 @@ export function Timers({ ui }: { ui: UI }) {
     const total = data.totals.get(p.id) ?? 0;
     return (
       <Fragment key={p.id}>
-        <div className={'project ' + (compact ? 'fastrow' : 'timerow')} style={style(p.color)}>
+        <div
+          className={'project ' + (compact ? 'fastrow' : withBudgets ? 'timerow timed' : 'timerow')}
+          style={style(p.color)}
+        >
           <Name
             p={p}
             sub={compact ? undefined : sub}
             onClick={() => (compact ? api.show('edit:' + p.id) : open({ kind: 'project', project: p }))}
           />
+          {withBudgets && <ProjectBudget p={p} ui={ui} />}
           <div className="row">
             {compact && <MiniWarning ui={ui} p={p} />}
             {current && !compact && (
@@ -81,7 +89,7 @@ export function Timers({ ui }: { ui: UI }) {
           </div>
           <TimerButton p={p} ui={ui} />
         </div>
-        {!compact && <ProjectBudget p={p} ui={ui} />}
+        {!compact && current && <BudgetWarning p={p} ui={ui} />}
       </Fragment>
     );
   });
@@ -175,14 +183,16 @@ export function Timers({ ui }: { ui: UI }) {
     <>
       <Heading title={pages.timers[0]} sub={dateLabel(start)}>
         <NewProject ui={ui} />
+        {withBudgets && <AddTime ui={ui} />}
       </Heading>
       {ui.budgets?.failed && (
         <p role="alert">Budget usage is temporarily unavailable. Timers are still tracking.</p>
       )}
-      <div className="toc">
+      <div className={withBudgets ? 'toc timed' : 'toc'}>
         <Running ui={ui} />
+        {withBudgets && <small className="budget-heading">Hour budget</small>}
         <small className="total-label">Time today</small>
-        <AddTime ui={ui} link />
+        {!withBudgets && <AddTime ui={ui} link />}
       </div>
       {rows}
       <div className="daily">
