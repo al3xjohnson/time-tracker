@@ -11,13 +11,26 @@ Use [private reporting](SECURITY.md) for security findings. See [RELEASING.md](R
 
 ## Reviewing What’s new
 
-**Authors** consider what users need to discover or configure. Choose one option in the [PR template](.github/pull_request_template.md). For included or queued highlights, add a plain-language bullet under [Unreleased](CHANGELOG.md#unreleased) and append the PR number once it exists, for example `(#123)`.
+**Authors** choose one option in the [PR template](.github/pull_request_template.md). The release workflow reads the files on the selected main commit. Checking a box or editing the PR description alone won’t queue a highlight.
 
-- **Included.** Link the entry in [Highlights.tsx](src/ui/Highlights.tsx) and the matching changelog bullet.
-- **Queued for release.** If the version is still undecided, link the bullet and describe any setup changes. The maintainer adds the highlight during [release preparation](RELEASING.md#release-notes).
+- **Queued automatically.** For a feature people should discover or configure, add one object to [highlights.json](src/ui/highlights.json). Give it a unique, permanent lowercase ID, title and description. Omit the version. Add a matching bullet under [Unreleased](CHANGELOG.md#unreleased) with the PR number once known, for example `(#123)`. Link both in the PR.
+- **Updated existing highlight.** Keep its ID when correcting wording or retiring a shortcut. Set `archive` to `true` to move an older item out of the regular overview. Keep published entries so their history remains available.
 - **No highlight needed.** Give a short reason, such as “Only test fixtures changed.”
 
-**Reviewers** compare the decision with the diff before checking the box. If users need to discover or configure a change, check the linked entry or queued bullet. For renamed or retired features, check existing shortcuts even when the PR adds no highlight. Verify that affected buttons open the current setup screen from **What’s new** and that **Release history** stays read-only.
+For example, the following entry would add a shortcut to the existing backup settings.
+
+```json
+{
+  "id": "backup-folder-selection",
+  "title": "Choose a backup folder",
+  "description": "Keep another copy of new backups in a folder you choose.",
+  "action": "copies"
+}
+```
+
+The optional `action` accepts `copies` or `assistants`. Omit it for informational entries. The optional `icon` defaults to `Sparkles`. Leave [highlight-history.json](src/ui/highlight-history.json) to the [release workflow](RELEASING.md#release-notes).
+
+**Reviewers** compare the decision with the diff. Verify the ID is new for a new feature and unchanged for an edit. Check any affected shortcut from **What’s new**, including when a feature is renamed or removed. Confirm **Release history** stays read-only. Use `npm test` to validate the catalog and `npm start` to preview pending entries under **Unreleased**.
 
 ## Prevent repeat failures
 

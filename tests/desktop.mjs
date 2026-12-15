@@ -151,7 +151,7 @@ try {
   const newsKey = 'clockstitch.highlights.seen';
   assert.equal(await sidebar.locator('.news-dot').count(), 0, 'Fresh profiles start without a badge');
   const initialNews = await page.evaluate((key) => localStorage.getItem(key), newsKey);
-  assert.ok(initialNews);
+  assert.match(initialNews, /^\d+\.\d+\.\d+$/, 'Only published versions advance the unread marker');
   assert.equal(await sidebar.getByRole('group', { name: 'Appearance' }).count(), 0);
   await click('Settings');
   const version = page.locator('main .setting').first().locator('.current-version');
@@ -694,6 +694,7 @@ try {
   await click('What’s new');
   assert.equal(await button('Settings').getAttribute('aria-current'), 'page');
   await wait('Highlights since version 0.6.0');
+  await wait('Catch up on past releases');
   await wait('Update on your schedule');
   await wait('Connect multiple assistants');
   assert.equal(await button('Set up backups').count(), 0);

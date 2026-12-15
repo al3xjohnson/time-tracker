@@ -11,6 +11,7 @@ import {
   Plug,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Timer,
   Trash2,
 } from 'lucide-react';
@@ -18,79 +19,38 @@ import { compact, Heading, type Page, type UI } from './shared';
 import { BackupDestination } from './Backups';
 import { Bot } from './Integrations';
 
+const icons = {
+  Sparkles,
+  History,
+  Plug,
+  ShieldCheck,
+  RefreshCw,
+  MessageSquareText,
+  CloudCheck,
+  Trash2,
+  Timer,
+  PanelTop,
+};
 type Destination = 'assistants' | 'copies';
-type Highlight = {
+type Entry = {
+  id: string;
   version: string;
   title: string;
   description: string;
-  icon: typeof Plug;
+  icon?: keyof typeof icons;
   action?: Destination;
   archive?: boolean;
 };
 
-// Newest first. Only releases with curated highlights advance the unread marker.
-const releases: Highlight[] = [
-  {
-    version: '0.9.0',
-    title: 'Track time from chat',
-    description:
-      'Ask your assistant to start a timer or log past work. You choose which actions need your approval.',
-    icon: Plug,
-    action: 'assistants',
-  },
-  {
-    version: '0.9.0',
-    title: 'A safety copy before database upgrades',
-    description:
-      'If an update needs to change your database, Clockstitch first saves a verified copy under Local backups.',
-    icon: ShieldCheck,
-    archive: true,
-  },
-  {
-    version: '0.8.0',
-    title: 'Update on your schedule',
-    description: 'Updates download in the background. Restart when you’re ready. Your timers keep counting.',
-    icon: RefreshCw,
-  },
-  {
-    version: '0.7.0',
-    title: 'Connect multiple assistants',
-    description: 'Review recent activity and undo automatic time entries from your connected assistants.',
-    icon: MessageSquareText,
-    archive: true,
-  },
-  {
-    version: '0.6.0',
-    title: 'Keep a second copy of your backups',
-    description: 'Save new backups to a private folder in OneDrive, Google Drive or another location.',
-    icon: CloudCheck,
-    action: 'copies',
-  },
-  {
-    version: '0.6.0',
-    title: 'Confirm before deleting an entry',
-    description: 'Clockstitch asks you to confirm when you delete a time entry from another screen.',
-    icon: Trash2,
-    archive: true,
-  },
-  {
-    version: '0.5.0',
-    title: 'Track several projects at once',
-    description: 'Start multiple timers and see where work overlaps in Time entries under Timeline.',
-    icon: Timer,
-    archive: true,
-  },
-  {
-    version: '0.5.0',
-    title: 'Use the mini timer',
-    description:
-      'Start and stop timers from the menu bar or system tray. Press Escape to hide the panel and keep tracking.',
-    icon: PanelTop,
-    archive: true,
-  },
-];
+declare const __CLOCKSTITCH_HIGHLIGHTS__: Entry[];
+const releases = __CLOCKSTITCH_HIGHLIGHTS__.map((item) => ({
+  ...item,
+  icon: icons[item.icon ?? 'Sparkles'],
+}));
+type Highlight = (typeof releases)[number];
 const versions = [...new Set(releases.map((item) => item.version))];
-const latest = versions[0];
+// Development previews must never advance the read marker.
+const latest = versions.find((version) => version !== 'Unreleased')!;
 const readKey = 'clockstitch.highlights.seen';
 
 export function useHighlights(existingProfile: boolean | undefined, page: Page) {
@@ -158,11 +118,11 @@ export function Highlights({ ui }: { ui: UI }) {
   const returnTo = useRef<number | null>(null);
   const section = useRef<HTMLDivElement>(null);
   const backLabel = 'Back to What’s new';
-  const since = releases.findIndex((item) => item.version === ui.highlights.since);
+  const since =
+    ui.highlights.since === latest ? -1 : releases.findIndex((item) => item.version === ui.highlights.since);
   const recent = since > 0 ? releases.slice(0, since) : releases.filter((item) => !item.archive);
-  const [featured, ...others] = recent;
   // Keep setup actions together, ahead of informational changes.
-  others.sort((a, b) => Number(!!b.action) - Number(!!a.action));
+  const [featured, ...others] = recent.sort((a, b) => Number(!!b.action) - Number(!!a.action));
 
   useLayoutEffect(() => {
     const panel = section.current!;
@@ -208,7 +168,7 @@ export function Highlights({ ui }: { ui: UI }) {
   }
   function row(item: Highlight) {
     return (
-      <div className="news-row" key={item.title}>
+      <div className="news-row" key={item.id}>
         <div className={'news-icon ' + (item.action ?? '')}>
           <item.icon aria-hidden="true" />
         </div>
@@ -252,7 +212,12 @@ export function Highlights({ ui }: { ui: UI }) {
             <ChevronLeft />
             {backLabel}
           </button>
-          <Heading title="Release history" sub={'Clockstitch ' + versions[releaseIndex]}>
+          <Heading
+            title="Release history"
+            sub={
+              versions[releaseIndex] === 'Unreleased' ? 'Unreleased' : 'Clockstitch ' + versions[releaseIndex]
+            }
+          >
             <button
               className="ghost"
               aria-label="Newer release"

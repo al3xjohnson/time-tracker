@@ -4,11 +4,11 @@
 
 <!-- Keep one option and replace the prompt with details. -->
 
-- **Included.** Link the in-app highlight and its changelog entry.
-- **Queued for release.** Link the `Unreleased` entry and describe any setup shortcut to add, change or remove.
+- **Queued automatically.** Link the unversioned entry in `src/ui/highlights.json` and its `Unreleased` changelog bullet. Mention any setup shortcut.
+- **Updated existing highlight.** Name the ID you kept and describe the wording or shortcut change.
 - **No highlight needed.** Briefly explain why.
 
-- [ ] Reviewer checked the decision against the diff and verified any affected setup shortcuts.
+- [ ] Reviewer checked the decision, stable ID and any affected shortcuts. The release workflow assigns versions.
 
 ## Verification
 

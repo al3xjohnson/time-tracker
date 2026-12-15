@@ -32,15 +32,13 @@ Check the [workflow runs](https://github.com/clockstitch/clockstitch/actions/wor
 
 ### Approve a release on GitHub
 
-Before starting the workflow, [review the queued What’s new entries](#release-notes) for the planned version and merge any updates to the in-app list.
-
 1. Open [Actions → Publish Clockstitch](https://github.com/clockstitch/clockstitch/actions/workflows/publish.yml) and click **Run workflow**. Keep **main**, select **Publish** and choose **patch**, **minor** or **major**. Start the run whenever the changes you want are on main.
-2. Review the proposed version and notes in the run summary. GitHub builds both installers from the selected main commit with the proposed version and runs the full desktop checks, including Windows x64 and ARM64 and both Mac architectures.
+2. Review the proposed version, release notes and [What’s new preview](#release-notes) in the run summary. GitHub builds both installers from the selected main commit with the proposed version and runs the full desktop checks, including Windows x64 and ARM64 and both Mac architectures.
 3. Once the installers and their provenance pass verification, review the final notes, source and workflow. Choose **Review deployments → release → Approve and deploy**. Check the five files on the resulting GitHub release.
 
 **Verify only** is the default. It builds and tests the same candidate and previews the notes without requesting approval, using the signing key, pushing a tag or publishing. To publish later, start a fresh **Publish** run. A merge by itself never creates a release.
 
-The workflow calculates the next version from the highest stable `vX.Y.Z` tag. For example, from `v0.5.0`, patch gives `0.5.1`, minor gives `0.6.0` and major gives `1.0.0`. Every job checks the same Git tree. After approval the publisher rechecks main, the last tag, installer hashes and attestations. It pushes a new tag pointing to a child of the tested main commit. Only that child carries the new version in both package files and the accumulated changelog. The workflow never pushes to main or opens a version PR.
+The workflow calculates the next version from the highest stable `vX.Y.Z` tag. For example, from `v0.5.0`, patch gives `0.5.1`, minor gives `0.6.0` and major gives `1.0.0`. Every job checks the same Git tree. After approval the publisher rechecks main, the last tag, installer hashes and attestations. It pushes a new tag pointing to a child of the tested main commit. Only that child carries the updated package versions, accumulated changelog and in-app highlight history. The workflow never pushes to main or opens a version PR.
 
 Regular pushes to main with an already tagged or superseded version run only quality and visual checks. A manual **Clockstitch desktop** run exercises both installers without publishing.
 
@@ -50,12 +48,11 @@ If main or the previous release changes, start a new run to publish. Installer a
 
 #### What’s new in the app
 
-The app ships its own offline highlights. GitHub release notes do not populate this list.
+[Feature PRs](CONTRIBUTING.md#reviewing-whats-new) add unversioned entries to [highlights.json](src/ui/highlights.json). Both **Verify only** and **Publish** run [stage-release.mjs](scripts/stage-release.mjs) to compare those IDs with [highlight-history.json](src/ui/highlight-history.json) from the latest stable tag. For tags predating this file, the checked-in history covers versions 0.5.0 through 0.9.0.
 
-1. Review the [Unreleased](CHANGELOG.md#unreleased) bullets added since the last release. Use the PR numbers to find each [What’s new decision](CONTRIBUTING.md#reviewing-whats-new) and any setup instructions.
-2. Add each **Queued for release** item to `releases` in [Highlights.tsx](src/ui/Highlights.tsx) under the planned version. Check that **Included** entries appear only once. Group entries by version, newest first. Give each a unique title, a short description and an icon. The newest highlighted version controls the unread dot. Leave the list unchanged for maintenance-only releases.
-3. Add an optional `action` for a current setup shortcut (`assistants` or `copies`). Remove the action when its destination is retired or replaced. Set `archive: true` to keep older items in history and catch-up views for people who skipped releases.
-4. Check the version against the planned release. Preview both themes and verify that setup works from **What’s new** and **Release history** stays read-only. Run the desktop tests and refresh the affected screenshots.
+The workflow groups every new ID under the computed version in catalog order. The summary previews the new entries and setup actions. The same version assignments ship offline in the tested app. Existing IDs keep their original release even when the copy or setup shortcut changes. With no new IDs, the workflow preserves the history and the unread marker.
+
+Before approval, check the preview for missing features, duplicates and outdated actions. Correct any problems in the catalog on main and start a new run. A preview or failed run never consumes pending IDs. There is no manual version assignment or cleanup after publishing.
 
 #### GitHub release notes
 

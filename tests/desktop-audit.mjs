@@ -279,16 +279,22 @@ try {
       await audit('Release history ' + width + ' ' + colorScheme);
       const releaseButton = (name) => p.getByRole('button', { name, exact: true });
       assert(await releaseButton('Newer release').isDisabled());
-      for (const [version, title] of [
+      const versions = await p.locator('.news-versions button').allTextContents();
+      const original = new Map([
         ['0.9.0', 'Track time from chat'],
         ['0.8.0', 'Update on your schedule'],
         ['0.7.0', 'Connect multiple assistants'],
         ['0.6.0', 'Keep a second copy of your backups'],
         ['0.5.0', 'Track several projects at once'],
-      ]) {
+      ]);
+      assert.deepEqual(versions.slice(-original.size), [...original.keys()]);
+      assert(versions.length > original.size);
+      for (const version of versions) {
         const choice = releaseButton('Version ' + version);
         await choice.press('Enter');
-        await p.getByRole('heading', { name: title }).waitFor();
+        const title = original.get(version);
+        if (title) await p.getByRole('heading', { name: title }).waitFor();
+        else await p.locator('.news-row h2').first().waitFor();
         assert.equal(await choice.getAttribute('aria-pressed'), 'true');
         assert.equal(await p.locator('.news-row :is(button, a)').count(), 0, 'Read-only release ' + version);
         assert.equal(await p.locator('.news-versions [aria-pressed="true"]').count(), 1);
