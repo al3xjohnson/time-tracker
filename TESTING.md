@@ -22,7 +22,7 @@ To watch a run for debugging, use `CLOCKSTITCH_TEST_HEADED=1 npm run desktop:tes
 
 Run `npm run build` before running the visual, crash or performance checks individually. To test a packaged app, pass its executable path to `node tests/desktop.mjs`, `node tests/desktop-crash.mjs` or `node --import tsx tests/performance.mjs`.
 
-Coverage gates require 95% lines, 85% branches and 95% functions across the core modules loaded by the Node tests. Coverage is source-mapped. The Node suite covers the standalone TypeScript modules under `src/`. It runs `backup-worker.ts` in a worker thread against a temporary SQLite database and launches `connector.ts` as both a desktop helper and an MCP server. The connector tests use a temporary local socket or Windows named pipe. The Node percentages exclude the Electron entry point compiled by the platform fixture, the isolated preload and the renderer. Use the application report for those modules.
+Coverage gates require 95% lines, 85% branches and 95% functions across the core modules loaded by the Node tests. Coverage is source-mapped. The Node suite covers the standalone TypeScript modules under `src/`. It runs `backup-worker.ts` in a worker thread against a temporary SQLite database and launches `connector.ts` as both a desktop helper and an MCP server. The connector tests use a temporary local socket or Windows named pipe. The integration test launches six desktop helper processes and one MCP server, pairing independent commands within its 20-second limit. On failure it reports the active phase before cleanup. The Node percentages exclude the Electron entry point compiled by the platform fixture, the isolated preload and the renderer. Use the application report for those modules.
 
 The [timer model test](tests/timer-model.test.ts) checks 13 commands against all eight combinations of running and stopped timers across three projects. Each case starts with completed entries and a gap. An independent minute-by-minute model checks entry counts, time per project and elapsed time, counting overlapping minutes only once for elapsed time. Run it alone with `node --import tsx --test tests/timer-model.test.ts`.
 
@@ -119,6 +119,8 @@ Add new schema changes at the end of `src/migrations.ts`. Keep each step synchro
 ## Security checks
 
 After `npm ci --ignore-scripts --include=dev`, run `npm audit signatures --include=dev` to check registry signatures and available provenance attestations. CI checks each runner's installation before using the packages. Keep development dependencies in scope because the desktop build bundles packages from that group.
+
+The visual jobs request JSON so an attestation failure includes npm’s reason. Check the error code, package, version and integrity against the lockfile and a fresh install on the same Node and npm versions. Missing signatures or invalid attestations still fail the job. Keep the original failure log when comparing results.
 
 On Linux x64 or Apple silicon, run the [pinned scanners](scripts/security-scan.sh) from the repository root. The script checks each download against its SHA-256 digest before running it. When updating a scanner, review its release and refresh both platform hashes.
 

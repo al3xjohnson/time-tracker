@@ -118,7 +118,8 @@ jobs:
         run: node scripts/stage-release.mjs
       - run: npm ci --ignore-scripts --include=dev
       - name: Verify npm signatures
-        run: npm audit signatures --include=dev
+        # Keep the reason for a rejected attestation in the visual job log.
+        run: npm audit signatures --include=dev --json
       - name: Resolve Electron version
         id: electron
         shell: bash

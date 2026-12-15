@@ -53,6 +53,7 @@ test(
       promisify(execFile)(process.execPath, [...args, ...(commands.length ? commands : ['status'])], {
         env: { ...process.env, ...env },
         timeout: 8000,
+        signal: t.signal,
       });
     const requests: unknown[] = [];
     let reply = '{"result":{"running":[]}}\n';
@@ -67,7 +68,9 @@ test(
       });
     });
     const client = new Client({ name: 'connector-test', version: '1.0.0' });
+    let phase = 'profile and descriptor checks';
     t.after(async () => {
+      if (phase) t.diagnostic('Connector stopped during ' + phase);
       await client.close();
       if (server.listening) server.close();
       rmSync(dir, { recursive: true, force: true });
@@ -88,12 +91,15 @@ test(
     await once(server, 'listening');
     const connections = t.mock.fn();
     server.on('connection', connections);
-    await assert.rejects(cli(), /Connect an assistant/);
     await assert.rejects(
       request(dir, { op: 'projects' }, AbortSignal.abort(), connection),
       /closed the connection/,
     );
-    assert.deepEqual(JSON.parse((await cliStatus()).stdout), { running: [] });
+    // Each pair starts at most two processes. Only the authenticated CLI can
+    // reach the socket, and MCP sends no requests until we call a tool.
+    phase = 'helper status and missing credentials';
+    const [response] = await Promise.all([cliStatus(), assert.rejects(cli(), /Connect an assistant/)]);
+    assert.deepEqual(JSON.parse(response.stdout), { running: [] });
     assert.equal(connections.mock.callCount(), 1);
     assert.deepEqual(requests.pop(), {
       token,
@@ -102,21 +108,25 @@ test(
       input: { op: 'status' },
     });
 
-    await assert.rejects(cli('--connection=old', 'status'), /Remove the old connection/);
-    await assert.rejects(cli('--profile'), /Missing or revoked profile/);
-    await cli('--profile', profile, 'check');
+    phase = 'rejection of obsolete or incomplete arguments';
+    await Promise.all([
+      assert.rejects(cli('--connection=old', 'status'), /Remove the old connection/),
+      assert.rejects(cli('--profile'), /Missing or revoked profile/),
+    ]);
+    assert.equal(connections.mock.callCount(), 1);
+    phase = 'helper check and MCP startup';
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [...args, 'mcp'],
+      env: {
+        ...env,
+        CLOCKSTITCH_PROFILE: profile,
+        ...(process.env.NODE_V8_COVERAGE ? { NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE } : {}),
+      },
+    });
+    await Promise.all([cli('--profile', profile, 'check'), client.connect(transport)]);
+    assert.equal(connections.mock.callCount(), 2);
     assert.deepEqual(requests.pop(), { token, connection, source: 'Desktop helper', input: { op: 'check' } });
-    await client.connect(
-      new StdioClientTransport({
-        command: process.execPath,
-        args: [...args, 'mcp'],
-        env: {
-          ...env,
-          CLOCKSTITCH_PROFILE: profile,
-          ...(process.env.NODE_V8_COVERAGE ? { NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE } : {}),
-        },
-      }),
-    );
     const tools = [
       ['list_projects', {}, { op: 'projects' }],
       ['running_timers', {}, { op: 'status' }],
@@ -135,17 +145,20 @@ test(
       ['export_csv', {}, { op: 'export' }],
     ] as const;
     for (const [name, params, input] of tools) {
+      phase = 'MCP ' + name;
       reply = JSON.stringify({ result: { name } }) + '\n';
       const result = await client.callTool({ name, arguments: params });
       assert.deepEqual(result.content, [{ type: 'text', text: JSON.stringify({ name }) }]);
       assert.deepEqual(requests.pop(), { token, connection, source: 'Local MCP', input });
     }
     // The delimiter counts towards the response size limit, even across socket reads.
+    phase = 'the maximum response size';
     const limit = 4 * 1024 * 1024;
     const frame = '{"result":true}\n';
     reply = frame.padStart(limit);
     const boundary = await client.callTool({ name: 'running_timers', arguments: {} });
     assert.deepEqual(boundary.content, [{ type: 'text', text: 'true' }]);
+    phase = 'invalid MCP replies';
     for (const [body, error] of [
       ['{"error":"Request denied"}\n', 'Request denied'],
       ['{invalid\n', 'Invalid response from Clockstitch.'],
@@ -157,5 +170,6 @@ test(
       assert.equal(result.isError, true);
       assert.deepEqual(result.content, [{ type: 'text', text: error }]);
     }
+    phase = '';
   },
 );
