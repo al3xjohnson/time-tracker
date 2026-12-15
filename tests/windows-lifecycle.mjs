@@ -242,26 +242,33 @@ for (let delay = 100; ; delay *= 2) {
 }
 // Repair must respect a user's choice to remove the desktop shortcut.
 assert.ok(existsSync(savedLink) && !existsSync(shortcuts[0]));
+// Check the database before either replacement can touch it. Open the repaired
+// app only after recovery. On Windows, an executable that has just run can keep
+// its directory locked after the last window closes.
+const database = join(home, 'clockstitch.sqlite');
+const original = await digest(database);
 // Exercise the real replacement/repair path, including replacing a missing resource.
 await rename(join(root, 'App', 'resources', 'NOTICES.txt'), join(root, 'saved-notices.txt'));
 run(setup, ['/S']);
 assert.ok(existsSync(join(root, 'App', 'resources', 'NOTICES.txt')));
+const installed = await Promise.all(appFiles.map((file) => digest(file)));
 await verify(false);
 await verifyData(copies);
-await reopen();
-console.log('Repair restored missing resources and preserved the timer and backups.');
+assert.equal(await digest(database), original);
+console.log('Repair restored missing resources and preserved the database and backups.');
 // Model an interruption after moving App aside. Setup must recover Previous
 // even if staging is then blocked by a file it doesn't own. Ordinary silent
 // mode exercises the same replacement path without scheduling a relaunch.
 const staging = join(root, 'Staging', process.arch);
 const blocker = join(staging, 'keep.txt');
-const installed = await Promise.all(appFiles.map((file) => digest(file)));
 await mkdir(join(root, 'Staging'), { recursive: true });
 await mkdir(staging);
 await writeFile(blocker, 'keep', { flag: 'wx' });
 await rename(join(root, 'App'), join(root, 'Previous'));
 assert.throws(() => run(setup, ['/S']), { status: 1 });
 assert.equal(await readFile(blocker, 'utf8'), 'keep');
+assert.ok(!existsSync(join(root, 'Previous')));
+assert.equal(await digest(database), original);
 assert.deepEqual(await Promise.all(appFiles.map((file) => digest(file))), installed);
 await verify(false);
 await verifyData(copies);
