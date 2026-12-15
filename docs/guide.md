@@ -82,8 +82,9 @@ Open a project row to inspect its details. Opening another project closes the fi
 
 - Choose **Tracked** to see project hours, including overlapping timers. **Billable** reflects rounding and hard caps. **Earnings** is available when amounts are visible and the graph includes priced work. A gap means no priced work in that currency. A point at zero means a zero charge.
 - Choose **Compare hours** to see tracked and billable time side by side as bars or as solid and dashed lines.
-- When multiple projects contribute, the graph shows up to five by default, ranked across the full week or six months. Select a project name to show or hide its contribution, or use **Total only** and **Show all**. The total always includes all projects. When some projects are hidden, their share of each bar appears in gray.
-- Hover over a day or month, or focus it with the keyboard, to see its project breakdown. Use a project’s arrow to open its details in the selected report.
+- Week and **6-month trend** use one project list. Select the colored checkbox beside a project to show or hide it on the chart. Select the name or arrow to open its details. Hiding the chart gives the list the full width of the report.
+- When multiple projects contribute, up to five appear on the chart by default, ranked across the full week or six months. Use **Total only** or **Show all** to change them together. The total includes every project. Hidden projects share a gray section of each stacked bar.
+- Hover over a day or month, or focus it with the keyboard, to preview its values in the list. Budgets and open details stay on the selected report. Under **Other months**, select a project to visit the latest month it contributed to the chart.
 
 On **Month**, choose **Project mix** beside **6-month trend** to see each project’s share of tracked hours, billable hours or earnings. The percentages appear beside the projects in the same list. Select a slice or a project row to open its details and highlight its share in the chart. Select it again to return to the total. Open **How totals are calculated** to check how overlap, rounding and budgets affect the totals.
 

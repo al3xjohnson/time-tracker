@@ -174,7 +174,7 @@ try {
   await click(page, 'Reports');
   await click(page, 'Week');
   await page.locator('.reporthead').waitFor();
-  assert.equal(await page.locator('.project.entry').count(), 10);
+  assert.equal(await page.locator('.time-project > summary').count(), 10);
   const first = new Date(t);
   first.setHours(0, 0, 0, 0);
   first.setDate(first.getDate() - ((first.getDay() + 6) % 7));

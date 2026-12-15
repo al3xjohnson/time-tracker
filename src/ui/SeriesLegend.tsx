@@ -1,141 +1,186 @@
 import { useRef } from 'react';
-import { Check, ChevronRight } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { moneyValue } from './Billing';
-import type { GraphStyle, Series, Visibility } from '../report-graphs';
-import { span, style } from './shared';
+import type { GraphStyle, Measure, Series, Visibility } from '../report-graphs';
+import type { PlotPoint } from './TrendPlot';
+import type { Project } from '../model';
+import type { Money } from '../billing';
+import { duration, span, style, Tile } from './shared';
 
-export function SeriesLegend({
-  series,
-  labels,
-  index,
-  caption,
-  total,
-  count,
-  currency,
-  graph,
-  open,
-  choose,
-  highlight,
-}: {
-  series: Series[];
-  labels: string[];
-  index?: number;
-  caption: string;
-  total?: number;
-  count: number;
-  currency?: string;
+// The chart owns transient state. The project rows double as its legend.
+export type ProjectTrend = {
+  metric: Measure;
   graph: GraphStyle;
-  open?: (id?: number) => void;
+  points: PlotPoint[];
+  preview?: PlotPoint;
+  currency?: string;
+  lines: Map<number, Series>;
   choose: (selection: Visibility) => void;
   highlight: (id?: number) => void;
-}) {
+  select: (date: number) => void;
+};
+
+export function SeriesLegend({ trend }: { trend: ProjectTrend }) {
+  const { lines, choose } = trend;
   const toggle = useRef<HTMLButtonElement>(null);
-  const active = series.filter((s) => s.visible);
-  const bars = graph === 'bars';
-  const partial = active.length > 0 && active.length < series.length;
+  const count = Array.from(lines.values()).filter((s) => s.visible).length;
   const showAll = () => {
     toggle.current?.focus();
     choose({ all: true });
   };
-  const amount = (value?: number) =>
-    value === undefined ? '—' : currency ? moneyValue(value, currency) : span(value);
-  const history = (line: Series) =>
-    line.values
-      .map((value, i) => (value === undefined ? null : labels[i] + ' ' + amount(value)))
-      .filter(Boolean)
-      .join(' · ');
   return (
-    <div className="project-ranking project-lines">
-      <div className="spread chart-caption">
+    <div className="spread series-heading">
+      <div className="row">
         <h2>Projects</h2>
+        {lines.size > 0 && (
+          <small aria-live="polite">
+            {count} of {lines.size}
+            <span className="on-chart"> on chart</span>
+          </small>
+        )}
+      </div>
+      {lines.size > 0 && (
         <div className="row">
-          {partial && (
+          {count > 0 && count < lines.size && (
             <button className="tlink" onClick={showAll}>
               Show all
             </button>
           )}
-          <button
-            className="tlink"
-            ref={toggle}
-            onClick={active.length ? () => choose({ all: false }) : showAll}
-          >
-            {active.length ? 'Total only' : 'Show all'}
+          <button className="tlink" ref={toggle} onClick={count ? () => choose({ all: false }) : showAll}>
+            {count ? 'Total only' : 'Show all'}
           </button>
         </div>
-      </div>
-      <div className="spread lines-caption">
-        <small aria-live="polite">
-          {active.length} of {series.length} shown
-        </small>
-        <small>
-          {caption}
-          {currency && ' · ' + currency}
-        </small>
-      </div>
-      <div className="line-list" role="group" aria-label={bars ? 'Project bars' : 'Project lines'}>
-        {series.map((line) => {
-          const { project: p, values, visible, dash } = line;
-          const value = index === undefined ? line.total : values[index];
-          const description = (visible ? 'Hide ' : 'Show ') + p.name + ' on chart';
-          const figures = history(line);
-          return (
-            <div className="project line-row" style={style(p.color)} key={p.id}>
-              <button
-                className="rank-row"
-                aria-pressed={visible}
-                aria-description={
-                  description +
-                  '. The total includes all projects. ' +
-                  (currency ? currency + ' · ' : '') +
-                  figures
-                }
-                title={description + '\n' + figures}
-                onClick={() => choose({ projects: { [p.id]: !visible } })}
-                onPointerEnter={() => highlight(p.id)}
-                onPointerLeave={() => highlight()}
-                onFocus={(e) => e.target.matches(':focus-visible') && highlight(p.id)}
-                onBlur={() => highlight()}
-              >
-                <span className={'line-swatch' + (bars && dash ? ' patterned' : '')} aria-hidden>
-                  {visible && <Check />}
-                </span>
-                <span className="cut">{p.name}</span>
-                {!bars && dash && (
-                  <svg width="20" height="10" aria-hidden>
-                    <path d="M0 5H20" strokeDasharray={dash} />
-                  </svg>
-                )}
-                <strong>{amount(value)}</strong>
-              </button>
-              {open && value !== undefined && (
-                <button
-                  className="iconbutton"
-                  title={'Show details for ' + p.name}
-                  onClick={() => open(p.id)}
-                >
-                  <ChevronRight aria-hidden />
-                </button>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      <div className="lines-total">
-        <i aria-hidden className={bars ? 'stack-key' : undefined}>
-          {bars &&
-            active
-              .slice(0, 5)
-              .map(({ project: p }) => <span className="project" key={p.id} style={style(p.color)} />)}
-          {bars && partial && <span className="other-projects" />}
-        </i>
-        All projects
-        <strong>{amount(total)}</strong>
-      </div>
-      {open && count > 5 && (
-        <button className="tlink" onClick={() => open()}>
-          See all {count} projects
-        </button>
       )}
     </div>
+  );
+}
+
+// Keep this separate from <summary> so Space can switch a project on or
+// off without also opening it. Ineligible projects still have their details.
+export function SeriesToggle({ trend, project: p }: { trend: ProjectTrend; project: Project }) {
+  const line = trend.lines.get(p.id);
+  if (!line)
+    return (
+      <span className="series-icon">
+        <Tile p={p} />
+      </span>
+    );
+  const { visible, dash, values } = line;
+  const { currency, graph, points, choose } = trend;
+  const description = (visible ? 'Hide ' : 'Show ') + p.name + ' on chart';
+  const history = values
+    .map((value, i) =>
+      value === undefined
+        ? null
+        : points[i].label + ' ' + (currency ? moneyValue(value, currency) : span(value)),
+    )
+    .filter(Boolean)
+    .join(' · ');
+  const figures = (currency ? currency + ' · ' : '') + history;
+  return (
+    <button
+      type="button"
+      className="series-toggle"
+      aria-pressed={visible}
+      aria-label={p.name + ' on chart'}
+      aria-description={'The total includes all projects. ' + figures}
+      title={description + '\n' + figures}
+      onClick={() => choose({ projects: { [p.id]: !visible } })}
+    >
+      <span className={'line-swatch' + (graph === 'bars' && dash ? ' patterned' : '')} aria-hidden>
+        {visible && <Check />}
+      </span>
+      {graph === 'lines' && dash && (
+        <svg width="20" height="5" aria-hidden>
+          <path d="M0 2.5H20" strokeDasharray={dash} />
+        </svg>
+      )}
+    </button>
+  );
+}
+
+type Amounts = { tracked: number; billable?: number; earnings?: Money };
+export function TrendAmount({ trend, id, totals }: { trend: ProjectTrend; id: number; totals?: Amounts }) {
+  const { metric, currency, preview } = trend;
+  const value = preview ? preview.byProject[id] : totals;
+  const hours = (n?: number) => (n === undefined ? '—' : <span title={duration(n)}>{span(n)}</span>);
+  const priced = currency ? value?.earnings?.[currency] : undefined;
+  return (
+    <span className={'trend-amount' + (preview ? ' inspecting' : '')}>
+      {metric === 'compare' ? (
+        <>
+          <strong>
+            <span className="sr-only">Tracked </span>
+            {hours(value?.tracked)}
+          </strong>
+          <strong>
+            <span className="sr-only">Billable </span>
+            {hours(value?.billable)}
+          </strong>
+        </>
+      ) : (
+        <strong>
+          {currency
+            ? priced === undefined
+              ? '—'
+              : moneyValue(priced, currency)
+            : hours(value?.[metric === 'billable' ? 'billable' : 'tracked'])}
+        </strong>
+      )}
+    </span>
+  );
+}
+
+// A project can have time on the chart without a row in the selected
+// report. Compare hours and single-project charts have no individual traces,
+// so take the latest contributing month from the chart points themselves.
+export function OtherMonths({
+  trend,
+  listed,
+  projects,
+}: {
+  trend: ProjectTrend;
+  listed: Set<number>;
+  projects: Map<number, Project>;
+}) {
+  const others = new Map<number, PlotPoint>();
+  for (const point of trend.points) {
+    for (const [key, contribution] of Object.entries(point.byProject)) {
+      const id = Number(key);
+      if (listed.has(id)) continue;
+      if (trend.currency && contribution.earnings[trend.currency] === undefined) continue;
+      if (trend.metric === 'billable' && contribution.billable === undefined) continue;
+      others.set(id, point);
+    }
+  }
+  if (!others.size) return null;
+  return (
+    <section className="other-months" aria-label="Projects in other months">
+      <div className="groupname">Other months</div>
+      {Array.from(others, ([id, last]) => {
+        const p = projects.get(id)!;
+        return (
+          <div
+            key={p.id}
+            className="project trend-row history-project"
+            style={style(p.color)}
+            onPointerEnter={() => trend.highlight(p.id)}
+            onPointerLeave={() => trend.highlight()}
+            onFocus={() => trend.highlight(p.id)}
+            onBlur={() => trend.highlight()}
+          >
+            <SeriesToggle trend={trend} project={p} />
+            <button
+              className="history-month"
+              onClick={() => trend.select(last.date)}
+              title={'Open ' + last.description + ' for ' + p.name}
+            >
+              <strong>{p.name}</strong>
+              {trend.preview ? <TrendAmount trend={trend} id={p.id} /> : <span>View {last.label}</span>}
+            </button>
+          </div>
+        );
+      })}
+    </section>
   );
 }

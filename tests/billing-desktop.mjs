@@ -117,7 +117,7 @@ try {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       for (const node of document.querySelectorAll(
-        'main,dialog[open],.billing-report,.report-toolbar,.report-export,.export-status,.chart-navigation,.chart-views,.chart-controls,.graph-style,.trend-panel,.trend,.week-chart,.week-heading,.plot-value,.project-ranking,.line-list,.line-row,.lines-total,.project-share,.share-ring,.project-table,.compact-billing,.date-history,.chart-tools,.project-breakdown,.report-entries,.pace-body,.pace-detail,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.project-columns,.billing-line,.billing-fields,.billing-preview',
+        'main,dialog[open],.billing-report,.report-toolbar,.report-export,.export-status,.chart-navigation,.chart-views,.chart-controls,.graph-style,.trend-panel,.trend,.week-chart,.week-heading,.plot-value,.chart-side,.chart-directory,.series-heading,.trend-row,.trend-summary,.trend-columns,.series-toggle,.history-month,.lines-total,.project-share,.share-ring,.project-table,.compact-billing,.date-history,.chart-tools,.project-breakdown,.report-entries,.pace-body,.pace-detail,.pace-crossings,.reporthead,.budget-warning,.project-budget,.daily-details,.daily-toggle,.project-columns,.billing-line,.billing-fields,.billing-preview',
       )) {
         if (node.scrollWidth > node.clientWidth + 1)
           throw Error(node.className + ' overflow ' + node.scrollWidth + ' > ' + node.clientWidth);
@@ -390,7 +390,7 @@ try {
   await go('Earnings');
   await assertPicked('Bars');
   assert.deepEqual(await titles(), pricedTitles);
-  await p.getByTitle('Show details for Design studio').press('Enter');
+  await p.locator('#overages-1').press('Enter');
   await p.locator('.review[open] > summary').waitFor();
   await p.locator('.review > summary').click();
   await go('Review overages');
@@ -790,18 +790,18 @@ try {
   );
   await snap('trend-small-window');
   const trendBox = () => p.locator('.trend').boundingBox();
-  const rankingBox = () => p.locator('.project-ranking').boundingBox();
+  const directoryBox = () => p.locator('.chart-directory').boundingBox();
   const trend = await trendBox();
   assert.ok(trend.y + trend.height <= smallWindow.height, 'Show all six months without scrolling');
   assert.ok(
-    (await rankingBox()).x >= trend.x + trend.width,
-    'Keep the project comparison alongside the graph',
+    (await directoryBox()).x >= trend.x + trend.width,
+    'Keep the shared project list alongside the graph',
   );
   await p.setViewportSize({ width: 404, height: 610 });
   await snap('trend-zoomed');
   const stacked = await trendBox();
-  assert.ok((await rankingBox()).y >= stacked.y + stacked.height, 'Stack the comparison when zoomed in');
-  assert.ok(await p.locator('.billing-line .bar-scale').isHidden());
+  assert.ok((await directoryBox()).y >= stacked.y + stacked.height, 'Stack the project list when zoomed in');
+  assert.equal(await p.locator('.bar-scale').count(), 0);
   await p.setViewportSize({ width: 640, height: 770 });
   await snap('trend-dark');
   await p.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
@@ -1011,6 +1011,8 @@ try {
     entry(projectsByName.get('Retainer'), base, 91),
     entry(projectsByName.get('Unpriced work'), base, 15),
     entry(projectsByName.get('Prior contract'), date(offset - 1, 10), 60),
+    // It has a quarter budget but only contributed outside this quarter.
+    entry(projectsByName.get('Unused budget'), date(offset - 4, 9), 15),
   );
   await p.setViewportSize({ width: 1056, height: 754 });
   await go('Reports');
@@ -1070,6 +1072,22 @@ try {
   assert.equal(await styleSelect.inputValue(), 'lines');
   assert.equal(await p.locator('.compare-trace').count(), 2);
   assert.equal(await p.locator('.project-trace').count(), 0);
+  assert.equal(await weekChart.locator('.series-toggle').count(), 0);
+  assert.equal(await weekChart.locator('#overages-1 .trend-amount > strong').count(), 2);
+  await audit('Weekly hours comparison');
+  const checkPreview = async (control) => {
+    const top = () =>
+      p
+        .locator('.trend-plot')
+        .evaluate((el) => el.getBoundingClientRect().top + el.closest('main').scrollTop);
+    const start = await top();
+    await control.focus();
+    await p.locator('.trend-summary .trend-amount.inspecting').first().waitFor();
+    assert.equal(await top(), start, 'Previewing a date keeps the graph in place');
+    await control.blur();
+    await p.locator('.trend-amount.inspecting').first().waitFor({ state: 'detached' });
+  };
+  await checkPreview(bar);
   const weeklyComparison = await titles();
   await styleSelect.selectOption('bars');
   assert.deepEqual(await titles(), weeklyComparison);
@@ -1080,10 +1098,29 @@ try {
   await styleSelect.selectOption('lines');
   assert.deepEqual(await titles(), weeklyBillable);
   await styleSelect.selectOption('bars');
-  const weekProjects = weekChart.getByRole('group', { name: 'Project bars' });
-  const retainerBar = weekProjects.locator('.rank-row').filter({ hasText: 'Retainer' });
-  assert.match(await retainerBar.innerText(), /1h 00m/);
-  assert.doesNotMatch(await weekProjects.innerText(), /Internal/);
+  const weekProjects = weekChart.locator('.chart-directory');
+  const onChart = (name) => p.getByRole('button', { name: name + ' on chart', exact: true });
+  const retainerBar = weekProjects.locator('.trend-row').filter({ hasText: 'Retainer' });
+  assert.match(await retainerBar.locator('.trend-amount').innerText(), /1h 00m/);
+  assert.equal(await retainerBar.locator('.series-toggle').count(), 1);
+  assert.equal(await onChart('Internal').count(), 0);
+  assert.equal(await p.getByText('Retainer', { exact: true }).count(), 1);
+  assert.equal(
+    await p.locator('.billing-project').count(),
+    await weekProjects.locator('.billing-project').count(),
+  );
+  const weekTotal = await weekChart.locator('.lines-total strong').innerText();
+  await bar.focus();
+  assert.match(await retainerBar.locator('.trend-amount.inspecting').innerText(), /1h 00m/);
+  const weeklyLine = onChart('Design studio');
+  assert.equal(await weeklyLine.getAttribute('aria-pressed'), 'true');
+  await weeklyLine.press('Space');
+  assert.equal(await weeklyLine.getAttribute('aria-pressed'), 'false');
+  assert.equal(await weekChart.locator('.lines-total strong').innerText(), weekTotal);
+  assert.equal(await weekProjects.locator('.billing-project[open]').count(), 0);
+  await weeklyLine.press('Space');
+  assert.equal(await weeklyLine.getAttribute('aria-pressed'), 'true');
+  await p.locator('main').evaluate((el) => (el.scrollTop = 0));
   await snap('week-billable-stacked');
   await go('Earnings');
   await chartCode.selectOption('CHF');
@@ -1136,26 +1173,53 @@ try {
   assert.equal(await chartCode.inputValue(), 'CHF');
   await chartCode.selectOption('EUR');
   assert.match(await selectedMonth.getAttribute('title'), /85\.00 EUR/);
-  assert.equal(await p.locator('.project-ranking .rank-row').count(), 5);
-  assert.match(await p.locator('.rank-row').first().innerText(), /Euro account/);
-  await p.getByRole('button', { name: /See all \d+ projects/ }).click();
-  assert.ok(await p.locator('#hours-compared').evaluate((el) => el === document.activeElement));
+  const projectLines = p.locator('.chart-directory');
+  const visibleRows = p.locator('.billing-project > summary');
+  const reportData = await report();
+  // A single priced series coincides with the total. The same directory still
+  // includes every project in the report, even ones priced in other currencies.
+  assert.equal(await visibleRows.count(), reportData.projects.length);
+  assert.equal(await projectLines.locator('.billing-project > summary').count(), reportData.projects.length);
+  assert.equal(await projectLines.locator('.series-toggle').count(), 0);
+  assert.match(await visibleRows.first().innerText(), /Euro account[\s\S]*85\.00/);
+  assert.equal(await p.getByText('Euro account', { exact: true }).count(), 1);
+  await go('Compare hours');
+  assert.equal(await projectLines.locator('.series-toggle').count(), 0);
+  assert.equal(
+    await projectLines.locator('.history-project').filter({ hasText: 'Prior contract' }).count(),
+    1,
+  );
+  assert.equal(await visibleRows.count(), reportData.projects.length);
+  await audit('Monthly hours comparison');
+  await p.setViewportSize(smallWindow);
+  await checkPreview(months.first());
+  await p.setViewportSize({ width: 1056, height: 754 });
+  await go('Earnings');
   await chartCode.selectOption('USD');
-  assert.match(await p.locator('.rank-row').first().innerText(), /Design studio/);
+  assert.match(await visibleRows.first().innerText(), /Design studio/);
+  assert.equal(await p.getByText('Design studio', { exact: true }).count(), 1);
 
   // Changing project visibility only changes the traces. The same six months,
   // total path and per-currency totals remain available throughout the drill-down.
-  const projectLines = p.getByRole('group', { name: 'Project lines' });
   const traces = p.locator('.project-trace');
-  const toggles = projectLines.getByRole('button', { pressed: true });
-  const designLine = projectLines.locator('.rank-row').filter({ hasText: 'Design studio' });
-  const prior = projectLines.locator('.rank-row').filter({ hasText: 'Prior contract' });
-  const lineCount = await projectLines.locator('.rank-row').count();
+  const toggles = projectLines.locator('.series-toggle[aria-pressed=true]');
+  const designLine = onChart('Design studio');
+  const prior = onChart('Prior contract');
+  const historyRow = projectLines.locator('.history-project').filter({ hasText: 'Prior contract' });
+  const lineCount = await projectLines.locator('.series-toggle').count();
   assert.ok(lineCount > 5);
   assert.equal(await toggles.count(), 5);
   assert.equal(await traces.count(), 5);
-  assert.doesNotMatch(await projectLines.innerText(), /Euro account|Unpriced work|Consulting and project/);
-  assert.match(await prior.innerText(), /—/);
+  for (const name of ['Euro account', 'Unpriced work', 'Consulting and project']) {
+    assert.equal(await onChart(name).count(), 0);
+  }
+  assert.equal(await visibleRows.filter({ hasText: 'Prior contract' }).count(), 0);
+  const unused = projectLines.locator('.trend-row').filter({ hasText: 'Unused budget' });
+  assert.equal(await unused.count(), 1);
+  assert.equal(await unused.locator('.budget-only').count(), 1);
+  assert.equal(await unused.locator('.series-toggle').count(), 1);
+  assert.equal(await unused.locator('.history-month').count(), 0);
+  assert.ok((await historyRow.innerText()).includes('View ' + labels[4]));
   assert.match(await prior.getAttribute('aria-description'), /160\.00/);
   const total = p.locator('.lines-total strong');
   const original = await total.innerText();
@@ -1172,14 +1236,13 @@ try {
   await go('Bars');
   assert.deepEqual(await titles(), usdTitles);
   assert.equal(await total.innerText(), original);
-  assert.equal(await p.locator('.project-ranking .rank-row[aria-pressed=true]').count(), 4);
+  assert.equal(await toggles.count(), 4);
   assert.ok(await p.locator('.stacked-bar .other-projects').count());
   await p.getByText('Other projects', { exact: true }).waitFor();
   await snap('monthly-stacked');
   await go('Tracked');
   await assertPicked('Bars');
-  const designShown = () =>
-    p.locator('.project-lines .rank-row').filter({ hasText: 'Design studio' }).getAttribute('aria-pressed');
+  const designShown = () => designLine.getAttribute('aria-pressed');
   assert.equal(await designShown(), 'false');
   await go('Week');
   await assertPicked('Lines');
@@ -1217,9 +1280,13 @@ try {
   assert.equal(await traces.count(), 1);
   assert.equal(await traces.locator('circle').count(), 1);
   assert.doesNotMatch(await traces.locator('path').getAttribute('d'), /L/);
-  await months.nth(4).press('Enter');
+  await months.nth(4).focus();
+  assert.match(await historyRow.locator('.trend-amount').innerText(), /160\.00/);
+  await historyRow.locator('.history-month').press('Enter');
   await selectedMonth.filter({ hasText: labels[4] }).waitFor();
-  assert.match(await prior.innerText(), /160\.00/);
+  assert.equal(await historyRow.count(), 0);
+  assert.match(await visibleRows.filter({ hasText: 'Prior contract' }).innerText(), /160\.00/);
+  assert.equal(await prior.getAttribute('aria-pressed'), 'true');
   assert.equal(await toggles.count(), 1);
   await months.last().press('Enter');
   await selectedMonth.filter({ hasText: labels[5] }).waitFor();
@@ -1232,12 +1299,18 @@ try {
   assert.equal(await traces.count(), 1);
   await go('Total only');
   await go('Show all');
-  await projectLines.getByTitle('Show details for Design studio').press('Enter');
-  assert.ok(await p.locator('#overages-1').evaluate((el) => el === document.activeElement));
-  await p.getByRole('button', { name: /See all \d+ projects/ }).click();
-  assert.ok(await p.locator('#hours-compared').evaluate((el) => el === document.activeElement));
-  const visibleRows = p.locator('.billing-project > summary');
-  const reportData = await report();
+  const studio = p.locator('#overages-1');
+  await studio.press('Enter');
+  await projectLines.locator('.billing-project[open] .project-breakdown').waitFor();
+  assert.ok(await studio.evaluate((el) => el === document.activeElement));
+  assert.equal(await designShown(), 'true');
+  await designLine.press('Space');
+  assert.equal(await designShown(), 'false');
+  assert.equal(await projectLines.locator('.billing-project[open] > #overages-1').count(), 1);
+  await designLine.press('Space');
+  await go('Hide chart');
+  assert.equal(await p.locator('.billing-project[open] > #overages-1').count(), 1);
+  assert.equal(await p.locator('.series-toggle,.other-months').count(), 0);
   assert.equal(await visibleRows.count(), reportData.projects.length);
   assert.equal(await visibleRows.locator('.hour-bars .report-bar').count(), 2 * reportData.projects.length);
   await go('Sort by billable hours');
@@ -1343,7 +1416,7 @@ try {
     if (period === 'Week') {
       assert.equal(await chartCode.count(), 0);
       assert.equal(await weekChart.getByRole('button', { name: 'Earnings' }).count(), 0);
-      await weekChart.getByRole('button', { name: 'Tracked', pressed: true }).waitFor();
+      await weekChart.getByRole('button', { name: 'Tracked', pressed: true, exact: true }).waitFor();
       await go('Billable');
     }
     await noAmounts();
