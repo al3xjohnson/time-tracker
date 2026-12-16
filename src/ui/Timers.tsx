@@ -1,5 +1,6 @@
+import { memo, useMemo } from 'react';
 import { Pencil, ArrowUpRight, Maximize2, ChevronDown, Plus, Timer, PictureInPicture2 } from 'lucide-react';
-import { dayStart, ordered, summary } from '../model';
+import { dayStart, ordered, summary, type Entry, type Project } from '../model';
 import {
   type UI,
   api,
@@ -17,66 +18,98 @@ import {
   lastStop,
   style,
   span,
-  clock,
+  clockFormat,
   dateLabel,
   duration,
   pages,
   destinations,
 } from './shared';
+const TimerRow = memo(function TimerRow({
+  p,
+  current,
+  last,
+  format,
+  start,
+  total,
+  seconds,
+  open,
+  toggle,
+}: {
+  p: Project;
+  current?: Entry;
+  last?: number | null;
+  format: (t: number) => string;
+  start: number;
+  total: number;
+  seconds: boolean;
+  open: UI['open'];
+  toggle: UI['toggle'];
+}) {
+  const sub = compact
+    ? undefined
+    : current
+      ? 'Running since ' +
+        (current.start < start ? dateLabel(current.start, true) + ' · ' : '') +
+        format(current.start)
+      : last && last > start
+        ? 'Stopped at ' + format(last)
+        : 'No time today';
+  return (
+    <div className={'project ' + (compact ? 'fastrow' : 'timerow')} style={style(p.color)}>
+      <Name
+        p={p}
+        sub={current && sub ? <span className="on">{sub}</span> : sub}
+        onClick={() => (compact ? api.show('edit:' + p.id) : open({ kind: 'project', project: p }))}
+      />
+      <div className="row">
+        {current && !compact && (
+          <button
+            className="iconbutton edit-live"
+            title={'Edit ' + p.name + ' time entry'}
+            onClick={() => open({ kind: 'session', entry: current, date: start })}
+          >
+            <Pencil />
+          </button>
+        )}
+        {current && (
+          <span className="wave" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+            <i />
+          </span>
+        )}
+        <span
+          className={(compact ? 'mono' : 'clock') + (!current ? ' off muted' : '') + (!total ? ' empty' : '')}
+        >
+          {duration(total, seconds)}
+        </span>
+      </div>
+      <TimerButton p={p} active={!!current} toggle={toggle} />
+    </div>
+  );
+});
 export function Timers({ ui }: { ui: UI }) {
   const { state, now, open } = ui;
   const start = dayStart(now),
     data = summary(state.entries, start, now, now),
-    projects = ordered(state.projects);
+    projects = useMemo(() => ordered(state.projects), [state.projects]);
   const rows = projects.map((p) => {
     const current = live(state, p),
       last = lastStop(state, p.id);
-    const sub = current ? (
-      <span className="on">
-        Running since {current.start < start ? dateLabel(current.start, true) + ' · ' : ''}
-        {clock(current.start)}
-      </span>
-    ) : last && last > start ? (
-      'Stopped at ' + clock(last)
-    ) : (
-      'No time today'
-    );
-    const total = data.totals.get(p.id) ?? 0;
     return (
-      <div key={p.id} className={'project ' + (compact ? 'fastrow' : 'timerow')} style={style(p.color)}>
-        <Name
-          p={p}
-          sub={compact ? undefined : sub}
-          onClick={() => (compact ? api.show('edit:' + p.id) : open({ kind: 'project', project: p }))}
-        />
-        <div className="row">
-          {current && !compact && (
-            <button
-              className="iconbutton edit-live"
-              title={'Edit ' + p.name + ' time entry'}
-              onClick={() => open({ kind: 'session', entry: current, date: start })}
-            >
-              <Pencil />
-            </button>
-          )}
-          {current && (
-            <span className="wave" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-              <i />
-            </span>
-          )}
-          <span
-            className={
-              (compact ? 'mono' : 'clock') + (!current ? ' off muted' : '') + (!total ? ' empty' : '')
-            }
-          >
-            {duration(total, state.settings.seconds)}
-          </span>
-        </div>
-        <TimerButton p={p} ui={ui} />
-      </div>
+      <TimerRow
+        key={p.id}
+        p={p}
+        current={current}
+        last={last}
+        format={clockFormat.format}
+        start={start}
+        total={data.totals.get(p.id) ?? 0}
+        seconds={state.settings.seconds}
+        open={open}
+        toggle={ui.toggle}
+      />
     );
   });
   if (compact)

@@ -691,6 +691,13 @@
     padding: 11px 0;
     border-bottom: 1px solid var(--line);
   }
+  /* Keep every row searchable and keyboard accessible while Chromium skips
+     offscreen layout and paint. Existing minimum heights reserve their space. */
+  :is(.timerow, .fastrow, .project.entry, .timeline-row):nth-child(n + 16) {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 0px;
+    overflow-clip-margin: 6px;
+  }
   .entry {
     display: flex;
     align-items: center;
@@ -1347,6 +1354,12 @@
     grid-template-columns: var(--label) minmax(0, 1fr) var(--side);
     position: relative;
     align-items: stretch;
+  }
+  .timeline-row {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: inherit;
+    min-height: 69px;
   }
   .axis,
   .lane,
@@ -2019,9 +2032,6 @@ select {
     width: 9px;
     height: 9px;
   }
-  .fastrow .tile svg {
-    display: none;
-  }
   .fastrow .row {
     gap: 8px;
   }
@@ -2302,6 +2312,10 @@ select {
 }
 @container stage (max-width: 590px) {
   #root .td.list {
+    /* Stacked controls have variable heights at high zoom. */
+    :is(.timerow, .project.entry):nth-child(n + 16) {
+      content-visibility: visible;
+    }
     .update-banner {
       padding: 10px 16px;
       gap: 8px;

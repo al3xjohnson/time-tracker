@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CircleArrowUp, RotateCw, TriangleAlert } from 'lucide-react';
 import {
@@ -26,6 +26,7 @@ import {
   compact,
   loadWeek,
   useClock,
+  useRowAction,
   running,
   live,
 } from './shared';
@@ -64,14 +65,18 @@ function useBackupIndicator() {
   }, []);
   return { backupWarning, backupConfigured };
 }
-function Navigation({ ui, backupWarning }: { ui: UI; backupWarning: string }) {
-  const count = running(ui.state).length;
-  const current =
-    ui.page === 'day' ? 'history' : ui.page === 'bot' || ui.page === 'highlights' ? 'settings' : ui.page;
+const Navigation = memo(function Navigation({
+  page,
+  go,
+  count,
+  highlights,
+  backupWarning,
+}: Pick<UI, 'page' | 'go'> & { count: number; highlights: boolean; backupWarning: string }) {
+  const current = page === 'day' ? 'history' : page === 'bot' || page === 'highlights' ? 'settings' : page;
   function link(page: Page) {
     const [label, Icon] = pages[page];
     const selected = current === page;
-    const unread = page === 'settings' && ui.highlights.unread && !backupWarning;
+    const unread = page === 'settings' && highlights && !backupWarning;
     const description = unread
       ? 'New release highlights'
       : page === 'settings'
@@ -87,7 +92,7 @@ function Navigation({ ui, backupWarning }: { ui: UI; backupWarning: string }) {
         aria-description={description || undefined}
         aria-current={selected ? 'page' : undefined}
         className={'navitem' + (selected ? ' chosen' : '')}
-        onClick={() => ui.go(page)}
+        onClick={() => go(page)}
       >
         {page === 'settings' && backupWarning ? <TriangleAlert className="danger" /> : <Icon />}
         <span>{label}</span>
@@ -109,7 +114,7 @@ function Navigation({ ui, backupWarning }: { ui: UI; backupWarning: string }) {
       </nav>
     </header>
   );
-}
+});
 function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean }) {
   const { latest, stage, error } = update;
   const failed = stage === 'error';
@@ -214,29 +219,33 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const week = weekStart(date, sundayStart);
   const since = state.since ?? -Infinity;
   const needsHistory = week < since && ['reports', 'day', 'history'].includes(page);
-  const [history, setHistory] = useState<{
-    week: number;
-    revision: number;
-    entries: Entry[];
-    failed?: boolean;
-  }>();
+  type HistoryWeek = { week: number; revision: number; entries: Entry[]; failed?: boolean };
+  const [history, setHistory] = useState<HistoryWeek[]>([]);
   const revision = state.revision;
+  const selected = needsHistory ? history.find((h) => h.week === week) : undefined;
+  const currentHistory = selected?.revision === revision;
+  const loaded = currentHistory && !selected?.failed;
   useEffect(() => {
-    if (!needsHistory) return;
+    if (!needsHistory || loaded) return;
     let active = true;
+    // Keep a few neighboring weeks for back-and-forth navigation. Only
+    // successful reads from the same revision may satisfy a later request.
+    function remember(result: HistoryWeek) {
+      if (!active) return;
+      setHistory((previous) =>
+        [
+          result,
+          ...previous.filter((h) => !h.failed && h.week !== week && h.revision === result.revision),
+        ].slice(0, 3),
+      );
+    }
     void loadWeek(week, revision)
-      .then((loaded) => {
-        if (active) setHistory({ week, ...loaded });
-      })
-      .catch(() => {
-        if (active) setHistory({ week, revision, entries: [], failed: true });
-      });
+      .then((result) => remember({ week, ...result }))
+      .catch(() => remember({ week, revision, entries: [], failed: true }));
     return () => {
       active = false;
     };
-  }, [week, revision, needsHistory]);
-  const selected = needsHistory && history?.week === week ? history : undefined;
-  const currentHistory = selected?.revision === revision;
+  }, [week, revision, needsHistory, loaded]);
   const projectIds = useMemo(() => new Set(state.projects.map((p) => p.id)), [state.projects]);
   const displayed = useMemo(
     () =>
@@ -269,11 +278,17 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         void api.get().then(update);
       } else if (next !== current) {
         current = next;
+        // A full snapshot can replace the whole database, including the
+        // meaning of existing project and entry IDs.
+        if (!('changed' in message)) setHistory([]);
         setState(next);
       }
     };
     const off = api.subscribe(update);
-    void api.get().then(update);
+    // Close the startup race without transferring the same history twice.
+    void api.get(initial.revision).then((next) => {
+      if (next) update(next);
+    });
     return off;
   }, [initial]);
   useEffect(() => {
@@ -340,18 +355,21 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     if (!compact && !document.querySelector('dialog[open]'))
       document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
   }, [page]);
-  function go(p: Page) {
-    notify('');
-    if (p === 'timers' || !['history', 'reports', 'day'].includes(page)) setPast(null);
-    if (p === 'settings') visitPreferences((n) => n + 1);
-    setPage(p);
-    document.querySelector('.main')?.scrollTo(0, 0);
-  }
-  function open(value: Editor) {
+  const go = useCallback(
+    (p: Page) => {
+      notify('');
+      if (p === 'timers' || !['history', 'reports', 'day'].includes(page)) setPast(null);
+      if (p === 'settings') visitPreferences((n) => n + 1);
+      setPage(p);
+      document.querySelector('.main')?.scrollTo(0, 0);
+    },
+    [page],
+  );
+  const open = useCallback((value: Editor) => {
     setError('');
     notify('');
     setEditor(value);
-  }
+  }, []);
   function close() {
     setEditor(null);
     setError('');
@@ -430,9 +448,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       return false;
     } else return send(a);
   }
-  function toggle(p: Project) {
+  const toggle = useRowAction((p: Project) => {
     act({ kind: live(state, p) ? 'stop' : 'start', id: p.id });
-  }
+  });
   const ui: UI = {
     theme,
     setTheme: async (next) => {
@@ -462,13 +480,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           }
         : undefined,
     historyStatus:
-      !needsHistory || (currentHistory && !selected?.failed)
-        ? undefined
-        : selected?.failed
-          ? 'error'
-          : !selected
-            ? 'loading'
-            : 'refreshing',
+      !needsHistory || loaded ? undefined : selected?.failed ? 'error' : !selected ? 'loading' : 'refreshing',
     now,
     setup,
     login,
@@ -526,7 +538,13 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         <Timers ui={ui} />
       ) : (
         <div className="page">
-          <Navigation ui={ui} backupWarning={backupWarning} />
+          <Navigation
+            page={page}
+            go={go}
+            count={running(state).length}
+            highlights={highlights.unread}
+            backupWarning={backupWarning}
+          />
           {update && updateBannerVisible && <UpdateBanner update={update} busy={updating} />}
           <main
             className="main"

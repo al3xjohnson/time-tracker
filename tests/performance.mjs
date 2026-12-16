@@ -193,6 +193,16 @@ try {
   } finally {
     query.close();
   }
+  // Offscreen rows must remain reachable without a mouse.
+  await click(page, 'Time entries');
+  const lastRow = page.locator('.entry .name').last();
+  await lastRow.focus();
+  const lastNote = await lastRow.locator('small').innerText();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.getByLabel('Note (optional)').inputValue(), lastNote);
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.ok(await lastRow.evaluate((button) => document.activeElement === button));
 } catch (err) {
   await captureFailure('performance', app, err);
   throw err;

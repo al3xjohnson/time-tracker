@@ -11,7 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { BackupKind, BackupStatus, BackupTask, RestorePreview } from '../model';
-import { api, Heading, running, type UI } from './shared';
+import { dateFormatter, api, Heading, running, type UI } from './shared';
 import { Dialog } from './Dialogs';
 
 const labels: Record<BackupKind, string> = {
@@ -21,15 +21,14 @@ const labels: Record<BackupKind, string> = {
   import: 'Before import',
   upgrade: 'Before update',
 };
-const when = (ms: number) =>
-  new Date(ms).toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+const when = dateFormatter({
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  second: '2-digit',
+});
 
 const size = (bytes: number) =>
   bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.ceil(bytes / 1024) + ' KB';

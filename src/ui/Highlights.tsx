@@ -64,7 +64,7 @@ export function useHighlights(existingProfile: boolean | undefined, page: Page) 
     }
   });
   const [unread, setUnread] = useState(
-    !!existingProfile && (!previous || previous.localeCompare(latest, 'en', { numeric: true }) < 0),
+    () => !!existingProfile && (!previous || previous.localeCompare(latest, 'en', { numeric: true }) < 0),
   );
   const acknowledge = !existingProfile || (unread && page === 'highlights');
   useEffect(() => {

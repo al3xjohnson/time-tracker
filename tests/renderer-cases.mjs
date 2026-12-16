@@ -25,7 +25,8 @@ try {
   // Expose unmount only in this test build to verify subscription cleanup.
   const view = join(home, 'view');
   await cp('build', view, { recursive: true });
-  await build({
+  const { metafile } = await build({
+    metafile: true,
     stdin: {
       contents: "import { root } from './src/ui/App'; window.dispose = () => root.unmount();",
       resolveDir: process.cwd(),
@@ -37,6 +38,10 @@ try {
     outfile: join(view, 'ui.js'),
     define: { 'process.env.NODE_ENV': '"production"', ...highlightDefines() },
   });
+  assert.ok(
+    !Object.keys(metafile.inputs).some((path) => path.includes('node_modules/zod/')),
+    'Keep runtime input validation on the main side of the bridge',
+  );
   app = await launchElectron({ args: [resolve('tests/visual-app.cjs')], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(5000);
@@ -325,6 +330,30 @@ try {
   assert.equal(await month.inputValue(), '2026-07');
   await page.keyboard.press('Escape');
   await go('Time entries');
+  // Travel without replacing the entry or advancing the clock. Both the
+  // list and its timeline must pick up the new clock format on focus.
+  const session = await page.context().newCDPSession(page);
+  const startUTC = Date.UTC(2026, 6, 15, 15);
+  await page.clock.setFixedTime(startUTC + 3600000);
+  await update({ since: undefined, entries: [{ ...entries[2], start: startUTC, end: startUTC + 1800000 }] });
+  try {
+    for (const timezoneId of ['UTC', 'America/Chicago', 'UTC']) {
+      await session.send('Emulation.setTimezoneOverride', { timezoneId });
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await nextFrame();
+      const range = timezoneId === 'UTC' ? '3:00 PM – 3:30 PM' : '10:00 AM – 10:30 AM';
+      assert.equal(await page.locator('.entry .range').innerText(), range);
+      await go('Timeline');
+      assert.equal(await page.locator('.block').getAttribute('title'), 'Planning · ' + range);
+      await go('List');
+    }
+  } finally {
+    await session.send('Emulation.setTimezoneOverride', { timezoneId: '' });
+    await session.detach();
+    await page.clock.setFixedTime(now);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await update({ entries, since });
+  }
   const date = page.getByLabel('Choose day');
   await date.fill('');
   assert.equal(await date.inputValue(), '2026-07-15');
@@ -353,6 +382,15 @@ try {
   const rows = page.locator('.project.entry');
   assert.equal(await rows.count(), 2);
   assert.match(await rows.first().innerText(), /Two/);
+  // Going back to an unchanged week reuses its committed rows.
+  await date.fill('2026-05-25');
+  await see('Loading entries…');
+  await reply('history', []);
+  await see('No entries this day');
+  await date.fill('2026-05-18');
+  await see('One');
+  await nextFrame();
+  assert.deepEqual(await pending('history'), []);
   // A refresh can finish after the user starts typing in an old week.
   // Keep the draft through loading, failure and a retry of the same entry.
   await page.getByText('One', { exact: true }).click();

@@ -1,4 +1,13 @@
-import { type CSSProperties, type ReactNode, useEffect, useState } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   Layers,
   Trophy,
@@ -118,7 +127,7 @@ export const style = (color: number) =>
 import { duration, span, local } from '../time-format';
 export { duration, span, local } from '../time-format';
 const clockOptions = { hour: 'numeric', minute: '2-digit' } as const;
-let clockFormat = new Intl.DateTimeFormat(undefined, clockOptions);
+export let clockFormat = new Intl.DateTimeFormat(undefined, clockOptions);
 let preciseClock = new Intl.DateTimeFormat(undefined, { ...clockOptions, second: '2-digit' });
 function refreshClockFormats() {
   const next = new Intl.DateTimeFormat(undefined, clockOptions);
@@ -129,13 +138,45 @@ function refreshClockFormats() {
   preciseClock = new Intl.DateTimeFormat(undefined, { ...clockOptions, second: '2-digit' });
 }
 export const clock = (ms: number, seconds = false) => (seconds ? preciseClock : clockFormat).format(ms);
-export const dateLabel = (t: number, short = false) =>
-  new Date(t).toLocaleDateString(undefined, {
-    weekday: short ? 'short' : 'long',
-    month: short ? 'short' : 'long',
+// Date formatting is on the live clock path. Reuse each format until focus
+// detects a change to the system locale or time zone.
+export function dateFormatter(options: Intl.DateTimeFormatOptions) {
+  let base: Intl.DateTimeFormat;
+  let format: Intl.DateTimeFormat;
+  return (time: number) => {
+    if (base !== clockFormat) {
+      base = clockFormat;
+      format = new Intl.DateTimeFormat(undefined, options);
+    }
+    return format.format(time);
+  };
+}
+const monthLabel = dateFormatter({ month: 'long', year: 'numeric' });
+const label = (length: 'short' | 'long', year?: 'numeric') =>
+  dateFormatter({
+    weekday: length,
+    month: length,
     day: 'numeric',
-    year: new Date().getFullYear() === new Date(t).getFullYear() ? undefined : 'numeric',
+    year,
   });
+const shortLabel = label('short'),
+  fullLabel = label('long');
+const shortYear = label('short', 'numeric'),
+  fullYear = label('long', 'numeric');
+export function dateLabel(t: number, short = false) {
+  const current = new Date().getFullYear() === new Date(t).getFullYear();
+  return (short ? (current ? shortLabel : shortYear) : current ? fullLabel : fullYear)(t);
+}
+
+// A memoized row can stay unchanged across commits. Its button must always
+// dispatch against the latest committed revision and overlap state.
+export function useRowAction<T, R>(action: (value: T) => R) {
+  const latest = useRef(action);
+  useLayoutEffect(() => {
+    latest.current = action;
+  });
+  return useCallback((value: T) => latest.current(value), []);
+}
 const indexes = new WeakMap<
   Entry[],
   { running: Entry[]; active: Map<number, Entry>; stopped: Map<number, Entry> }
@@ -189,11 +230,7 @@ export function Brand() {
 }
 export function Tile({ p }: { p: Project }) {
   const I = symbols[p.icon];
-  return (
-    <span className="tile">
-      <I />
-    </span>
-  );
+  return <span className="tile">{!compact && <I />}</span>;
 }
 export function Name({
   p,
@@ -250,6 +287,28 @@ export function AddTime({ ui, link = false }: { ui: UI; link?: boolean }) {
 
 const rangeTitle = (start: number) => dateLabel(start, true) + ' – ' + dateLabel(addDays(start, 6), true);
 function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button className="weekrange" popoverTarget="report-weeks" title="Choose week">
+        <CalendarDays />
+        <span aria-live="polite">{rangeTitle(first)}</span>
+        <ChevronDown />
+      </button>
+      <div
+        popover="auto"
+        onBeforeToggle={(event) => setOpen(event.newState === 'open')}
+        id="report-weeks"
+        className="weekmenu"
+        role="group"
+        aria-label="Choose week"
+      >
+        {open && <WeekCalendar ui={ui} first={first} today={today} />}
+      </div>
+    </>
+  );
+}
+function WeekCalendar({ ui, first, today }: { ui: UI; first: number; today: number }) {
   const { sundayStart } = ui.state.settings;
   const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   if (sundayStart) weekdays.unshift(weekdays.pop()!);
@@ -291,50 +350,38 @@ function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number 
   }
   return (
     <>
-      <button
-        className="weekrange"
-        popoverTarget="report-weeks"
-        title="Choose week"
-        onClick={() => setMonth(addDays(first, 3))}
-      >
-        <CalendarDays />
-        <span aria-live="polite">{rangeTitle(first)}</span>
-        <ChevronDown />
-      </button>
-      <div popover="auto" id="report-weeks" className="weekmenu" role="group" aria-label="Choose week">
-        <div className="spread">
-          <button className="iconbutton" title="Previous month" onClick={() => setMonth(at(-1))}>
-            <ChevronLeft />
-          </button>
-          <label className="datelabel">
-            <span>{new Date(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>
-            <input
-              type="month"
-              aria-label="Jump to month"
-              value={local(month).slice(0, 7)}
-              max={local(Math.max(today, addDays(weekStart(today, sundayStart), 3))).slice(0, 7)}
-              onChange={(e) => {
-                const t = Date.parse(e.target.value + '-01T00:00');
-                if (Number.isFinite(t) && weekStart(t, sundayStart) <= today) setMonth(t);
-              }}
-            />
-          </label>
-          <button
-            className="iconbutton"
-            title="Next month"
-            disabled={weekStart(at(1), sundayStart) > today}
-            onClick={() => setMonth(at(1))}
-          >
-            <ChevronRight />
-          </button>
-        </div>
-        <div className="weekdays" aria-hidden="true">
-          {weekdays.map((day) => (
-            <span key={day}>{day}</span>
-          ))}
-        </div>
-        {rows}
+      <div className="spread">
+        <button className="iconbutton" title="Previous month" onClick={() => setMonth(at(-1))}>
+          <ChevronLeft />
+        </button>
+        <label className="datelabel">
+          <span>{monthLabel(month)}</span>
+          <input
+            type="month"
+            aria-label="Jump to month"
+            value={local(month).slice(0, 7)}
+            max={local(Math.max(today, addDays(weekStart(today, sundayStart), 3))).slice(0, 7)}
+            onChange={(e) => {
+              const t = Date.parse(e.target.value + '-01T00:00');
+              if (Number.isFinite(t) && weekStart(t, sundayStart) <= today) setMonth(t);
+            }}
+          />
+        </label>
+        <button
+          className="iconbutton"
+          title="Next month"
+          disabled={weekStart(at(1), sundayStart) > today}
+          onClick={() => setMonth(at(1))}
+        >
+          <ChevronRight />
+        </button>
       </div>
+      <div className="weekdays" aria-hidden="true">
+        {weekdays.map((day) => (
+          <span key={day}>{day}</span>
+        ))}
+      </div>
+      {rows}
     </>
   );
 }
@@ -387,13 +434,12 @@ export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
     </div>
   );
 }
-export function TimerButton({ ui, p }: { ui: UI; p: Project }) {
-  const active = live(ui.state, p);
+export function TimerButton({ active, toggle, p }: { active: boolean; toggle: UI['toggle']; p: Project }) {
   return (
     <button
       aria-label={(active ? 'Stop ' : 'Start ') + p.name}
       className={'action ' + (active ? 'stop' : 'start')}
-      onClick={() => ui.toggle(p)}
+      onClick={() => toggle(p)}
     >
       {active ? (
         <>
@@ -458,47 +504,53 @@ export function Stats({
     </div>
   );
 }
+const Slice = memo(function Slice({ p, amount, seconds }: { p: Project; amount: number; seconds: boolean }) {
+  return (
+    <div
+      title={p.name + ' · ' + duration(amount, seconds)}
+      className="project slice"
+      style={{ ...style(p.color), flex: amount }}
+    />
+  );
+});
 export function Strip({ ui, data }: { ui: UI; data: ReturnType<typeof summary> }) {
   return (
     <div className="strip split">
       {ui.state.projects.map((p) => {
         const amount = data.totals.get(p.id);
-        return amount ? (
-          <div
-            key={p.id}
-            title={p.name + ' · ' + duration(amount, ui.state.settings.seconds)}
-            className="project slice"
-            style={{ ...style(p.color), flex: amount }}
-          />
-        ) : null;
+        return amount ? <Slice key={p.id} p={p} amount={amount} seconds={ui.state.settings.seconds} /> : null;
       })}
     </div>
   );
 }
 export function useClock(state: State, visible: boolean, weekly: boolean) {
-  const [, setTime] = useState(0);
+  const [, redraw] = useState(0);
   const active = visible && running(state).length > 0;
   const seconds = !!state.pending || (active && state.settings.seconds);
   const entries = active && !seconds ? state.entries : null;
   const { sundayStart } = state.settings;
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
-    function tick() {
+    function schedule() {
       clearTimeout(timer);
       if (document.hidden) return;
       const now = Date.now();
-      setTime(now);
       const period = seconds ? 1000 : 60000;
       const delay = entries
         ? nextMinuteDelay(entries, weekly ? weekStart(now, sundayStart) : dayStart(now), now)
         : period - (now % period);
       timer = setTimeout(tick, delay);
     }
+    function tick() {
+      // The local zone can change while the wall clock stays at the same instant.
+      if (!document.hidden) redraw((version) => version + 1);
+      schedule();
+    }
     function focus() {
       refreshClockFormats();
       tick();
     }
-    tick();
+    schedule();
     document.addEventListener('visibilitychange', tick);
     window.addEventListener('focus', focus);
     return () => {

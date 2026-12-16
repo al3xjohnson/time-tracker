@@ -1,7 +1,8 @@
 export const pad = (n: number) => String(n).padStart(2, '0');
 export function duration(ms: number, seconds = true) {
   const t = Math.max(0, Math.floor(ms / 1000));
-  return [Math.floor(t / 3600), Math.floor(t / 60) % 60, ...(seconds ? [t % 60] : [])].map(pad).join(':');
+  const hoursAndMinutes = pad(Math.floor(t / 3600)) + ':' + pad(Math.floor(t / 60) % 60);
+  return seconds ? hoursAndMinutes + ':' + pad(t % 60) : hoursAndMinutes;
 }
 export const span = (value: number) => {
   const ms = Math.max(0, value);
