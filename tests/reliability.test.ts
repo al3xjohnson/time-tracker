@@ -75,8 +75,15 @@ for (const phase of ['timer', 'backup', 'restore']) {
       assert.equal(db.apply({ kind: 'stopAll' }).entries.length, 1);
     } else assert.deepEqual(db.snapshot(), before);
     if (phase === 'backup') assert.ok(readdirSync(b.folder).some((name) => name.endsWith('.partial')));
+    if (phase === 'restore') assert.ok(readdirSync(dir).some((name) => name.endsWith('.partial')));
     writeFileSync(join(b.folder, 'other.partial'), 'unrelated');
+    const unrelated = '.Clockstitch-restore-other.partial';
+    writeFileSync(join(dir, unrelated), 'unrelated');
     backups.clearInterrupted();
+    assert.deepEqual(
+      readdirSync(dir).filter((f) => f.endsWith('.partial')),
+      [unrelated],
+    );
     assert.deepEqual(
       readdirSync(b.folder).filter((f) => f.endsWith('.partial')),
       ['other.partial'],

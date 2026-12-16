@@ -245,6 +245,33 @@ test('restore stops captured timers at copy time, revokes access, and leaves a r
   }
 });
 
+test('a locked temporary file cannot hide a committed restore from the desktop', async (t) => {
+  const { b, dir, project, store, state, svc } = fixture(t);
+  project('Original');
+  const saved = b.create('manual');
+  project('Later');
+  const { token } = b.select(saved.file, state());
+  const remove = fs.rmSync;
+  const lock: typeof remove = (path, options) => {
+    if (String(path).includes('.Clockstitch-restore-')) throw Error('file busy');
+    remove(path, options);
+  };
+  const locked = t.mock.method(fs, 'rmSync', lock);
+  syncBuiltinESMExports();
+  try {
+    await restore(svc, b, token, false);
+  } finally {
+    locked.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(store.snapshot().projects.length, 1);
+  assert.deepEqual(state().projects, store.snapshot().projects);
+  const partials = () => readdirSync(dir).filter((file) => file.endsWith('.partial'));
+  assert.equal(partials().length, 1);
+  b.clearInterrupted();
+  assert.deepEqual(partials(), []);
+});
+
 test('rejects invalid files, path traversal, tampering and file replacement without changing live data', async (t) => {
   const { b, dir, file, project, state, svc, store, advance } = fixture(t);
   project('Original');
@@ -750,7 +777,7 @@ test('the app and connector use a dedicated Clockstitch profile or the explicit 
 });
 
 test('backup discovery and interrupted backup cleanup only manage Clockstitch files', (t) => {
-  const { b, auto, project, state } = fixture(t);
+  const { b, dir, auto, project, state } = fixture(t);
   project('Existing timer', true);
   assert.ok(auto());
   const current = b.status().items[0].file;
@@ -762,7 +789,10 @@ test('backup discovery and interrupted backup cleanup only manage Clockstitch fi
   const folder = current.replace('-auto-', '-manual-');
   mkdirSync(join(b.folder, folder));
   mkdirSync(join(b.folder, '.' + folder + '.partial'));
+  const restoreFolder = join(dir, '.Clockstitch-restore-950a0afb-93db-4e6e-b004-a25383fc17f2.partial');
+  mkdirSync(restoreFolder);
   b.clearInterrupted();
+  assert.ok(statSync(restoreFolder).isDirectory());
   assert.ok(statSync(join(b.folder, '.' + folder + '.partial')).isDirectory());
   assert.deepEqual(
     b.status().items.map((i) => i.file),

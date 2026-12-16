@@ -306,6 +306,16 @@ export function readBackup(file: string) {
 
 export type Snapshot = ReturnType<typeof verifyBackup>;
 
+// A sync client or antivirus scan can briefly hold a private copy open.
+// Let the next worker retry cleanup without masking the result of a restore.
+function removePartial(file: string) {
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // Leave the generated name intact for clearInterrupted().
+  }
+}
+
 // SQLite immutable readers take no locks. Verify and restore from one
 // private copy so a sync client cannot change rows between the two scans.
 export function restoreBackup(
@@ -335,7 +345,7 @@ export function restoreBackup(
       db.close();
     }
   } finally {
-    rmSync(staged, { force: true });
+    removePartial(staged);
   }
 }
 
@@ -652,18 +662,24 @@ export class Backups {
     ensureFolder(this.folder);
   }
   clearInterrupted() {
-    this.ensure();
-    for (const file of readdirSync(this.folder)) {
-      // Only a newly started single-instance backup worker calls this.
-      if (
-        /^\.Clockstitch-\d{13}-(auto|manual|safety|import|upgrade)-[a-f0-9]{8}\.sqlite\.partial(?:-journal|-wal|-shm)?$/.test(
-          file,
-        )
-      ) {
-        const path = join(this.folder, file);
-        if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) rmSync(path, { force: true });
+    // Only the newly started, single-instance worker runs this. A killed
+    // restore can leave its private staging file beside the live database.
+    function removePartials(dir: string, pattern: RegExp) {
+      for (const file of readdirSync(dir)) {
+        if (!pattern.test(file)) continue;
+        const path = join(dir, file);
+        if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) removePartial(path);
       }
     }
+    removePartials(
+      dirname(this.folder),
+      /^\.Clockstitch-restore-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.partial$/,
+    );
+    this.ensure();
+    removePartials(
+      this.folder,
+      /^\.Clockstitch-\d{13}-(auto|manual|safety|import|upgrade)-[a-f0-9]{8}\.sqlite\.partial(?:-journal|-wal|-shm)?$/,
+    );
   }
   private list() {
     this.ensure();
