@@ -205,7 +205,7 @@ try {
   await verifyAlerts(['50% 10h', '75% 15h', ...defaults]);
   await point(75).click();
   await point(50).click();
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' && process.env.RUNNER_ENVIRONMENT === 'github-hosted') {
     const probe = await app.evaluate(async () => {
       const { execFile } = process.getBuiltinModule('node:child_process');
       const { promisify } = process.getBuiltinModule('node:util');
@@ -213,16 +213,32 @@ try {
       const root = process.env.SystemRoot;
       if (!root) return 'Missing SystemRoot';
       const results = [];
-      const init =
-        "$ErrorActionPreference='Stop'; [Windows.UI.Notifications.NotificationSetting, Windows.UI.Notifications, ContentType=WindowsRuntime] > $null; $n=[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier('app.clockstitch.timetracker'); ";
-      for (const command of [
-        init + '$n | Get-Member | Out-String; $n.Setting; $n.get_Setting()',
-        init + '$n.GetType().GetProperties() | ForEach-Object { $_.Name; $_.GetValue($n) }',
-        init + '$n.get_Setting().ToString()',
-        init + '$n.Setting.ToString()',
-        init +
-          '$n.GetType().GetMethods() | ForEach-Object { $_.Name }; $n.GetType().GetInterfaces() | ForEach-Object { $_.FullName }',
-      ]) {
+      const init = String.raw`$ErrorActionPreference='Stop'
+$id = 'app.clockstitch.test.' + [guid]::NewGuid().ToString('N')
+$key = 'HKCU:\Software\Classes\AppUserModelId\' + $id
+function Check-Toast {
+  $n=[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier($id)
+  try { $n.get_Setting().ToString() } catch { $_.Exception.Message }
+}
+'initial'
+Check-Toast
+New-Item -Path $key | Out-Null
+try {
+  New-ItemProperty -Path $key -Name DisplayName -Value 'Clockstitch test' | Out-Null
+  'registered'
+  Check-Toast
+  $xml=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(4)
+  $xml.GetElementsByTagName('text')[0].InnerText='Notification check'
+  $toast=[Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications,ContentType=WindowsRuntime]::new($xml)
+  $toast.SuppressPopup=$true
+  $n=[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id)
+  $n.Show($toast)
+  'after toast'
+  Check-Toast
+  $n.Hide($toast)
+} finally { Remove-Item -LiteralPath $key }
+`;
+      for (const command of [init]) {
         try {
           const r = await promisify(execFile)(
             join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
