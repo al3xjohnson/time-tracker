@@ -166,6 +166,7 @@ export function ReportProject({
   children,
   project,
   trend,
+  mix,
   className,
   onExpand,
   periodStart = 0,
@@ -176,6 +177,7 @@ export function ReportProject({
   children: ReactNode;
   project: Project;
   trend?: ProjectTrend;
+  mix?: ProjectMix;
   className: string;
 }) {
   // Reuse the same project row while browsing dates. A disclosure belongs
@@ -198,19 +200,20 @@ export function ReportProject({
       {expanded && <Breakdown>{children}</Breakdown>}
     </details>
   );
-  if (!trend) return details;
+  // Preserve the disclosure when switching between the trend and mix.
+  if (!trend && !mix) return details;
   return (
     <div
-      className="project trend-row"
-      style={style(project.color)}
-      onPointerEnter={() => trend.highlight(project.id)}
-      onPointerLeave={() => trend.highlight()}
+      className={trend ? 'project trend-row' : undefined}
+      style={trend ? style(project.color) : undefined}
+      onPointerEnter={() => trend?.highlight(project.id)}
+      onPointerLeave={() => trend?.highlight()}
       onFocus={(event) => {
-        if (event.target.matches(':focus-visible')) trend.highlight(project.id);
+        if (event.target.matches(':focus-visible')) trend?.highlight(project.id);
       }}
-      onBlur={() => trend.highlight()}
+      onBlur={() => trend?.highlight()}
     >
-      <SeriesToggle trend={trend} project={project} />
+      {trend && <SeriesToggle trend={trend} project={project} />}
       {details}
     </div>
   );
@@ -351,6 +354,7 @@ function ProjectLine({
       onExpand={onExpand}
       project={p}
       trend={trend}
+      mix={mix}
       heading={
         <summary
           className={trend ? 'trend-summary' : 'billing-line'}

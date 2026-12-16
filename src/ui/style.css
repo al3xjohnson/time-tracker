@@ -706,7 +706,7 @@
     overflow-clip-margin: 6px;
   }
   :is(.project.entry, .timeline-row:nth-child(n + 16)) .action[aria-label],
-  :is(.project.entry:not(.project-columns), .timeline-row:nth-child(n + 16)) .iconbutton[title],
+  :is(.project.entry:not(.tracking-only), .timeline-row:nth-child(n + 16)) .iconbutton[title],
   .project.entry > .tile {
     content-visibility: auto;
   }
