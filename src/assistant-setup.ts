@@ -26,13 +26,12 @@ export function assistantSetup(
     !!localAppData &&
     win32.join(localAppData, installedRoot, 'Clockstitch.exe') === executable &&
     win32.join(localAppData, installedRoot, 'resources', 'connector.cjs') === script;
+  const launchWindows = defaultWindows
+    ? `"$env:LOCALAPPDATA\\${installedRoot}\\Clockstitch.exe" "$env:LOCALAPPDATA\\${installedRoot}\\resources\\connector.cjs"`
+    : `${quote(executable)} ${quote(script)}`;
   const command = mac
     ? quote(join(base, 'clockstitch')) + ' --profile ' + profileId(connection)
-    : "$env:ELECTRON_RUN_AS_NODE='1'; & " +
-      (defaultWindows
-        ? `"$env:LOCALAPPDATA\\${installedRoot}\\Clockstitch.exe" "$env:LOCALAPPDATA\\${installedRoot}\\resources\\connector.cjs"`
-        : `${quote(executable)} ${quote(script)}`) +
-      ' --profile ' +
+    : `& { $env:ELECTRON_RUN_AS_NODE='1'; & ${launchWindows} @args | Write-Output; if ($LASTEXITCODE) { throw 'Clockstitch helper failed.' } } --profile ` +
       profileId(connection);
   const args = [script, 'mcp'];
   const env = {

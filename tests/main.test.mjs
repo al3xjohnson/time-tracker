@@ -29,7 +29,7 @@ test('Windows startup isolates the browser cache and repairs only our own shortc
   invoke('copy', 'helper', 1);
   assert.match(
     calls.copied,
-    /^\$env:ELECTRON_RUN_AS_NODE='1'; & '.*Clockstitch\.exe' '.*connector\.cjs' --profile [a-f0-9]{32} status$/,
+    /^& \{ \$env:ELECTRON_RUN_AS_NODE='1'; & '.*Clockstitch\.exe' '.*connector\.cjs' @args \| Write-Output; if \(\$LASTEXITCODE\) \{ throw 'Clockstitch helper failed\.' \} \} --profile [a-f0-9]{32} status$/,
   );
   assert.ok(calls.copied.endsWith('--profile ' + profile + ' status'));
   await assert.rejects(invoke('check-helper', 1), /Invalid local response/);
