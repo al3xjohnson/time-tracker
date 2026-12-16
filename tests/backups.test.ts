@@ -326,6 +326,54 @@ test('blocked safety backup and failed transaction leave current data intact, au
   assert.deepEqual(store.snapshot(), current);
 });
 
+test('restore streams the same verified rows across a concurrent change to the backup', (t) => {
+  const { store, b, project, external, state } = fixture(t);
+  project('Original');
+  const entries = Array.from({ length: 1025 }, (_, i) => ({
+    id: i + 1,
+    projectId: 1,
+    start: 2 * i,
+    end: 2 * i + 1,
+    note: 'Original ' + i,
+    ...(i === 0 ? { billableMinutes: 0 } : {}),
+  }));
+  store.replace({ ...store.snapshot(), entries }, startTime, true);
+  const file = join(external, 'restore.sqlite');
+  copyFileSync(join(b.folder, b.create('manual').file), file);
+  const writer = new DatabaseSync(file);
+  try {
+    writer.exec('PRAGMA journal_mode=WAL');
+    store.commit({ kind: 'delete', id: 1 });
+    const preview = b.preview(file, state());
+    assert.equal(preview.sessions, entries.length);
+    const create = b.create.bind(b);
+    t.mock.method(b, 'create', (kind: Parameters<typeof create>[0]) => {
+      writer.exec("UPDATE sessions SET note='Changed' WHERE id=1");
+      return create(kind);
+    });
+    t.mock.method(store, 'snapshot', () => assert.fail('restore must not retain a full snapshot'));
+    b.restore(preview.token, true, state());
+    assert.equal(writer.prepare('SELECT note FROM sessions WHERE id=1').get()!.note, 'Changed');
+    assert.deepEqual({ ...store.entry(1) }, entries[0]);
+    assert.deepEqual({ ...store.entry(1025) }, entries[1024]);
+    assert.equal(store.current().entries.length, 0);
+  } finally {
+    writer.close();
+  }
+});
+
+test('an interrupted session stream rolls back the whole replacement', (t) => {
+  const { store, project } = fixture(t);
+  project('Preserve', true);
+  const before = store.snapshot();
+  function* interrupted() {
+    yield { id: 1, projectId: 1, start: 1, end: 2, note: 'Partial', billableMinutes: 0 };
+    throw Error('Lost read');
+  }
+  assert.throws(() => store.replace({ ...before, entries: interrupted() }, startTime, true), /Lost read/);
+  assert.deepEqual(store.snapshot(), before);
+});
+
 test('retention covers the latest ten plus a daily snapshot on each of thirty active days', () => {
   const items: BackupItem[] = [];
   for (let day = 0; day < 35; day++)
@@ -565,6 +613,15 @@ test('Header integrity, schema and row invariants are independently enforced', a
     "UPDATE projects SET name=''",
     'UPDATE projects SET archived=1',
     'UPDATE sessions SET projectId=987',
+    'UPDATE sessions SET id=0',
+    'UPDATE sessions SET start=-1',
+    'UPDATE sessions SET start=start-0.5',
+    'UPDATE sessions SET end=8640000000000001',
+    'UPDATE sessions SET note=zeroblob(1)',
+    // Non-overlapping sessions can still reuse an ID in a file without a primary key.
+    `CREATE TABLE moved AS SELECT * FROM sessions; DROP TABLE sessions;
+     ALTER TABLE moved RENAME TO sessions;
+     INSERT INTO sessions SELECT id,projectId,start-1,start,note FROM sessions`,
     'ALTER TABLE sessions ADD COLUMN extra TEXT',
     "UPDATE sessions SET note=printf('%0501d',1)",
     'INSERT INTO sessions(projectId,start,end) SELECT projectId,start-60000,start+1 FROM sessions',
@@ -594,6 +651,7 @@ test('Header integrity, schema and row invariants are independently enforced', a
     } finally {
       db.close();
     }
+    assert.throws(() => b.preview(file, state()), /intact/, sql);
     assert.throws(() => readBackup(file), /intact/, sql);
   }
   const snapshot = b.create('manual');

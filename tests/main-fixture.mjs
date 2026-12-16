@@ -339,7 +339,7 @@ export async function desktop(t, options = {}) {
     modules['./recovery'] = {
       isDamagedDatabase: recovery.isDamagedDatabase,
       recoverDatabase: (_, __, confirm) =>
-        confirm({ created: clock.now, data: { projects: [], entries: [] } }) !== 'cancel',
+        confirm({ created: clock.now, data: { projects: [] }, sessions: 0, running: new Set() }) !== 'cancel',
     };
   }
   start(

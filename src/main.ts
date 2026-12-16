@@ -657,13 +657,13 @@ function recoverOnLaunch() {
   });
   if (!files?.length) return false;
   return recoverDatabase(dir, files[0], (source) => {
-    const { projects, entries } = source.data;
-    const running = entries.filter((e) => e.end === null).length;
+    const { projects } = source.data;
+    const running = source.running.size;
     const result = dialog.showMessageBoxSync({
       type: 'warning',
       message: 'Restore the backup from ' + new Date(source.created).toLocaleString() + '?',
       detail: [
-        projects.length + ' projects · ' + entries.length + ' time entries',
+        projects.length + ' projects · ' + source.sessions + ' time entries',
         'Clockstitch will keep the damaged database files in a new Recovery folder inside ' +
           dir +
           ' and restore your data with local connector access off.',

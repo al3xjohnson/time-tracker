@@ -24,9 +24,14 @@ export class TransferFiles {
     private move = renameSync,
   ) {}
   write(file: string) {
-    const snapshot = this.store.snapshot();
-    this.writeCsv(file, (write) => writeCSV(snapshot, Date.now(), write));
-    return { projects: snapshot.projects.length, sessions: snapshot.entries.length, skipped: 0 };
+    const result = { projects: 0, sessions: 0, skipped: 0 };
+    this.writeCsv(file, (write) =>
+      this.store.readExport((data) => {
+        result.projects = data.projects.length;
+        result.sessions = writeCSV(data, Date.now(), write);
+      }),
+    );
+    return result;
   }
   writeCsv(file: string, csv: string | ((write: (block: string) => void) => void)) {
     if (!/\.csv$/i.test(file)) throw Error('Choose a .csv file.');

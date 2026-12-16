@@ -128,7 +128,7 @@ test('batched CSV output matches the original writer byte for byte across batch 
     start: 2 * i,
     end: i === 1024 ? null : 2 * i + 1,
     note: i % 2 ? ' +1\r\n"🕒",' : '',
-  }));
+  })).reverse();
   const expected = stringify(
     [
       ['Project', 'Start', 'End', 'Note', 'Color', 'Icon', 'Pinned', 'Archived', 'Running'],
@@ -152,11 +152,41 @@ test('batched CSV output matches the original writer byte for byte across batch 
   const dir = mkdtempSync(join(tmpdir(), 'clockstitch-csv-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'sample.csv');
-  t.mock.method(db, 'snapshot', () => data);
+  db.replace(data, 5000, true);
+  t.mock.method(db, 'snapshot', () => assert.fail('CSV export must stream the sessions'));
   t.mock.method(Date, 'now', () => 5000);
   const files = new TransferFiles(db, new Backups(dir, db));
-  files.write(file);
+  assert.deepEqual(files.write(file), { projects: 2, sessions: entries.length, skipped: 0 });
   assert.equal(readFileSync(file, 'utf8'), expected);
+});
+
+test('a streaming export sees one committed revision and releases a failed read', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-csv-'));
+  const path = join(dir, 'profile.sqlite');
+  const reader = new Tracker(path);
+  const writer = new Tracker(path);
+  t.after(() => {
+    reader.close();
+    writer.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  writer.commit(create);
+  const entry = { kind: 'save', projectId: 1, start: 100, end: 500, note: 'Before' } as const;
+  writer.commit(entry);
+  reader.readExport(({ projects, entries }) => {
+    assert.equal(projects.length, 1);
+    writer.commit({ ...entry, id: 1, note: 'After' });
+    assert.equal([...entries][0].note, 'Before');
+  });
+  assert.throws(
+    () =>
+      reader.readExport(({ entries }) => {
+        for (const row of entries) throw Error('Failed write: ' + row.note);
+      }),
+    /Failed write: After/,
+  );
+  reader.readExport(({ entries }) => assert.equal([...entries][0].note, 'After'));
+  reader.commit({ ...create, name: 'Writable' });
 });
 
 test('a failed CSV flush closes the temporary file and preserves the destination', async (t) => {

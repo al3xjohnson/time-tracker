@@ -1,6 +1,16 @@
 import { schema } from './validation';
 import { migrate } from './migrations';
-import { projectRow, readData, readEntries, readProjects, selectEntries, selectTimes } from './rows';
+import {
+  projectRow,
+  readData,
+  readEntries,
+  readProjects,
+  readTimes,
+  selectEntries,
+  selectTimes,
+  snapshotRows,
+  streamEntries,
+} from './rows';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { Connections, requestDigest, type Change } from './connections';
 import { restoreBilling, saveDefault, savePolicy, updatePolicy, saveReview } from './billing-store';
@@ -13,6 +23,7 @@ import { type Action, type Choice, type Data, type DataPatch, type Entry, addDay
 const crossing = `WHERE id IN (
   SELECT (SELECT id FROM sessions WHERE projectId=p.id AND start<:until
     ORDER BY start DESC, end DESC LIMIT 1) FROM projects p
+    WHERE EXISTS (SELECT 1 FROM sessions WHERE end>:until)
 ) AND end>:until`;
 
 export class Tracker {
@@ -50,6 +61,29 @@ export class Tracker {
   }
   snapshot(): Data {
     return Tracker.readData(this.db);
+  }
+  // A concurrent connection may continue editing the WAL. Keep metadata
+  // and the entire row stream on the same revision until the consumer returns.
+  private readTransaction<T>(read: () => T) {
+    this.db.exec('BEGIN');
+    try {
+      const result = read();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  readSnapshot<T>(consume: (rows: ReturnType<typeof snapshotRows>) => T) {
+    return this.readTransaction(() => consume(snapshotRows(this.db)));
+  }
+  readExport(consume: (rows: { projects: Data['projects']; entries: Iterable<Entry> }) => void) {
+    this.readTransaction(() => {
+      const projects = this.projects();
+      const entries = streamEntries(this.stmt('SELECT * FROM sessions ORDER BY start DESC,id DESC'));
+      consume({ projects, entries });
+    });
   }
   current(): Data {
     return Tracker.readData(this.db, this.currentSince());
@@ -98,7 +132,7 @@ export class Tracker {
       throw error;
     }
   }
-  replace(data: Data, at: number, resume: boolean): Data {
+  replace(data: Omit<Data, 'entries'> & { entries: Iterable<Entry> }, at: number, resume: boolean) {
     // Rebuild rows under our own schema. Never install schema, triggers or access grants from a backup.
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -110,16 +144,20 @@ export class Tracker {
       );
       for (const p of data.projects) project.run(p.id, p.name, p.color, p.icon, +p.pinned, +p.archived);
       const session = this.db.prepare('INSERT INTO sessions(id,projectId,start,end,note) VALUES(?,?,?,?,?)');
-      for (const e of data.entries)
+      const override = this.db.prepare('INSERT INTO billing_overrides(entryId,minutes) VALUES(?,?)');
+      for (const e of data.entries) {
         session.run(e.id, e.projectId, e.start, e.end ?? (resume ? null : Math.max(at, e.start)), e.note);
+        if (e.billableMinutes !== undefined) override.run(e.id, e.billableMinutes);
+      }
       const pref = this.db.prepare('INSERT INTO preferences(key,value) VALUES(?,?)');
       pref.run('seconds', +data.settings.seconds);
       pref.run('shortcuts', +data.settings.shortcuts);
       pref.run('sundayStart', +data.settings.sundayStart);
       restoreBilling(this.db, data);
-      const restored = this.snapshot();
+      // Confirm that the replacement can be loaded before committing. The
+      // main process reloads this same live window after the worker replies.
+      this.current();
       this.db.exec('COMMIT');
-      return restored;
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
@@ -132,18 +170,60 @@ export class Tracker {
   entry(id: number) {
     return readEntries(this.stmt(selectEntries + ' WHERE id=:id'), { id }).at(0);
   }
-  entriesBetween(from: number, until: number, options?: { omitNotes: boolean }) {
+  entriesBetween(
+    from: number,
+    until: number,
+    options?: {
+      omitNotes: boolean;
+      prior?: { through: number; starts: ReadonlyMap<number, number>; dayOnly: boolean };
+    },
+  ) {
     const select = options?.omitNotes ? selectTimes : selectEntries;
-    return readEntries(
-      this.stmt(
-        `${select} WHERE end IS NULL AND start<:until
+    const read = options?.omitNotes ? readTimes : readEntries;
+    const prior = options?.omitNotes ? options.prior : undefined;
+    // Read the whole chart, plus one indexed range for each project whose
+    // budget extends further back. A single statement sees one SQLite snapshot.
+    // Open timers and sessions crossing the boundary already belong to the chart.
+    const window = `${select} WHERE end IS NULL AND start<:until
        UNION ALL
        ${select} WHERE end>:from AND end<=:until AND start<:until
        UNION ALL
-       ${select} ${crossing}`,
-      ),
-      { from, until },
+       ${select} ${crossing}`;
+    // Week and month include unused allowances. A day only needs balances
+    // for projects with sessions in the chart, even when all have budgets.
+    const chart = prior?.dayOnly ? `WITH chart AS MATERIALIZED (${window}) SELECT * FROM chart` : window;
+    const earlier = prior
+      ? `
+       UNION ALL
+       SELECT s.id, s.projectId, s.start, s.end, '' AS note, o.minutes AS billableMinutes
+       FROM json_each(:starts) ranges CROSS JOIN sessions s
+       LEFT JOIN billing_overrides o ON o.entryId=s.id
+       WHERE s.projectId=CAST(ranges.key AS INTEGER) AND s.end>ranges.value AND s.end<=:from
+       ${prior.dayOnly ? 'AND CAST(ranges.key AS INTEGER) IN (SELECT projectId FROM chart)' : ''}`
+      : '';
+    return read(
+      this.stmt(chart + earlier),
+      prior
+        ? { from: prior.through, until, starts: JSON.stringify(Object.fromEntries(prior.starts)) }
+        : { from, until },
     );
+  }
+  // Tracked allowances only need elapsed time. Sum the intersecting
+  // completed intervals without returning individual rows to the worker.
+  // At most one earlier start can overlap the left boundary, so start the
+  // covering index scan at the preceding timestamp (including tied starts).
+  trackedUsage(starts: ReadonlyMap<number, number>, until: number) {
+    const rows = this.stmt(
+      `
+      SELECT CAST(r.key AS INTEGER) AS projectId,
+        (SELECT COALESCE(SUM(MIN(end, :until)-MAX(start, r.value)), 0) FROM sessions
+         WHERE projectId=CAST(r.key AS INTEGER) AND end>r.value AND start<:until
+           AND start>=COALESCE((SELECT start FROM sessions WHERE projectId=CAST(r.key AS INTEGER)
+             AND start<r.value ORDER BY start DESC LIMIT 1), r.value)) AS used
+      FROM json_each(:starts) r
+    `,
+    ).all({ starts: JSON.stringify(Object.fromEntries(starts)), until });
+    return new Map(rows.map((r) => [Number(r.projectId), Number(r.used)]));
   }
   editBounds(projectId: number, entryId: number, start: number, end: number) {
     // The surrounding intervals never overlap on one project. Seek the last

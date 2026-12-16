@@ -53,6 +53,7 @@ test('a second instance, unreadable initial snapshot and canceled recovery all s
   assert.equal(failed.calls.quits, 1);
   const canceled = await desktop(t, { failure: 'corrupt' });
   assert.deepEqual(canceled.calls.prompt.buttons, ['Cancel', 'Restore backup']);
+  assert.match(canceled.calls.prompt.detail, /0 projects · 0 time entries/);
   assert.doesNotMatch(canceled.calls.prompt.detail, /Running timers/);
   assert.equal(canceled.calls.quits, 1);
   assert.equal(canceled.windows.length, 0);

@@ -89,12 +89,8 @@ export function saveReview(db: DatabaseSync, change: BillingData['reviews'][numb
 
 // Restoring a verified snapshot has already deleted the previous projects, entries
 // and preferences (and cascaded to their policies, reviews and overrides).
-export function restoreBilling(db: DatabaseSync, data: Data) {
+export function restoreBilling(db: DatabaseSync, data: Pick<Data, 'billing'>) {
   db.exec('DELETE FROM billing_defaults; DELETE FROM budget_alerts;');
-  const insert = db.prepare('INSERT INTO billing_overrides(entryId,minutes) VALUES(?,?)');
-  for (const entry of data.entries) {
-    if (entry.billableMinutes !== undefined) insert.run(entry.id, entry.billableMinutes);
-  }
   if (!data.billing) return;
   for (const change of data.billing.defaults) saveDefault(db, change);
   for (const change of data.billing.policies) savePolicy(db, change.projectId, change);

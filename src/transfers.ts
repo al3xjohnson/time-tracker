@@ -22,7 +22,11 @@ export function exportCSV(data: Data, now: number) {
   return blocks.join('');
 }
 
-export function writeCSV(data: Data, now: number, write: (block: string) => void) {
+export function writeCSV(
+  data: { projects: Project[]; entries: Iterable<Entry> },
+  now: number,
+  write: (block: string) => void,
+) {
   const projects = new Map(
     data.projects.map((p) => [
       p.id,
@@ -49,9 +53,14 @@ export function writeCSV(data: Data, now: number, write: (block: string) => void
       lines.length = 0;
     }
   };
-  for (const entry of data.entries) row(entry.projectId, entry);
+  let sessions = 0;
+  for (const entry of data.entries) {
+    row(entry.projectId, entry);
+    sessions++;
+  }
   for (const [id, p] of projects) if (!p.seen) row(id);
   if (lines.length) write(lines.join(''));
+  return sessions;
 }
 
 const timestamp = z.iso.datetime({ offset: true });
