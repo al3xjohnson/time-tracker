@@ -58,6 +58,7 @@ import {
   weekStart,
   addDays,
   nextMinuteDelay,
+  unpackWeek,
   summary,
 } from '../model';
 declare global {
@@ -67,13 +68,16 @@ declare global {
 }
 export const api = window.clockstitch;
 export async function loadWeek(week: number, revision: number) {
+  async function read(revision: number) {
+    return { revision, entries: unpackWeek(await api.history(week, revision, 'blocks')) };
+  }
   try {
-    return { revision, entries: await api.history(week, revision) };
+    return await read(revision);
   } catch (error) {
     if (!(error instanceof Error) || !error.message.includes('History changed')) throw error;
     // A concurrent timer change won the race. Tag the retry with its own revision.
     const latest = await api.get();
-    return { revision: latest.revision, entries: await api.history(week, latest.revision) };
+    return read(latest.revision);
   }
 }
 export const compact = location.hash === '#tray';

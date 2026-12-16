@@ -186,6 +186,15 @@ export type UpdateStatus = {
   progress?: number;
   stage: 'idle' | 'checking' | 'current' | 'ready' | 'downloading' | 'installing' | 'restarting' | 'error';
 };
+type HistoryReply = Entry[] | { blocks: string[] };
+
+export function unpackWeek(reply: HistoryReply) {
+  if (Array.isArray(reply)) return reply;
+  const entries: Entry[] = [];
+  for (const block of reply.blocks) entries.push(...(JSON.parse(block) as Entry[]));
+  return entries;
+}
+
 export type Bridge = {
   billingReport: (query: BillingQuery, revision: number) => Promise<BillingReport>;
   billingCsv: (query: BillingQuery & { trackingOnly: boolean }, revision: number) => Promise<TransferResult>;
@@ -199,7 +208,10 @@ export type Bridge = {
     (): Promise<State>;
     (knownRevision: number): Promise<State | undefined>;
   };
-  history: (day: number, revision: number) => Promise<Entry[]>;
+  history: {
+    (day: number, revision: number): Promise<Entry[]>;
+    (day: number, revision: number, format: 'blocks'): Promise<HistoryReply>;
+  };
   editBounds: (
     projectId: number,
     entryId: number,

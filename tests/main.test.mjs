@@ -4,6 +4,7 @@ import { join, win32 } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
 import { desktop } from './main-fixture.mjs';
+import { unpackWeek } from '../src/model.ts';
 import { profileId } from '../src/helper-profiles.ts';
 
 const connect = { kind: 'connect', name: 'Desktop' };
@@ -126,6 +127,31 @@ test('window subscriptions transfer a second snapshot only if its revision chang
   act(connect);
   assert.deepEqual(invoke('snapshot', revision), invoke('snapshot'));
 });
+
+test('week transfers preserve entry order, notes and zero overrides across block boundaries', async (t) => {
+  const { invoke, calls } = await desktop(t);
+  const { revision } = invoke('snapshot');
+  assert.throws(() => invoke('history', 0, revision + 1, 'blocks'), /History changed/);
+  assert.deepEqual(unpackWeek(invoke('history', 0, revision, 'blocks')), []);
+  const entries = Array.from({ length: 1025 }, (_, i) => ({
+    id: i + 1,
+    projectId: 1,
+    start: 2050 - 2 * i,
+    end: 2051 - 2 * i,
+    note: 'Review 🕐, "quoted"\n' + i,
+    ...(i === 512 ? { billableMinutes: 0 } : {}),
+  }));
+  t.mock.method(calls.service, 'history', () => entries);
+  assert.deepEqual(invoke('history', 0, revision), entries);
+  const reply = invoke('history', 0, revision, 'blocks');
+  assert.ok('blocks' in reply, 'A busy week should cross the bridge in blocks.');
+  assert.deepEqual(
+    reply.blocks.map((block) => JSON.parse(block).length),
+    [512, 512, 1],
+  );
+  assert.deepEqual(unpackWeek(reply), entries);
+});
+
 test('late local bridge errors revoke access once and preserve disabled state', async (t) => {
   const { calls, act, invoke } = await desktop(t);
   act(connect);

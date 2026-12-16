@@ -987,9 +987,15 @@ function boot() {
     const state = service.snapshot();
     return state.revision === knownRevision ? undefined : state;
   });
-  ipcMain.handle('history', (e, day, revision) => {
+  ipcMain.handle('history', (e, day, revision, format) => {
     trusted(e);
-    return service.history(day, revision);
+    const entries = service.history(day, revision);
+    if (format !== 'blocks' || !entries.length) return entries;
+    // Copy strings through the isolated preload instead of thousands of
+    // individual objects. Bound each string, even on busy weeks.
+    const blocks: string[] = [];
+    for (let i = 0; i < entries.length; i += 512) blocks.push(JSON.stringify(entries.slice(i, i + 512)));
+    return { blocks };
   });
   ipcMain.handle('edit-bounds', (e, projectId, entryId, start, end, revision) => {
     trusted(e);
