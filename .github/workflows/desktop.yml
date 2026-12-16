@@ -140,6 +140,10 @@ jobs:
       - name: Exercise delayed renderer replies
         if: runner.os == 'macOS'
         run: node tests/renderer-cases.mjs
+      - name: Check billing, overage reviews and private exports
+        run: node tests/billing-desktop.mjs
+      - name: Check time-only reports and switching billing on and off
+        run: node tests/tracking-only.mjs
       - if: runner.os == 'macOS'
         run: npm run test:visual -- --macos-15-runner
       - if: runner.os == 'Windows'

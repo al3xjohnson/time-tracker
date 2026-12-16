@@ -128,11 +128,19 @@ These screens show [guided setup](../docs/guide.md#guided-setup), individual ass
 
 [![Edit project](edit-project.png)](edit-project.png)
 
+### Project billing and rounding
+
+[![Studio bills $100 an hour and rounds each entry up to 30 minutes](project-billing.png)](project-billing.png)
+
+### Monthly hour budget
+
+[![Studio flags charges over 20 billable hours a month for review](project-budget.png)](project-budget.png)
+
 ## Time entries
 
-### Add time · Hours
+### Add time · Hours and minutes
 
-[![Add time · Hours](add-time.png)](add-time.png)
+[![Add time · Hours and minutes](add-time.png)](add-time.png)
 
 ### Add time · Date, start and note
 

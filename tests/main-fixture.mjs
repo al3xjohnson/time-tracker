@@ -17,6 +17,9 @@ import * as recovery from '../src/recovery.ts';
 import { Service } from '../src/service.ts';
 import { Tracker } from '../src/store.ts';
 import { awayHandler } from '../src/away.ts';
+import * as billing from '../src/billing.ts';
+import * as billingModel from '../src/billing-model.ts';
+import * as budgetMonitor from '../src/budget-monitor.ts';
 
 const entry = resolve('src/main.ts');
 const load = createRequire(entry);
@@ -45,8 +48,9 @@ function scheduler() {
     tasks.add(timer);
     return timer;
   }
-  function take(ms) {
-    const task = [...tasks].find((task) => task.ms === ms);
+  function take(ms, { newest = false } = {}) {
+    const pending = [...tasks];
+    const task = (newest ? pending.reverse() : pending).find((task) => task.ms === ms);
     if (!task) throw Error('No timer scheduled at ' + ms + 'ms');
     tasks.delete(task);
     return task.callback;
@@ -211,6 +215,19 @@ export async function desktop(t, options = {}) {
   const ipcMain = Object.assign(new EventEmitter(), { handle: (name, fn) => handlers.set(name, fn) });
   const electron = {
     app,
+    Notification: class extends EventEmitter {
+      static isSupported() {
+        return options.notifications !== false;
+      }
+      constructor(value) {
+        super();
+        this.options = value;
+      }
+      show() {
+        if (options.notifications === 'denied') throw Error('OS refusal');
+        (calls.notifications ??= []).push(this);
+      }
+    },
     clipboard: {
       writeText(text) {
         calls.copied = text;
@@ -289,6 +306,9 @@ export async function desktop(t, options = {}) {
   const modules = {
     electron,
     './profile': profile,
+    './billing': billing,
+    './billing-model': billingModel,
+    './budget-monitor': budgetMonitor,
     './helper-profiles': profiles,
     './assistant-setup': assistantSetup,
     '../skills/clockstitch/SKILL.md': readFileSync('skills/clockstitch/SKILL.md', 'utf8'),

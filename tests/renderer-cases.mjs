@@ -54,6 +54,7 @@ try {
       web,
       updates: [],
       history: [],
+      bounds: [],
       backups: [],
       actions: [],
       moves: 0,
@@ -69,6 +70,7 @@ try {
     ipcMain.handle('snapshot', () => f.state);
     ipcMain.handle('updates', (_, op) => defer(f.updates, op));
     ipcMain.handle('history', (_, day, revision) => defer(f.history, { day, revision }));
+    ipcMain.handle('edit-bounds', (_, ...args) => defer(f.bounds, args));
     ipcMain.handle('act', (_, revision, action) => defer(f.actions, { revision, action }));
     ipcMain.handle('backup', (_, task) => defer(f.backups, task));
     ipcMain.handle('setup', () => ({ path: 'Local storage', theme: 'system', moveToApplications: true }));
@@ -358,17 +360,34 @@ try {
   await page.getByText('One', { exact: true }).click();
   const draft = dialog.locator('textarea');
   await draft.fill('Unsubmitted note');
+  const saveEntry = dialog.getByRole('button', { name: 'Save', exact: true });
+  const minute = 60000;
+  await hours.fill('1');
+  await nextFrame();
+  assert.equal(await saveEntry.isDisabled(), true);
+  assert.deepEqual(await pending('bounds'), [[3, 10, past, past + minute, state.revision]]);
   await update({});
+  // A late reply for the previous revision cannot re-enable Save.
+  await reply('bounds', { earliest: 0, latest: now });
+  assert.equal(await saveEntry.isDisabled(), true);
   assert.equal(await draft.inputValue(), 'Unsubmitted note');
   await reply('history', Error('History unavailable'));
+  await reply('bounds', Error('History changed'));
+  assert.equal(await saveEntry.isDisabled(), true);
   assert.equal(await draft.inputValue(), 'Unsubmitted note');
   await update({});
   await reply('history', historicalRows);
+  await reply('bounds', Error('Unavailable'));
+  await go('Try again');
+  await nextFrame();
+  await reply('bounds', { earliest: past - 30 * minute, latest: past + 20 * minute });
+  await dialog.getByRole('button', { name: 'Use 31 min (maximum)' }).waitFor();
   assert.equal(await draft.inputValue(), 'Unsubmitted note');
   // Once the refreshed week confirms a conflicting edit, close the stale form.
   await update({});
   await reply('history', [{ ...historicalRows[0], end: past + 120000, note: 'Changed elsewhere' }]);
   await gone(dialog);
+  await reply('bounds', { earliest: 0, latest: now });
   await see('Changed elsewhere');
   assert.deepEqual(await pending('actions'), []);
 
@@ -379,7 +398,7 @@ try {
   const adjacent = {
     ...entries[0],
     id: 20,
-    start: entries[0].start - 1000,
+    start: entries[0].start - 2648,
     end: entries[0].start,
     note: 'Adjacent',
   };
@@ -409,14 +428,23 @@ try {
   await see('Time entry deleted');
   assert.equal(await page.locator('.undo-notice').count(), 0);
   await go('List');
+  await page.getByText('Adjacent', { exact: true }).click();
+  assert.match(await dialog.locator('.time-preview').innerText(), /\b2[.,]648s recorded/);
+  await go('Cancel');
+  await page.getByText('Instant', { exact: true }).click();
+  assert.match(await dialog.locator('.time-preview').innerText(), /\b0s recorded/);
+  await go('Cancel');
   await page.getByText('Session 4').click();
   assert.equal(await dialog.locator('option').count(), 3);
   await hours.fill('3.5');
-  await dialog.getByText(/overlaps another entry for this project/).waitFor();
-  await go('Cancel');
+  await dialog.getByText(/Moved the start earlier.*to avoid another entry/).waitFor();
+  await go('Save');
+  const shifted = (await reply('actions', {})).action;
+  assert.equal(shifted.start, entries[3].end - 210 * minute);
+  assert.equal(shifted.end, entries[3].end);
   await page.getByText('Session 3').click();
   await hours.fill('5');
-  await dialog.getByText(/This would end in the future/).waitFor();
+  await dialog.getByText(/Moved the start earlier.*future/).waitFor();
   // A programmatic change can exceed the keyboard's maxlength. Reject a
   // duration at the Date limit when adding it to a nonzero start overflows.
   await dialog.locator('[name=minutes]').fill('0');
@@ -428,6 +456,12 @@ try {
   await hours.fill('');
   await go('Adjust times');
   assert.notEqual(await start.inputValue(), '');
+  const exactEnd = dialog.locator('[name=end]');
+  await exactEnd.fill('2026-07-15T15:00');
+  await go('Save');
+  await see('Times cannot be in the future.');
+  assert.match(await exactEnd.inputValue(), /^2026-07-15T15:00(:00)?$/);
+  assert.deepEqual(await pending('actions'), []);
   await go('Cancel');
   await page.getByText('Instant').click();
   await go('Adjust times');
@@ -435,6 +469,56 @@ try {
   const { action } = await reply('actions', {});
   assert.equal(action.start, instant.start);
   assert.equal(action.end, instant.start);
+
+  // Editing the same stopped entry from Timeline and List uses one preview.
+  const recent = { id: 22, projectId: 3, start: now - 15 * minute, end: now, note: 'Just stopped' };
+  await update({ entries: [recent, entries[1]] });
+  await go('Timeline');
+  await page.locator('button.block[title^="Planning"]').click();
+  const minutes = dialog.locator('[name=minutes]');
+  await minutes.fill('30');
+  const previewText = await dialog.locator('.time-preview').innerText();
+  assert.match(previewText, /2:02:15\s*PM – 2:32:15\s*PM/);
+  assert.match(previewText, /Moved the start earlier by 15 min to avoid a future end time/);
+  // Waiting to save must not change which endpoint stays fixed.
+  await page.clock.setFixedTime(now + 30 * minute);
+  await draft.fill('Keep this stop');
+  await go('Save');
+  const corrected = (await reply('actions', {})).action;
+  assert.equal(corrected.start, now - 30 * minute);
+  assert.equal(corrected.end, now);
+  assert.equal(corrected.note, 'Keep this stop');
+  await page.clock.setFixedTime(now);
+  await go('List');
+  const previous = { ...recent, id: 23, start: now - 45 * minute, end: now - 20 * minute, note: 'Earlier' };
+  await update({ entries: [recent, entries[1], previous] });
+  await page.getByText('Just stopped', { exact: true }).click();
+  await draft.fill('Keep this draft');
+  await minutes.fill('30');
+  await dialog
+    .getByText(/Only 20 minutes fit before 2:32:15\s*PM\. The requested duration would end in the future/)
+    .waitFor();
+  assert.ok(await saveEntry.isDisabled());
+  await minutes.press('Enter');
+  assert.deepEqual(await pending('actions'), []);
+  assert.equal(await minutes.inputValue(), '30');
+  await go('Use 20 min (maximum)');
+  await nextFrame();
+  assert.ok(await saveEntry.evaluate((button) => button === document.activeElement));
+  assert.equal(await minutes.inputValue(), '20');
+  assert.equal(await draft.inputValue(), 'Keep this draft');
+  assert.deepEqual(await pending('actions'), []);
+  await go('Save');
+  const maximum = (await reply('actions', { error: 'History changed. Review this entry.' })).action;
+  assert.equal(maximum.start, previous.end);
+  assert.equal(maximum.end, now);
+  await see('History changed. Review this entry.');
+  assert.equal(await draft.inputValue(), 'Keep this draft');
+  // An external correction of just the start makes this draft stale.
+  await update({ entries: [{ ...recent, start: recent.start + minute }, entries[1], previous] });
+  await gone(dialog);
+  console.log('Duration previews, exact time validation and stale edits passed');
+
   await go('Projects');
   await go('Archived');
   await go('Restore');

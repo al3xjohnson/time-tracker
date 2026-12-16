@@ -26,15 +26,21 @@ Click the Windows tray or Mac menu bar icon. Click a project name to edit it, us
 
 **List** holds the session history. **Timeline** shows when projects overlapped. Click a block to edit its duration. If short sessions are too close together, a [numbered control](screenshots/grouped.png) lets you choose one.
 
-[Add time](screenshots/add-time.png) starts with the project and hours. Add a start time, date or note if needed. To fix a past entry, [change its duration](screenshots/edit-time.png) or [adjust the exact times](screenshots/adjust-time.png).
+[Add time](screenshots/add-time.png) and Edit time use the same hours and minutes fields. Add a start time, date or note if needed. To fix a past entry, [change its duration](screenshots/edit-time.png) or [adjust the exact times](screenshots/adjust-time.png).
+
+The duration preview keeps the original start when possible. If the new end would be in the future or overlap another entry on that project, the editor tries an earlier start and keeps the original end. If neither fits, choose the suggested maximum or enter exact times.
 
 ## Projects and reports
 
 [Manage active projects](screenshots/projects.png) or [restore archived projects](screenshots/archived.png). Archiving preserves past entries.
 
-![A week's elapsed time and project totals](screenshots/reports.png)
+![A week's daily bars, elapsed time and project totals](screenshots/reports.png)
 
-Use the arrows to move one day or a whole week. Select the date range to [choose a week](screenshots/week-picker.png). If three projects run from 9 to 10, the report shows one hour elapsed and three project hours. This keeps overlapping work visible without making billing assumptions.
+Use the arrows to move one day, week or month. Select the date range to [choose a week](screenshots/week-picker.png). Select a day in the weekly chart to see its projects. Tracked hours lead the summary. A note appears only when timers overlap. If three projects run from 9 to 10, the report shows three tracked hours with one hour elapsed and two hours of overlap. In Project mix, the donut and expandable rows share the selected metric, currency and percentages.
+
+Week opens with stacked bars and Month with a six-month line graph. Both views keep the metric and graph controls in the same order. Switch between **Bars** and **Lines** without changing the metric or project selection. Both charts are visible by default. **Hide chart** makes room for the project list. Each view remembers its graph style and visibility separately. **Compare hours** pairs tracked and billable time in the chosen style.
+
+Choose [Billing or Budget](docs/guide.md#project-billing-and-hour-budgets) in the project editor, or go straight to either section from the project list. Timers show remaining time and the mini timer flags warnings. Month shows a six-month trend and project shares. Compare tracked and billable hours or select a currency for estimated earnings. Week and **6-month trend** share the chart controls and details in one project list. The colored checkbox changes chart visibility. The name or arrow opens the project. Hover or focus previews the date and total on the chart. The list, sort order and budgets follow the selected report until a click or Enter changes it. The chart moves above the list in narrow windows. Projects that only appear in earlier or later months have a shortcut under **Other months**. The total includes every project. With more than five series, **Top 5** restores the default selection after a change. In stacked bars, gray represents hidden projects. The current month also includes a month-end projection. Project rows start collapsed. Expand one in Day to see individual entries or in Week and Month to see its budget period, usage chart, alert thresholds and daily totals. The budget bar remains visible when the row is closed and identifies the hours it counts when billing is enabled. **Review overages** takes you to the first unresolved decision.
 
 ## Settings and local access
 

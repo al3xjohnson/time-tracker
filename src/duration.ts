@@ -18,8 +18,54 @@ export function durationMs({ hours, minutes }: DurationFields) {
   if (Number.isSafeInteger(ms) && ms > 0 && ms <= 8640000000000000) return ms;
 }
 
+export type EditBounds = { earliest: number; latest: number };
+
+// Each endpoint has its own limit, even if the user chooses another
+// project with an entry inside the original range. Match Tracker.editBounds.
+export function editBounds(
+  entries: Entry[],
+  projectId: number,
+  entryId: number,
+  fixed: TimeRange,
+): EditBounds {
+  let earliest = 0;
+  let latest = Infinity;
+  for (const row of entries) {
+    if (row.projectId !== projectId || row.id === entryId) continue;
+    const end = row.end ?? Infinity;
+    if (row.start < fixed.end) earliest = Math.max(earliest, end);
+    if (end > fixed.start) latest = Math.min(latest, row.start);
+  }
+  return { earliest, latest };
+}
+
+type DurationEdit = {
+  range?: TimeRange;
+  blockedBy?: 'future' | 'overlap';
+  maximum?: number;
+};
+
+// Keep one endpoint exactly as recorded. Never slide an entry into an
+// unrelated gap or silently shorten it to make the requested time fit.
+export function planDurationEdit(
+  fixed: TimeRange,
+  ms: number,
+  now: number,
+  bounds: EditBounds,
+): DurationEdit {
+  const { start, end } = fixed;
+  const forward = Math.min(now, bounds.latest) - start;
+  if (ms <= forward) return { range: { start, end: start + ms } };
+  const blockedBy = bounds.latest < now ? 'overlap' : 'future';
+  const backward = end <= now ? end - bounds.earliest : 0;
+  if (ms <= backward) return { range: { start: end - ms, end }, blockedBy };
+  // The editor accepts whole minutes. Round down so the offered duration
+  // is always safe, including gaps with fractional seconds.
+  return { blockedBy, maximum: Math.floor(Math.max(0, forward, backward) / minute) * minute };
+}
+
 // Find a continuous gap for a new entry in the selected local day. Other
-// projects may run concurrently. Editing an existing session never moves it.
+// projects may run concurrently.
 export function suggestRange(
   entries: Entry[],
   projectId: number,

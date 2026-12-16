@@ -1,5 +1,10 @@
 [
   {
+    "id": "project-report-details",
+    "title": "Explore time and budgets by project",
+    "description": "Expand a project in Reports to see individual entries in Day, or check budget progress and alert thresholds in Week and Month. Choose Hide chart for more room."
+  },
+  {
     "id": "release-highlights",
     "title": "Catch up on past releases",
     "description": "Choose Release history to browse earlier versions. You can return to What’s new from Settings or Help at any time.",

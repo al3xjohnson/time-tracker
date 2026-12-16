@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { hasBillableProject, monthStart, type Period } from '../billing';
 import { createRoot } from 'react-dom/client';
 import { CircleArrowUp, RotateCw, TriangleAlert } from 'lucide-react';
 import {
@@ -30,6 +31,7 @@ import {
   live,
 } from './shared';
 import { Timers } from './Timers';
+import { useBudgets } from './Billing';
 import { Day, History, Reports, Projects, Settings } from './Views';
 import { Bot } from './Integrations';
 import { Highlights, useHighlights } from './Highlights';
@@ -198,7 +200,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [login, setLogin] = useState(!!setup.login);
   const [csv, setCsv] = useState({ busy: false, failed: false, message: '' });
   const [preferencesVisit, visitPreferences] = useState(0);
-  const [weekly, setWeekly] = useState(false);
+  const [selectedPeriod, setPeriod] = useState<Period>();
+  const period = selectedPeriod ?? (state.billing?.policies.length ? 'month' : 'day');
+  const weekly = period === 'week';
   const [past, setPast] = useState<number | null>(null);
   const { sundayStart } = state.settings;
   const visibleClock =
@@ -207,13 +211,19 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     page !== 'bot' &&
     (!past ||
       (page === 'reports' && weekly && weekStart(past, sundayStart) === weekStart(Date.now(), sundayStart)) ||
+      (page === 'reports' && period === 'month' && monthStart(past) === monthStart(Date.now())) ||
       page === 'projects');
   const now = useClock(state, visibleClock, page === 'reports' && weekly),
     today = dayStart(now);
+  const billingEnabled = useMemo(
+    () => hasBillableProject(state, today),
+    [state.projects, state.billing, today],
+  );
   const date = past ?? today;
   const week = weekStart(date, sundayStart);
   const since = state.since ?? -Infinity;
-  const needsHistory = week < since && ['reports', 'day', 'history'].includes(page);
+  const needsHistory =
+    week < since && (page === 'reports' ? period !== 'month' : page === 'day' || page === 'history');
   const [history, setHistory] = useState<{
     week: number;
     revision: number;
@@ -257,6 +267,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   );
   const [error, setError] = useState('');
   const [message, notify] = useState('');
+  const budgets = useBudgets(state, now, notify, page);
   const [undo, setUndo] = useState<{ entry: Entry; revision: number; count: number }>();
   const stopping = useRef<number | null>(null);
   const submitting = useRef<number | null>(null);
@@ -287,7 +298,14 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           if (stopping.current === fresh.id) return current;
           return { ...current, entry: fresh, externallyStopped: true };
         }
-        if (fresh.end !== current.entry.end) return null;
+        if (
+          fresh.end !== current.entry.end ||
+          fresh.start !== current.entry.start ||
+          fresh.projectId !== current.entry.projectId ||
+          fresh.note !== current.entry.note ||
+          fresh.billableMinutes !== current.entry.billableMinutes
+        )
+          return null;
       }
       if (current?.kind === 'stopAll' || current?.kind === 'delete') return null;
       return current;
@@ -434,6 +452,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     act({ kind: live(state, p) ? 'stop' : 'start', id: p.id });
   }
   const ui: UI = {
+    billingEnabled,
+    budgets,
     theme,
     setTheme: async (next) => {
       try {
@@ -445,18 +465,28 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     },
     update,
     updateBannerVisible,
+    period,
+    setPeriod,
     backupConfigured,
     highlights,
-    weekly,
-    setWeekly,
     state: displayed,
     undo:
       undo?.revision === revision
         ? {
             count: undo.count,
             restore: () => {
-              const { projectId, start, end, note } = undo.entry;
-              void send({ kind: 'save', projectId, start, end, note }, undo.revision);
+              const { projectId, start, end, note, billableMinutes } = undo.entry;
+              void send(
+                {
+                  kind: 'save',
+                  projectId,
+                  start,
+                  end,
+                  note,
+                  ...(billableMinutes !== undefined && { billableMinutes }),
+                },
+                undo.revision,
+              );
             },
             dismiss: () => setUndo(undefined),
           }

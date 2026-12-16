@@ -65,6 +65,32 @@ const migrations = [
       db.exec("DELETE FROM preferences WHERE key IN ('connector','control')");
     },
   },
+  {
+    version: 5,
+    apply(db: DatabaseSync) {
+      // Keep the original time rows intact. An absent override means automatic billing,
+      // while an explicit zero preserves work the user chose not to charge.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS billing_overrides(
+          entryId INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+          minutes INTEGER NOT NULL CHECK(minutes BETWEEN 0 AND 60000000)
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS billing_defaults(
+          effective TEXT PRIMARY KEY, rounding TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS billing_policies(
+          projectId INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          effective TEXT NOT NULL, terms TEXT NOT NULL, PRIMARY KEY(projectId,effective)
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS billing_reviews(
+          projectId INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          key TEXT NOT NULL, decision TEXT NOT NULL CHECK(decision IN ('bill','exclude')),
+          PRIMARY KEY(projectId,key)
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS budget_alerts(digest BLOB PRIMARY KEY) WITHOUT ROWID;
+      `);
+    },
+  },
 ];
 
 export const schemaVersion = migrations.length;

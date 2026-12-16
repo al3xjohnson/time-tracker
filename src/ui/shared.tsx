@@ -1,4 +1,6 @@
 import { type CSSProperties, type ReactNode, useEffect, useState } from 'react';
+import { budgetTime, type BudgetUpdate } from '../budget';
+import type { Period } from '../billing';
 import {
   Layers,
   Trophy,
@@ -11,8 +13,6 @@ import {
   Play,
   Square,
   Plus,
-  CalendarDays,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Timer,
@@ -70,19 +70,22 @@ export const pages = {
 } as const;
 export type Page = keyof typeof pages;
 export const destinations = ['history', 'projects', 'reports', 'settings'] as const;
+export type ProjectSection = 'details' | 'billing' | 'budget';
 export type Editor =
-  | { kind: 'project'; project?: Project }
+  | { kind: 'project'; project?: Project; section?: ProjectSection }
   | { kind: 'add'; projectId?: number; date: number }
   | { kind: 'session'; entry: Entry; externallyStopped?: boolean; date: number }
   | { kind: 'stopAll' }
   | { kind: 'delete'; id: number };
 export type UI = {
+  billingEnabled: boolean;
+  budgets?: BudgetUpdate;
   update?: UpdateStatus;
   updateBannerVisible: boolean;
+  period: Period;
+  setPeriod: (value: Period) => void;
   highlights: { unread: boolean; since?: string };
   backupConfigured: boolean;
-  weekly: boolean;
-  setWeekly: (value: boolean) => void;
   state: State;
   now: number;
   setup: Setup;
@@ -235,13 +238,10 @@ export function NewProject({ ui }: { ui: UI }) {
     </button>
   );
 }
-export function AddTime({ ui, link = false }: { ui: UI; link?: boolean }) {
+export function AddTime({ ui }: { ui: UI }) {
   if (!ui.state.projects.some((p) => !p.archived)) return null;
   return (
-    <button
-      className={link ? 'loc tlink' : 'primary'}
-      onClick={() => ui.open({ kind: 'add', date: ui.date })}
-    >
+    <button className="primary" onClick={() => ui.open({ kind: 'add', date: ui.date })}>
       <Plus />
       Add time
     </button>
@@ -251,6 +251,13 @@ export function AddTime({ ui, link = false }: { ui: UI; link?: boolean }) {
 const rangeTitle = (start: number) => dateLabel(start, true) + ' – ' + dateLabel(addDays(start, 6), true);
 function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number }) {
   const { sundayStart } = ui.state.settings;
+  const last = addDays(first, 6);
+  const year = new Date(today).getFullYear();
+  const range = new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: [first, last].every((t) => new Date(t).getFullYear() === year) ? undefined : 'numeric',
+  }).formatRange(first, last);
   const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   if (sundayStart) weekdays.unshift(weekdays.pop()!);
   // Open on the month containing the middle of the selected week.
@@ -295,11 +302,10 @@ function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number 
         className="weekrange"
         popoverTarget="report-weeks"
         title="Choose week"
+        aria-description={rangeTitle(first)}
         onClick={() => setMonth(addDays(first, 3))}
       >
-        <CalendarDays />
-        <span aria-live="polite">{rangeTitle(first)}</span>
-        <ChevronDown />
+        <span aria-live="polite">{range}</span>
       </button>
       <div popover="auto" id="report-weeks" className="weekmenu" role="group" aria-label="Choose week">
         <div className="spread">
@@ -346,7 +352,7 @@ export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
   const days = weekly ? 7 : 1;
   const period = weekly ? 'week' : 'day';
   return (
-    <div className={weekly ? 'row picker weekly' : 'row picker'}>
+    <div className="row picker">
       <button
         className="iconbutton"
         title={'Previous ' + period}
@@ -358,7 +364,7 @@ export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
         <WeekRange ui={ui} first={first} today={today} />
       ) : (
         <label className="datelabel">
-          <span>{dateLabel(ui.date, true)}</span>
+          <span aria-live="polite">{dateLabel(ui.date, true)}</span>
           <input
             aria-label="Choose day"
             type="date"
@@ -435,26 +441,47 @@ export function Running({ ui }: { ui: UI }) {
     </div>
   );
 }
+// Short completed entries must stay distinguishable from zero. Timers and
+// editable timestamps still use the precise clock format.
+export function entryTime(ms: number, seconds: boolean) {
+  if (ms < 60_000) return budgetTime(ms);
+  const remainder = Math.floor(ms / 1000) % 60;
+  return span(ms) + (seconds && remainder ? ' ' + remainder + 's' : '');
+}
+
 export function Stats({
-  data,
-  exact = false,
-  seconds = true,
+  data: { total, elapsed },
+  billable,
+  report = false,
+  children,
 }: {
-  data: ReturnType<typeof summary>;
-  exact?: boolean;
-  seconds?: boolean;
+  data: Pick<ReturnType<typeof summary>, 'total' | 'elapsed'>;
+  billable?: number;
+  report?: boolean;
+  children?: ReactNode;
 }) {
-  const format = exact ? (n: number) => duration(n, seconds) : span;
+  const extra = total - elapsed;
   return (
-    <div className="row">
-      <div className="stat">
-        <strong>{format(data.elapsed)}</strong>
-        <small>Elapsed</small>
+    <div className={report ? 'report-summary' : 'time-totals'}>
+      <div className={report ? 'reporthead billing-totals' : 'row'}>
+        <div className="stat">
+          <strong title={duration(total)}>{span(total)}</strong>
+          <small>Tracked hours</small>
+        </div>
+        {billable !== undefined && (
+          <div className="stat timeline-billing">
+            <strong>{span(billable)}</strong>
+            <small>Billable hours</small>
+          </div>
+        )}
+        {children}
       </div>
-      <div className="stat">
-        <strong>{format(data.total)}</strong>
-        <small>Project hours</small>
-      </div>
+      {extra > 0 && (
+        <small className="overlap-note" title={duration(elapsed) + ' elapsed'}>
+          {span(total) !== span(elapsed) && <>{span(elapsed)} elapsed · </>}
+          {budgetTime(extra)} added by overlapping timers
+        </small>
+      )}
     </div>
   );
 }

@@ -3,8 +3,11 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { Tracker } from './store';
 import { Backups } from './backups';
 import { TransferFiles } from './transfer-files';
-import type { BackupReply, Data } from './model';
-import type { BackupJob, Request } from './backup-client';
+import type { Data } from './model';
+import type { BackupJob, Request, WorkerReply } from './backup-client';
+import { loadPeriod, report } from './billing-report';
+import { loadMeters } from './budget';
+import { reportCsv } from './billing-csv';
 
 const dir: string = workerData;
 const store = new Tracker(databasePath(dir));
@@ -23,8 +26,17 @@ function check() {
   if (!cache || cache.version !== version) cache = { version, data: store.current() };
   return backups.automatic(cache.data);
 }
-function execute(job: BackupJob): BackupReply {
+function execute(job: BackupJob): WorkerReply {
   switch (job.kind) {
+    case 'meters':
+      return { meters: loadMeters(store, job.now) };
+    case 'billing-report':
+      return { report: report(loadPeriod(store, job.query), job.query, Date.now()) };
+    case 'billing-csv': {
+      const data = loadPeriod(store, job.query);
+      transfers.writeCsv(job.file, reportCsv(data, job.query, Date.now(), job.hidden, job.trackingOnly));
+      return {};
+    }
     case 'csv-write':
       return { transfer: transfers.write(job.file) };
     case 'csv-read':
@@ -67,11 +79,21 @@ function execute(job: BackupJob): BackupReply {
 }
 const port = parentPort!;
 port.on('message', ({ id, job }: Request) => {
-  let reply: BackupReply;
+  let reply: WorkerReply;
   try {
     reply = execute(job);
   } catch (error) {
-    reply = backups.failure(error);
+    reply =
+      job.kind === 'billing-report' || job.kind === 'meters'
+        ? { error: 'Could not calculate this report. Try again.' }
+        : job.kind === 'billing-csv'
+          ? {
+              error:
+                'Could not save the ' +
+                (job.trackingOnly ? 'time' : 'billing') +
+                ' CSV. Check the file name and folder permissions.',
+            }
+          : backups.failure(error);
   }
   if (job.kind === 'close') store.close();
   port.postMessage({ id, reply });
