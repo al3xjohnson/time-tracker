@@ -72,7 +72,7 @@ export async function desktop(t, options = {}) {
     argv: [],
     resourcesPath: join(home, 'Resources'),
     execPath: join(home, 'Clockstitch.exe'),
-    env: { LOCALAPPDATA: join(home, 'Local') },
+    env: { SystemRoot: join(home, 'Windows'), LOCALAPPDATA: join(home, 'Local') },
     umask() {},
   };
   const app = Object.assign(new EventEmitter(), {
@@ -203,6 +203,9 @@ export async function desktop(t, options = {}) {
     showOpenDialogSync: () => ['example.sqlite'],
   };
   const shell = {
+    openExternal: async (url) => {
+      calls.launches.push(url);
+    },
     openPath: async (path) => {
       calls.launches.push(path);
       return '';
@@ -328,9 +331,16 @@ export async function desktop(t, options = {}) {
       },
     },
     './away': { awayHandler: (review) => awayHandler(review, () => clock.now) },
+    'node:module': {
+      createRequire: () => () => (reply) => reply(options.macPermission ?? 'allowed'),
+    },
     'node:child_process': {
-      execFile(command, args, options, done) {
-        calls.helper = { command, args, options };
+      execFile(command, args, settings, done) {
+        if (command.endsWith('powershell.exe')) {
+          calls.permissionArgs = args;
+          return done(null, { stdout: options.toastSetting ?? 'Enabled' });
+        }
+        calls.helper = { command, args, options: settings };
         done(null, { stdout: JSON.stringify({ running: 'invalid' }) });
       },
     },

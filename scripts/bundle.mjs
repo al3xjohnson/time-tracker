@@ -1,4 +1,5 @@
 import { flipFuses, FuseV1Options as F, FuseVersion } from '@electron/fuses';
+import headers from 'node-api-headers';
 import { packager } from '@electron/packager';
 import { mkdir, readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -38,6 +39,28 @@ export async function bundleApp(platform, arch, out) {
     win32metadata: { CompanyName: 'Clockstitch', FileDescription: 'Clockstitch time tracker' },
   });
   if (mac) {
+    execFileSync('xcrun', [
+      'clang',
+      '-bundle',
+      '-undefined',
+      'dynamic_lookup',
+      '-arch',
+      'arm64',
+      '-arch',
+      'x86_64',
+      '-mmacosx-version-min=12.0',
+      '-O2',
+      '-fobjc-arc',
+      '-framework',
+      'Foundation',
+      '-framework',
+      'UserNotifications',
+      '-I',
+      headers.include_dir,
+      'scripts/notification-permission.m',
+      '-o',
+      resolve(dir, 'Clockstitch.app/Contents/Resources/notification-permission.node'),
+    ]);
     const helpers = resolve(dir, 'Clockstitch.app/Contents/Helpers');
     await mkdir(helpers, { recursive: true });
     execFileSync('xcrun', [
