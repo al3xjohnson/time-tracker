@@ -513,20 +513,19 @@ try {
   await click('New project');
   await page.getByLabel('Project name').fill('Unsaved project');
   if (process.platform === 'win32') {
-    const cli = join(config.args[0], '..', 'clockstitch.cmd');
+    assert.equal(existsSync(join(config.args[0], '..', 'clockstitch.cmd')), false);
     const invoke = (args) =>
       promisify(execFile)(
-        process.env.ComSpec || 'cmd.exe',
-        ['/d', '/s', '/c', '""' + cli + '" ' + args + '"'],
+        config.command,
+        [config.args[0], '--profile', config.env.CLOCKSTITCH_PROFILE, ...args],
         {
-          env: { ...env, CLOCKSTITCH_PROFILE: config.env.CLOCKSTITCH_PROFILE },
-          windowsVerbatimArguments: true,
+          env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
           timeout: 10000,
         },
       );
-    const projects = JSON.parse((await invoke('projects')).stdout);
+    const projects = JSON.parse((await invoke(['projects'])).stdout);
     assert.equal(projects.projects.length, 5);
-    const creating = invoke('create "Wrapper Project"').then(
+    const creating = invoke(['create', 'Wrapper Project']).then(
       () => false,
       () => true,
     );
@@ -570,7 +569,7 @@ try {
   await waitForState((s) => !!s.clients, false);
   await off();
   await assert.rejects(helper('status'), /revoked/);
-  // Run the actual pasted command, including the installed PowerShell + .cmd path.
+  // Run the actual pasted command, including the installed PowerShell path.
   await click('Connect an assistant');
   await selector().selectOption('grok');
   assert.equal(await page.getByLabel('Assistant name').inputValue(), 'Grok Bot');
@@ -612,7 +611,11 @@ try {
   await page.getByLabel('Permissions for Grok Bot').selectOption('routine');
   await click('Allow routine changes');
   await waitForState((s) => s.clients[0].access, 'routine');
-  const recorded = await localCommand('add ' + project.id + ' 2024-04-15 30 grokTest1');
+  const localDate = (daysAgo) => {
+    const d = new Date(Date.now() - daysAgo * 86400000);
+    return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+  };
+  const recorded = await localCommand('add ' + project.id + ' ' + localDate(2) + ' 30 grokTest1');
   assert.equal(Date.parse(recorded.end) - Date.parse(recorded.start), 30 * 60000);
   assert.equal((await data()).activity[0].source, 'Grok Bot');
   await click('Recent activity');
@@ -682,7 +685,7 @@ try {
       arguments: { projectId: 1, date: '2024-04-17', minutes: 90, requestId: 'meeting' },
     };
     assert.equal((await second.callTool(add)).isError, true);
-    const logged = await paired('add', '1', '2024-04-16', '120', 'session1');
+    const logged = await paired('add', '1', localDate(3), '120', 'session1');
     assert.ok(logged.entryId);
     assert.equal((await data()).pending, null);
     await click('Recent activity');

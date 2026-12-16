@@ -5,9 +5,11 @@ import {
   copyFileSync,
   realpathSync,
   readFileSync,
+  readSync,
   writeFileSync,
   closeSync,
   fsyncSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -16,6 +18,7 @@ import {
   rmSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import * as z from 'zod';
 import {
@@ -36,13 +39,33 @@ import { billingTables, hasBillingTables } from './billing-store';
 
 const filePattern = /^Clockstitch-(\d{13})-(auto|manual|safety|import|upgrade)-[a-f0-9]{8}\.sqlite$/;
 const baseTables = ['clockstitch_backup', 'preferences', 'projects', 'sessions'];
+const maxBackupBytes = 256 * 1024 * 1024;
+const sqliteMagic = Buffer.from('SQLite format 3\0');
+const tableColumns: Record<string, readonly string[]> = {
+  clockstitch_backup: ['version', 'created', 'kind', 'checksum'],
+  preferences: ['key', 'value'],
+  projects: ['id', 'name', 'color', 'icon', 'pinned', 'archived'],
+  sessions: ['id', 'projectId', 'start', 'end', 'note'],
+  billing_defaults: ['effective', 'rounding'],
+  billing_overrides: ['entryId', 'minutes'],
+  billing_policies: ['projectId', 'effective', 'terms'],
+  billing_reviews: ['projectId', 'key', 'decision'],
+};
+const allowedIndexes = new Set([
+  'CREATE UNIQUE INDEX one_running ON sessions(projectId) WHERE end IS NULL',
+  'CREATE INDEX by_time ON sessions(projectId,start,end)',
+  'CREATE INDEX by_end ON sessions(end,start)',
+  'CREATE INDEX by_project_end ON sessions(projectId,end)',
+]);
+const safeChecks =
+  /\bCHECK\s*\(\s*(?:end\s+IS\s+NULL\s+OR\s+end\s*>=\s*start|minutes\s+BETWEEN\s+0\s+AND\s+60000000|decision\s+IN\s*\(\s*'bill'\s*,\s*'exclude'\s*\))\s*\)/gi;
+const noFollow = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW;
 const hour = 3600000;
 const isId = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
 const isInstant = (n: unknown) =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= 8640000000000000;
 const id = z.custom<number>(isId);
 const instant = z.custom<number>(isInstant);
-const entryFields = new Set(['id', 'projectId', 'start', 'end', 'note', 'billableMinutes']);
 const content = z.strictObject({
   projects: z.array(z.strictObject({ ...projectFields, id, archived: z.boolean() })),
   billing: billingSchema.optional(),
@@ -138,10 +161,6 @@ function validator(data: Omit<Data, 'entries'>) {
 // Validate the exact rows being hashed. A preview only counts sessions and
 // running projects. Only a full read needs to keep the session list.
 function scanBackup(db: DatabaseSync, created: number, kind: BackupKind, visit?: (entry: Entry) => void) {
-  // Every row has the same SQLite columns. Check the stored fields once,
-  // before streaming any values or joining the optional billing override.
-  const fields = db.prepare('SELECT * FROM sessions').columns();
-  if (fields.some(({ name }) => !entryFields.has(name))) throw Error(invalid);
   const rows = snapshotRows(db);
   const { data, hasOverrides } = rows;
   const validate = validator(data);
@@ -161,35 +180,81 @@ function scanBackup(db: DatabaseSync, created: number, kind: BackupKind, visit?:
   return { data, version, checksum, sessions };
 }
 
+function checkBackupFile(file: string, stage?: number) {
+  if (!lstatSync(file).isFile()) throw Error(invalid);
+  for (const suffix of ['-wal', '-shm', '-journal'])
+    if (lstatSync(file + suffix, { throwIfNoEntry: false })) throw Error(invalid);
+  const fd = openSync(file, constants.O_RDONLY | noFollow);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size < 100 || stat.size > maxBackupBytes) throw Error(invalid);
+    const header = Buffer.alloc(100);
+    if (readSync(fd, header, 0, 100, 0) < 100 || !header.subarray(0, 16).equals(sqliteMagic))
+      throw Error(invalid);
+    if (header[18] === 2 || header[19] === 2) throw Error(invalid);
+    if (stage !== undefined) {
+      // Read only the bounded file we opened, even if its path is replaced.
+      const chunk = Buffer.allocUnsafe(Math.min(stat.size, 1024 * 1024));
+      for (let offset = 0; offset < stat.size;) {
+        const n = readSync(fd, chunk, 0, Math.min(chunk.length, stat.size - offset), offset);
+        if (!n) throw Error(invalid);
+        writeFileSync(stage, chunk.subarray(0, n));
+        offset += n;
+      }
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function readBackupHeader(file: string) {
   let db: DatabaseSync | undefined;
   try {
-    if (!lstatSync(file).isFile()) throw Error(invalid);
-    db = new DatabaseSync(file, { readOnly: true, allowExtension: false });
+    checkBackupFile(file);
+    db = new DatabaseSync(pathToFileURL(file).href + '?immutable=1', {
+      readOnly: true,
+      allowExtension: false,
+    });
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;');
     const version = Number(db.prepare('PRAGMA user_version').get()?.user_version) || 1;
     if (version !== 1 && version !== 2) throw Error(invalid);
     const expected = version === 1 ? baseTables : [...billingTables, ...baseTables];
-    const tables = db
-      .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+    const listed = db
+      .prepare(
+        "SELECT name, type FROM pragma_table_list WHERE schema='main' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      )
+      .all();
+    const schemas = db
+      .prepare("SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'")
       .all();
     if (
-      tables.length !== expected.length ||
-      tables.some((table, i) => table.name !== expected[i]) ||
-      db
-        .prepare(
-          "SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view') OR upper(sql) LIKE 'CREATE VIRTUAL%'",
-        )
-        .get() ||
+      listed.length !== expected.length ||
+      listed.some((table, i) => table.name !== expected[i] || table.type !== 'table') ||
+      schemas.some((row) => {
+        const sql = String(row.sql ?? '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (row.type === 'table') return /\bCHECK\b/i.test(sql.replace(safeChecks, ''));
+        if (row.type === 'index') return row.sql !== null && !allowedIndexes.has(sql);
+        return true;
+      }) ||
+      expected.some((table) => {
+        const cols = db!.prepare('PRAGMA table_xinfo(' + table + ')').all();
+        const want = tableColumns[table];
+        return cols.length !== want.length || cols.some((c, i) => c.name !== want[i] || c.hidden !== 0);
+      }) ||
       db.prepare("SELECT 1 FROM preferences WHERE key IN ('connector','control') AND value<>0").get() ||
       db.prepare('SELECT 1 FROM preferences GROUP BY key HAVING COUNT(*)>1').get() ||
       (version === 2 &&
-        db
-          .prepare(
-            `SELECT 1 FROM billing_overrides b LEFT JOIN sessions s ON s.id=b.entryId
-             WHERE s.id IS NULL OR b.minutes IS NULL LIMIT 1`,
-          )
-          .get()) ||
+        (db.prepare('SELECT 1 FROM billing_overrides GROUP BY entryId HAVING COUNT(*)>1').get() ||
+          db
+            .prepare(
+              `SELECT 1 FROM billing_overrides b LEFT JOIN sessions s ON s.id=b.entryId
+               WHERE s.id IS NULL OR b.minutes IS NULL LIMIT 1`,
+            )
+            .get() ||
+          db.prepare('SELECT 1 FROM billing_defaults WHERE length(rounding)>2048 LIMIT 1').get() ||
+          db.prepare('SELECT 1 FROM billing_policies WHERE length(terms)>4096 LIMIT 1').get())) ||
       db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok' ||
       db.prepare('PRAGMA foreign_key_check').get()
     )
@@ -241,24 +306,36 @@ export function readBackup(file: string) {
 
 export type Snapshot = ReturnType<typeof verifyBackup>;
 
-// Keep the verified read transaction open through approval and insertion.
-// A concurrent write or path replacement cannot change the selected rows.
+// SQLite immutable readers take no locks. Verify and restore from one
+// private copy so a sync client cannot change rows between the two scans.
 export function restoreBackup(
+  dir: string,
   file: string,
   store: Tracker,
   confirm: (source: Snapshot) => 'stop' | 'resume' | 'cancel',
 ) {
-  const { db, source } = openVerified(file);
+  const staged = join(dir, '.Clockstitch-restore-' + randomUUID() + '.partial');
+  const fd = openSync(staged, 'wx', 0o600);
   try {
-    const choice = confirm(source);
-    if (choice === 'cancel') return false;
-    // Validation needs newest first. Insertion can use the original primary
-    // key order, avoiding a second sort and random writes to the destination.
-    const { entries } = snapshotRows(db, 'id');
-    store.replace({ ...source.data, entries }, source.created, choice === 'resume');
-    return true;
+    try {
+      checkBackupFile(file, fd);
+    } finally {
+      closeSync(fd);
+    }
+    const { db, source } = openVerified(staged);
+    try {
+      const choice = confirm(source);
+      if (choice === 'cancel') return false;
+      // Validate newest first. Insert in primary key order to avoid a
+      // second sort and random writes to the destination.
+      const { entries } = snapshotRows(db, 'id');
+      store.replace({ ...source.data, entries }, source.created, choice === 'resume');
+      return true;
+    } finally {
+      db.close();
+    }
   } finally {
-    db.close();
+    rmSync(staged, { force: true });
   }
 }
 
@@ -340,20 +417,28 @@ class BackupCopies {
   private resolveFolder(path: string) {
     if (!path) throw Error('Choose an existing folder.');
     const folder = canonicalPath(path);
-    if (!lstatSync(folder).isDirectory()) throw Error('Choose an existing folder.');
+    const stat = lstatSync(folder);
+    if (!stat.isDirectory()) throw Error('Choose an existing folder.');
     const dataDir = canonicalPath(dirname(this.local));
     const rel = relative(dataDir, folder);
     if (!rel || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)))
       throw Error('Choose a folder outside the local Backups folder and data directory.');
-    return folder;
+    return { folder, dev: stat.dev, ino: stat.ino };
+  }
+  private verifyFolder(expected: { folder: string; dev: number; ino: number }) {
+    const current = this.resolveFolder(expected.folder);
+    if (current.folder !== expected.folder || current.dev !== expected.dev || current.ino !== expected.ino)
+      throw Error('Destination changed.');
   }
   select(path: string | null, cleanup: boolean) {
-    const folder = path === null ? null : this.resolveFolder(path);
+    const folder = path === null ? null : this.resolveFolder(path).folder;
     const existing = folder && folder === this.settings?.folder ? this.settings : undefined;
     this.save(folder ? { pending: [], managed: [], ...existing, folder, cleanup } : undefined);
     this.warning = '';
   }
-  private publish(folder: string, file: string, checksum: string) {
+  private publish(destination: { folder: string; dev: number; ino: number }, file: string, checksum: string) {
+    const { folder } = destination;
+    this.verifyFolder(destination);
     const source = join(this.local, file);
     const target = join(folder, file);
     if (lstatSync(target, { throwIfNoEntry: false })) {
@@ -365,14 +450,16 @@ class BackupCopies {
     // before any bytes enter the selected sync folder.
     if (verifyBackup(source).checksum !== checksum) throw Error(invalid);
     try {
+      this.verifyFolder(destination);
       copyFileSync(source, temp, constants.COPYFILE_EXCL);
       if (verifyBackup(temp).checksum !== checksum) throw Error(invalid);
-      const fd = openSync(temp, 'r+');
+      const fd = openSync(temp, process.platform === 'win32' ? 'r+' : constants.O_RDWR | noFollow);
       try {
         fsyncSync(fd);
       } finally {
         closeSync(fd);
       }
+      this.verifyFolder(destination);
       renameSync(temp, target);
     } finally {
       try {
@@ -384,7 +471,8 @@ class BackupCopies {
   }
   // Only manage automatic files published by this installation. Never discover
   // deletion candidates by scanning a shared folder or guessing from a name.
-  private prune(folder: string, managed: CopyRecord[]) {
+  private prune(destination: { folder: string; dev: number; ino: number }, managed: CopyRecord[]) {
+    const { folder } = destination;
     const days = new Set<number>();
     let failed = false;
     // Missing files must not push the remaining recovery points out of retention.
@@ -405,12 +493,14 @@ class BackupCopies {
         days.add(day);
         if (index < 5 || daily) return true;
         try {
+          this.verifyFolder(destination);
           const path = join(folder, record.file);
           const backup = verifyBackup(path);
           if (backup.kind !== 'auto' || backup.checksum !== record.checksum || backup.created !== created) {
             failed = true;
             return false;
           }
+          this.verifyFolder(destination);
           rmSync(path);
           return false;
         } catch {
@@ -441,21 +531,23 @@ class BackupCopies {
         lstatSync(join(this.local, file), { throwIfNoEntry: false })?.isFile(),
       );
       const { folder } = next;
-      if (this.resolveFolder(folder) !== folder) throw Error('Destination changed.');
+      const destination = this.resolveFolder(folder);
+      if (destination.folder !== folder) throw Error('Destination changed.');
       const remaining: CopyRecord[] = [];
       const managed = new Map(next.managed.map((record) => [record.file, record]));
       let copiedAt = next.copiedAt;
       for (const item of pending) {
         try {
-          this.publish(folder, item.file, item.checksum);
+          this.publish(destination, item.file, item.checksum);
           if (next.cleanup && item.file.includes('-auto-')) managed.set(item.file, item);
           copiedAt = this.clock();
         } catch {
           remaining.push(item);
         }
       }
+      this.verifyFolder(destination);
       const { kept, failed } = next.cleanup
-        ? this.prune(folder, [...managed.values()])
+        ? this.prune(destination, [...managed.values()])
         : { kept: next.managed, failed: false };
       next = { ...next, copiedAt, pending: remaining, managed: kept };
       if (JSON.stringify(next) !== JSON.stringify(this.settings)) this.save(next);
@@ -736,7 +828,7 @@ export class Backups {
       state.pending
     )
       throw Error('Clockstitch changed. Review the backup again before restoring.');
-    restoreBackup(selected.file, this.store, (source) => {
+    restoreBackup(dirname(this.folder), selected.file, this.store, (source) => {
       if (source.checksum !== selected.checksum) throw Error('The file changed. Choose the backup again.');
       try {
         this.create('safety');

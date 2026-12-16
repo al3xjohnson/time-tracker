@@ -736,6 +736,30 @@ try {
     await update({ pending: null });
     await gone(dialog);
   }
+  // An assistant can be disconnected before the reply reaches this window.
+  // A denied request must never be announced as a successful timer change.
+  await update({
+    pending: {
+      id: 'disconnect',
+      source: 'Work',
+      expires: now + 30000,
+      op: 'stop',
+      projectId: projects[0].id,
+    },
+  });
+  await go('Deny & disconnect');
+  await update({ pending: null, clients: [] });
+  await gone(dialog);
+  assert.deepEqual((await reply('actions', {})).action, {
+    kind: 'answer',
+    request: 'disconnect',
+    decision: 'disconnect',
+  });
+  await nextFrame();
+  assert.equal(
+    await page.locator('[role="status"] .toast').innerText(),
+    'Request denied and assistant disconnected',
+  );
   console.log('Assistant undo and entry request confirmations passed');
 
   // Check Chromium's accessibility tree before scrolling or focusing a row.

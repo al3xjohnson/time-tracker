@@ -21,7 +21,7 @@ export function recoverDatabase(
   let saved: string, staged: string, files: string[];
   const clean = new Tracker(':memory:');
   try {
-    if (!restoreBackup(file, clean, confirm)) return false;
+    if (!restoreBackup(dir, file, clean, confirm)) return false;
     files = ['', '-journal', '-wal', '-shm'].filter((suffix) => {
       const stat = lstatSync(database + suffix, { throwIfNoEntry: false });
       if (stat && !stat.isFile()) throw Error('Cannot safely set aside the damaged database.');

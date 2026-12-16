@@ -457,7 +457,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           import: 'CSV import approved',
           export: 'CSV export approved',
         };
-        if (a.decision === 'deny') notify('Request denied');
+        if (a.decision === 'disconnect') notify('Request denied and assistant disconnected');
+        else if (a.decision === 'deny') notify('Request denied');
         else notify(messages[state.pending.op]);
       }
       return true;

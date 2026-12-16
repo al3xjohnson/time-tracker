@@ -262,6 +262,10 @@ test('rejects invalid files, path traversal, tampering and file replacement with
   const alternate = b.create('manual');
   copyFileSync(join(b.folder, alternate.file), external);
   await assert.rejects(restore(svc, b, preview.token, false), /file changed/);
+  assert.deepEqual(
+    readdirSync(dir).filter((f) => f.endsWith('.partial')),
+    [],
+  );
   const copy = new DatabaseSync(path);
   try {
     copy.exec("UPDATE projects SET name='Altered'");
@@ -328,14 +332,16 @@ test('blocked safety backup and failed transaction leave current data intact, au
 });
 
 test('restore streams the same verified rows across a concurrent change to the backup', (t) => {
-  const { store, b, project, external, state } = fixture(t);
+  const { dir, store, b, project, external, state } = fixture(t);
   project('Original');
-  const entries = Array.from({ length: 1025 }, (_, i) => ({
+  // The file must exceed SQLite's page cache. Otherwise a second scan of
+  // a changed file can appear consistent by reusing only cached pages.
+  const entries = Array.from({ length: 8193 }, (_, i) => ({
     id: i + 1,
     projectId: 1,
     start: 2 * i,
     end: 2 * i + 1,
-    note: 'Original ' + i,
+    note: 'Original ' + i + 'x'.repeat(350),
     ...(i === 0 ? { billableMinutes: 0 } : {}),
   }));
   store.replace({ ...store.snapshot(), entries }, startTime, true);
@@ -343,7 +349,6 @@ test('restore streams the same verified rows across a concurrent change to the b
   copyFileSync(join(b.folder, b.create('manual').file), file);
   const writer = new DatabaseSync(file);
   try {
-    writer.exec('PRAGMA journal_mode=WAL');
     store.commit({ kind: 'delete', id: 1 });
     const preview = b.preview(file, state());
     assert.equal(preview.sessions, entries.length);
@@ -356,7 +361,11 @@ test('restore streams the same verified rows across a concurrent change to the b
     b.restore(preview.token, true, state());
     assert.equal(writer.prepare('SELECT note FROM sessions WHERE id=1').get()!.note, 'Changed');
     assert.deepEqual({ ...store.entry(1) }, entries[0]);
-    assert.deepEqual({ ...store.entry(1025) }, entries[1024]);
+    assert.deepEqual({ ...store.entry(entries.length) }, entries.at(-1));
+    assert.deepEqual(
+      readdirSync(dir).filter((f) => f.endsWith('.partial')),
+      [],
+    );
     assert.equal(store.current().entries.length, 0);
   } finally {
     writer.close();
@@ -440,7 +449,9 @@ test('startup recovery preserves damaged SQLite files and ignores other startup 
     recoverDatabase(destination, backup, () => 'cancel'),
     false,
   );
+  assert.deepEqual(readdirSync(destination), ['clockstitch.sqlite']);
   assert.throws(() => recoverDatabase(destination, live, () => 'stop'), /intact/);
+  assert.deepEqual(readdirSync(destination), ['clockstitch.sqlite']);
   assert.equal(readFileSync(live, 'utf8'), 'damaged data');
   writeFileSync(live + '-wal', 'preserve wal');
   writeFileSync(live + '-shm', 'preserve shm');
@@ -1144,6 +1155,51 @@ test('retention preserves damaged and mislabeled files even after they expire', 
   assert.equal(readFileSync(join(b.folder, damaged), 'utf8'), 'corrupt');
   assert.equal(readBackup(join(b.folder, mislabeled)).kind, 'manual');
   assert.equal(b.status().items.length, 13);
+});
+
+test('readBackup rejects WAL-mode files, sidecars, symlinks, expression indexes, generated columns and unsafe CHECKs', (t) => {
+  const { b, dir, project } = fixture(t);
+  project('Safe');
+  const makeCopy = (name: string) => {
+    const file = join(dir, name);
+    copyFileSync(join(b.folder, b.create('manual').file), file);
+    return file;
+  };
+  // WAL-mode SQLite file and sibling sidecars
+  const walFile = makeCopy('wal.sqlite');
+  const walDb = new DatabaseSync(walFile);
+  walDb.exec('PRAGMA journal_mode=WAL;');
+  walDb.close();
+  assert.throws(() => readBackup(walFile), /intact/);
+  const sidecarFile = makeCopy('sidecar.sqlite');
+  writeFileSync(sidecarFile + '-wal', 'fake');
+  assert.throws(() => readBackup(sidecarFile), /intact/);
+  rmSync(sidecarFile + '-wal');
+  assert.equal(readBackup(sidecarFile).data.projects[0].name, 'Safe');
+  assert.deepEqual(
+    readdirSync(dir).filter((f) => f.startsWith('sidecar.sqlite-')),
+    [],
+  );
+  // Symlink rejected
+  const link = join(dir, 'link.sqlite');
+  symlinkSync(sidecarFile, link);
+  assert.throws(() => readBackup(link), /intact/);
+  // Expression index, generated column, custom CHECK, double-space virtual table
+  for (const sql of [
+    'CREATE INDEX evil ON projects(lower(name))',
+    'CREATE  VIRTUAL TABLE fts USING fts5(x)',
+    'ALTER TABLE projects ADD COLUMN gen TEXT GENERATED ALWAYS AS (name) VIRTUAL',
+    'CREATE TABLE p2(id INTEGER PRIMARY KEY, name TEXT CHECK(length(name)>0), color INT, icon INT, pinned INT, archived INT); INSERT INTO p2 SELECT * FROM projects; DROP TABLE projects; ALTER TABLE p2 RENAME TO projects',
+  ]) {
+    const f = makeCopy('bad-' + Math.random().toString(16).slice(2) + '.sqlite');
+    const db = new DatabaseSync(f, { enableForeignKeyConstraints: false });
+    try {
+      db.exec(sql);
+    } finally {
+      db.close();
+    }
+    assert.throws(() => readBackup(f), /intact/, sql);
+  }
 });
 
 test('restore preserves every legacy color and icon pair and the expanded range', async (t) => {

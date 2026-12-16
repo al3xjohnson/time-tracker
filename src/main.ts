@@ -51,7 +51,16 @@ import { InstallError, ManualInstallError, Updates, releases } from './updates';
 import { macUpdate, windowsUpdate } from './install-update';
 import { publicKeys } from './update-key.json';
 import { isDamagedDatabase, recoverDatabase } from './recovery';
-import type { DataPatch, State, StateUpdate, Setup, BackupTask, BackupReply, TransferResult } from './model';
+import {
+  sanitizeLabel,
+  type DataPatch,
+  type State,
+  type StateUpdate,
+  type Setup,
+  type BackupTask,
+  type BackupReply,
+  type TransferResult,
+} from './model';
 
 const mac = process.platform === 'darwin';
 const override = process.env.CLOCKSTITCH_DATA_DIR;
@@ -689,6 +698,7 @@ function enableUpdates() {
     publicKeys,
     windows: !mac,
     cache: join(dir, 'Updates'),
+    floorFile: join(dir, 'update-floor.json'),
     change(status) {
       if (quitting || main.isDestroyed()) return;
       main.webContents.send('update-status', status);
@@ -871,7 +881,11 @@ function boot() {
       for (const alert of update.alerts) {
         if (!alert.desktop) continue;
         const project = service.snapshot().projects.find((p) => p.id === alert.projectId);
-        if (project) void desktopBudgetAlert(project.name + ' · Hour budget', alert.message);
+        if (project)
+          void desktopBudgetAlert(
+            (sanitizeLabel(project.name) || 'Project') + ' · Hour budget',
+            alert.message,
+          );
       }
       for (const w of [main, mini])
         if (w && !w.isDestroyed()) w.webContents.send('budget-update', { ...update, desktopUnavailable });
@@ -1078,6 +1092,15 @@ function boot() {
     for (const w of [main, mini]) if (w && !w.isDestroyed()) w.setBackgroundColor(color);
   });
   enableUpdates();
+  const disconnectAllAssistants = () => {
+    const s = service.snapshot();
+    if (!s.clients?.length) return;
+    try {
+      service.dispatch(s.revision, { kind: 'disconnectAll' });
+    } catch {
+      /* Concurrent update or restore; user can retry. */
+    }
+  };
   tray = new Tray(trayImage(0));
   tray.on('click', () => showMini(true));
   tray.on('right-click', () =>
@@ -1086,6 +1109,12 @@ function boot() {
         { label: 'Open Clockstitch', click: () => showMain('timers') },
         { label: 'Time entries', click: () => showMain('history') },
         { label: 'Settings', click: () => showMain('settings') },
+        ...(service.snapshot().clients?.length
+          ? [
+              { type: 'separator' as const },
+              { label: 'Disconnect all assistants', click: disconnectAllAssistants },
+            ]
+          : []),
         { type: 'separator' },
         { label: 'Quit Clockstitch', click: () => app.quit() },
       ]),
@@ -1116,6 +1145,8 @@ function boot() {
               submenu: [
                 { label: 'Open timers', accelerator: 'CmdOrCtrl+1', click: () => showMain('timers') },
                 { label: 'Mini timer', accelerator: 'CmdOrCtrl+Shift+T', click: () => showMini() },
+                { type: 'separator' },
+                { label: 'Disconnect all assistants', click: disconnectAllAssistants },
               ],
             },
             { label: 'File', submenu: [{ role: 'close' }] },
@@ -1137,6 +1168,9 @@ function boot() {
                 { label: 'Open timers', accelerator: 'CmdOrCtrl+1', click: () => showMain('timers') },
                 { label: 'Mini timer', accelerator: 'CmdOrCtrl+Shift+T', click: () => showMini() },
                 { label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => showMain('settings') },
+                { type: 'separator' },
+                { label: 'Disconnect all assistants', click: disconnectAllAssistants },
+                { type: 'separator' },
                 { role: 'quit' },
               ],
             },

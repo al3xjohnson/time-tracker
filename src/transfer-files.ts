@@ -1,6 +1,8 @@
 import { isUtf8 } from 'node:buffer';
 import {
   closeSync,
+  constants,
+  fstatSync,
   fsyncSync,
   openSync,
   lstatSync,
@@ -19,13 +21,21 @@ const bom = Buffer.from('\uFEFF');
 // Validate UTF-8 without decoding and re-encoding the entire file. Strip
 // the same initial byte order mark as TextDecoder before parsing.
 function csvBytes(file: string) {
+  const limit = 64 * 1024 * 1024;
+  const link = lstatSync(file);
+  if (!link.isFile() || link.size > limit) throw Error('Choose a CSV file up to 64 MB.');
+  const fd = openSync(file, constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW));
+  let bytes: Buffer;
   try {
-    const bytes = readFileSync(file);
-    if (isUtf8(bytes)) return bytes.subarray(0, bom.length).equals(bom) ? bytes.subarray(bom.length) : bytes;
-  } catch {
-    // Unreadable files get the same advice as invalid input.
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > limit) throw Error('Choose a CSV file up to 64 MB.');
+    bytes = readFileSync(fd);
+  } finally {
+    closeSync(fd);
   }
-  throw Error('Save the CSV as UTF-8 and try again.');
+  if (bytes.length > limit) throw Error('Choose a CSV file up to 64 MB.');
+  if (!isUtf8(bytes)) throw Error('Save the CSV as UTF-8 and try again.');
+  return bytes.subarray(0, bom.length).equals(bom) ? bytes.subarray(bom.length) : bytes;
 }
 
 function counts(plan: ImportPlan) {
@@ -75,8 +85,6 @@ export class TransferFiles {
   }
   prepare(file: string) {
     this.cancel();
-    const stat = lstatSync(file);
-    if (!stat.isFile() || stat.size > 64 * 1024 * 1024) throw Error('Choose a CSV file up to 64 MB.');
     this.preview = planImport(
       csvBytes(file),
       {

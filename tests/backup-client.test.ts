@@ -158,6 +158,28 @@ test(
 );
 
 test(
+  'BackupClient terminates a hung worker after its timeout and respawns cleanly',
+  { timeout: 10000 },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'clockstitch-timeout-'));
+    const file = join(dir, 'hang.cjs');
+    const client = new BackupClient(dir, file, 500);
+    t.after(async () => {
+      await client.terminate();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    writeFileSync(file, "const {parentPort}=require('node:worker_threads');parentPort.on('message',()=>{});");
+    const timedOut = await client.run({ kind: 'list' });
+    assert.match(timedOut.error!, /process stopped/);
+    writeFileSync(
+      file,
+      "const {parentPort}=require('node:worker_threads');parentPort.on('message',({id})=>parentPort.postMessage({id,reply:{status:{items:[],warning:''}}}))",
+    );
+    assert.deepEqual((await client.run({ kind: 'list' })).status, { items: [], warning: '' });
+  },
+);
+
+test(
   'the backup worker refreshes cached snapshots after imports, restores and external writes',
   { timeout: 15000 },
   async (t) => {

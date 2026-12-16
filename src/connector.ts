@@ -131,7 +131,12 @@ async function main() {
     );
   const input = await parseCommand(args);
   if (input === 'mcp') return mcp();
-  console.log(JSON.stringify(await request(dataDir, input, undefined, connection)));
+  console.log(
+    JSON.stringify(await request(dataDir, input, undefined, connection)).replace(
+      /[^\x20-\x7e]/g,
+      (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
+    ),
+  );
 }
 main().catch((e) => {
   console.error(e.message);

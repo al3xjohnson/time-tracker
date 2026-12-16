@@ -113,6 +113,7 @@ function* existingEntries(
     }
   }
 }
+const maxImportRows = 250_000;
 export function planImport(text: string | Buffer, data: ImportSource, now: number): ImportPlan {
   const plan: ImportPlan = { projects: [], entries: [], skipped: 0 };
   const names = new Map<string, string>();
@@ -133,15 +134,16 @@ export function planImport(text: string | Buffer, data: ImportSource, now: numbe
   let columns: Record<string, number> | undefined;
   let record = 0;
   let problem: Error | undefined;
-  function bad(): undefined {
-    problem = Error(
-      'Invalid CSV record ' + record + '. Check the project, dates, note and project settings.',
-    );
+  function fail(message: string): never {
+    problem = Error(message);
+    throw problem;
   }
-  // Keep only the plan and intervals. Returning undefined releases each raw
-  // row. Finish parsing even after a bad value so syntax errors still win.
+  function bad(): never {
+    fail('Invalid CSV record ' + record + '. Check the project, dates, note and project settings.');
+  }
+  // Consume one row at a time. Abort on the first error, before any
+  // database lookups, and release the parser's copy of each valid row.
   function accept(row: string[]): undefined {
-    if (problem) return;
     if (!columns) {
       const headers = row.map((s) => s.trim().toLowerCase());
       if (
@@ -150,11 +152,12 @@ export function planImport(text: string | Buffer, data: ImportSource, now: numbe
         headers.some((h) => !fields.some((f) => f.toLowerCase() === h)) ||
         headers.includes('start') !== headers.includes('end')
       )
-        problem = Error(formatError);
-      else columns = Object.fromEntries(headers.map((name, i) => [name, i]));
+        fail(formatError);
+      columns = Object.fromEntries(headers.map((name, i) => [name, i]));
       return;
     }
-    record++;
+    if (++record > maxImportRows)
+      fail('This CSV has too many records. Split imports into files of 250,000 rows or fewer.');
     const index = columns;
     const cell = (name: string) => row[index[name]] ?? '';
     const raw = readCell(cell('project'));
@@ -204,9 +207,9 @@ export function planImport(text: string | Buffer, data: ImportSource, now: numbe
   try {
     parse(text, { bom: true, skip_empty_lines: true, max_record_size: 8192, on_record: accept });
   } catch {
+    if (problem) throw problem;
     throw Error('Malformed CSV. Check quotes and column counts.');
   }
-  if (problem) throw problem;
   if (!columns) throw Error(formatError);
   if (!intervals.size) return plan;
   const entries = existingEntries(data.entries, byId, intervals);

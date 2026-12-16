@@ -19,9 +19,13 @@ export function hasBillingTables(db: DatabaseSync) {
 }
 
 export function readBilling(db: DatabaseSync, hideAmounts: boolean): BillingData | undefined {
-  const defaults = db.prepare('SELECT * FROM billing_defaults ORDER BY effective').all();
-  const policies = db.prepare('SELECT * FROM billing_policies ORDER BY projectId,effective').all();
-  const reviews = db.prepare('SELECT * FROM billing_reviews ORDER BY projectId,key').all();
+  const defaults = db.prepare('SELECT effective, rounding FROM billing_defaults ORDER BY effective').all();
+  const policies = db
+    .prepare('SELECT projectId, effective, terms FROM billing_policies ORDER BY projectId,effective')
+    .all();
+  const reviews = db
+    .prepare('SELECT projectId, key, decision FROM billing_reviews ORDER BY projectId,key')
+    .all();
   if (!defaults.length && !policies.length && !reviews.length && !hideAmounts) return;
   return billingSchema.parse({
     defaults: defaults.map((row) => ({ ...row, rounding: JSON.parse(String(row.rounding)) })),

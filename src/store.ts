@@ -82,7 +82,9 @@ export class Tracker {
   readExport(consume: (rows: { projects: Data['projects']; entries: Iterable<Entry> }) => void) {
     this.readTransaction(() => {
       const projects = this.projects();
-      const entries = streamEntries(this.stmt('SELECT * FROM sessions ORDER BY start DESC,id DESC'));
+      const entries = streamEntries(
+        this.stmt(`SELECT ${sessionFields} FROM sessions ORDER BY start DESC,id DESC`),
+      );
       consume({ projects, entries });
     });
   }
