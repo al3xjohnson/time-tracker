@@ -12,7 +12,8 @@ export type LiveMeter = Meter & {
   active?: { id: number; since: number; prior: number; rounding?: Rounding; group: number };
 };
 export type Alert = { projectId: number; key: string; message: string; desktop: boolean };
-export type AlertDelivery = 'sent' | 'unavailable' | 'unconfirmed';
+export type AlertPermission = 'allowed' | 'disabled' | 'quiet' | 'unknown';
+export type AlertDelivery = 'disabled' | 'quiet' | 'sent' | 'unavailable' | 'unconfirmed';
 export type BudgetUpdate = {
   revision: number;
   day: number;

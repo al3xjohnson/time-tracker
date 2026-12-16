@@ -138,11 +138,52 @@ test('desktop budget delivery is opt-in, masks rates and cannot stop a replaceme
   }
 });
 
+test('desktop permission is checked again on test and only OS settings can open', async (t) => {
+  for (const platform of ['darwin', 'win32']) {
+    const options = { platform, macPermission: 'disabled', toastSetting: 'DisabledForApplication' };
+    const { invoke, calls } = await desktop(t, options);
+    assert.equal(await invoke('check-alert-permission'), 'disabled');
+    assert.equal(await invoke('test-budget-alert'), 'disabled');
+    assert.equal(calls.notifications, undefined);
+    assert.equal(await invoke('open-notification-settings', 'https://example.invalid'), true);
+    assert.deepEqual(calls.launches, [
+      platform === 'darwin'
+        ? 'x-apple.systempreferences:com.apple.Notifications-Settings.extension'
+        : 'ms-settings:notifications',
+    ]);
+    if (platform === 'win32')
+      assert.match(calls.permissionArgs.at(-1), /CreateToastNotifier\('app\.clockstitch\.timetracker'\)/);
+    options.macPermission = 'allowed';
+    options.toastSetting = 'Enabled';
+    const test = invoke('test-budget-alert');
+    await flush();
+    calls.notifications[0].emit('show');
+    assert.equal(await test, 'sent');
+  }
+});
+
+test('quiet banners and policy blocks do not send, and unknown permissions cannot confirm delivery', async (t) => {
+  const mac = await desktop(t, { platform: 'darwin', macPermission: 'quiet' });
+  assert.equal(await mac.invoke('test-budget-alert'), 'quiet');
+  assert.equal(mac.calls.notifications, undefined);
+  const options = { toastSetting: 'DisabledByGroupPolicy' };
+  const win = await desktop(t, options);
+  assert.equal(await win.invoke('test-budget-alert'), 'disabled');
+  assert.equal(win.calls.notifications, undefined);
+  options.toastSetting = '';
+  assert.equal(await win.invoke('check-alert-permission'), 'unknown');
+  const attempt = win.invoke('test-budget-alert');
+  await flush();
+  win.calls.notifications[0].emit('show');
+  assert.equal(await attempt, 'unconfirmed');
+});
+
 test('a test alert reports native delivery, never changes usage and cannot replay a budget notification', async (t) => {
   const { calls, invoke, time, app } = await desktop(t);
   const before = invoke('snapshot');
   const failed = invoke('test-budget-alert', { title: 'private project name' });
   const repeat = invoke('test-budget-alert');
+  await flush();
   assert.equal(calls.notifications.length, 1);
   const [testAlert] = calls.notifications;
   assert.equal(testAlert.options.title, 'Clockstitch · Test alert');
@@ -152,9 +193,11 @@ test('a test alert reports native delivery, never changes usage and cannot repla
   assert.equal(await repeat, 'unavailable');
   assert.deepEqual(calls.errors, ['Desktop budget notification unavailable.']);
   const recovered = invoke('test-budget-alert');
+  await flush();
   calls.notifications.at(-1).emit('show');
   assert.equal(await recovered, 'sent');
   const silent = invoke('test-budget-alert');
+  await flush();
   // Leave the update and backup timers alone.
   time.take(30000, { newest: true })();
   assert.equal(await silent, 'unconfirmed');

@@ -216,6 +216,9 @@ async function reopen() {
       shortcuts[1],
     );
     assert.equal(appId, 'app.clockstitch.timetracker');
+    const permission = await main.evaluate(() => window.clockstitch.checkAlertPermission());
+    assert.ok(['allowed', 'disabled'].includes(permission), 'Windows toast setting: ' + permission);
+    console.log('Verified native Windows notification permission', process.arch, permission);
     const after = await getState(main);
     assert.deepEqual(after.projects, expectedState.projects);
     assert.deepEqual(after.entries, expectedState.entries);

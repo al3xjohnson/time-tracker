@@ -38,6 +38,27 @@ export async function bundleApp(platform, arch, out) {
     win32metadata: { CompanyName: 'Clockstitch', FileDescription: 'Clockstitch time tracker' },
   });
   if (mac) {
+    execFileSync('xcrun', [
+      'clang',
+      '-bundle',
+      '-undefined',
+      'dynamic_lookup',
+      '-arch',
+      'arm64',
+      '-arch',
+      'x86_64',
+      '-mmacosx-version-min=12.0',
+      '-O2',
+      '-fobjc-arc',
+      '-framework',
+      'Foundation',
+      '-framework',
+      'UserNotifications',
+      '-Inode_modules/node-api-headers/include',
+      'scripts/notification-permission.m',
+      '-o',
+      resolve(dir, 'Clockstitch.app/Contents/Resources/notification-permission.node'),
+    ]);
     const helpers = resolve(dir, 'Clockstitch.app/Contents/Helpers');
     await mkdir(helpers, { recursive: true });
     execFileSync('xcrun', [

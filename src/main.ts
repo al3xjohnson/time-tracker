@@ -34,6 +34,7 @@ import {
   renameSync,
   existsSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { promises as originalFs } from 'node:original-fs';
@@ -44,7 +45,7 @@ import { Service } from './service';
 import { LocalBridge } from './bridge';
 import { BackupClient } from './backup-client';
 import { BudgetMonitor } from './budget-monitor';
-import type { AlertDelivery } from './budget';
+import type { AlertDelivery, AlertPermission } from './budget';
 import { billingQuerySchema, reportExportSchema } from './billing-model';
 import { dateKey, hasBillableProject } from './billing';
 import { InstallError, ManualInstallError, Updates, releases } from './updates';
@@ -752,6 +753,71 @@ function enableUpdates() {
     setInterval(check, 6 * 3600000).unref();
   }
 }
+const notificationId = 'app.clockstitch.timetracker';
+let permissionCheck: Promise<AlertPermission> | undefined;
+
+async function nativePermission(): Promise<AlertPermission> {
+  try {
+    if (process.platform === 'darwin') {
+      if (!app.isPackaged) return 'unknown';
+      // The native module must run under the same identity as Electron's notifications.
+      const check = createRequire(process.execPath)(
+        join(process.resourcesPath, 'notification-permission.node'),
+      );
+      return await new Promise<AlertPermission>((resolve) => {
+        const timeout = setTimeout(() => resolve('unknown'), 30000);
+        timeout.unref();
+        check((status: AlertPermission) => {
+          clearTimeout(timeout);
+          resolve(status);
+        });
+      });
+    }
+    if (process.platform === 'win32' && app.isPackaged && process.env.SystemRoot) {
+      const { stdout } = await promisify(execFile)(
+        join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier('${notificationId}').Setting.ToString()`,
+        ],
+        { windowsHide: true, timeout: 5000 },
+      );
+      const status = stdout.trim();
+      if (status === 'Enabled') return 'allowed';
+      if (
+        ['DisabledForApplication', 'DisabledForUser', 'DisabledByGroupPolicy', 'DisabledByManifest'].includes(
+          status,
+        )
+      )
+        return 'disabled';
+    }
+  } catch {
+    // Policy can prevent the platform query. Keep a manual test available.
+  }
+  return 'unknown';
+}
+
+function checkAlertPermission() {
+  permissionCheck ??= nativePermission().finally(() => {
+    permissionCheck = undefined;
+  });
+  return permissionCheck;
+}
+
+async function testAlert(): Promise<AlertDelivery> {
+  const permission = await checkAlertPermission();
+  if (permission === 'disabled' || permission === 'quiet') return permission;
+  if (quitting) return 'unavailable';
+  const result = await desktopBudgetAlert(
+    'Clockstitch · Test alert',
+    'This test leaves your projects and timers unchanged.',
+    true,
+  );
+  return permission === 'unknown' && result === 'sent' ? 'unconfirmed' : result;
+}
+
 function desktopBudgetAlert(title: string, body: string, test = false): Promise<AlertDelivery> {
   return new Promise((resolve) => {
     // OS permission prompts can outlive the editor. Never block a save or a timer.
@@ -784,7 +850,7 @@ function desktopBudgetAlert(title: string, body: string, test = false): Promise<
 function boot() {
   registerAssets();
   app.on('child-process-gone', (_, details) => recordFailure(details.type + ' ' + details.reason));
-  app.setAppUserModelId('app.clockstitch.timetracker');
+  app.setAppUserModelId(notificationId);
   if (process.platform === 'win32' && app.isPackaged) {
     const link = join(
       app.getPath('appData'),
@@ -798,11 +864,11 @@ function boot() {
       const info = shell.readShortcutLink(link);
       if (
         info.target.toLowerCase() === process.execPath.toLowerCase() &&
-        info.appUserModelId !== 'app.clockstitch.timetracker'
+        info.appUserModelId !== notificationId
       )
         shell.writeShortcutLink(link, 'update', {
           target: process.execPath,
-          appUserModelId: 'app.clockstitch.timetracker',
+          appUserModelId: notificationId,
         });
     } catch {
       /* No Start menu shortcut, e.g. portable installation. */
@@ -888,15 +954,33 @@ function boot() {
     if (!update) return;
     return { ...update, desktopUnavailable, alerts: initial ? update.alerts : [] };
   });
-  ipcMain.handle('test-budget-alert', (e) => {
+  function alertEditor(e: IpcMainInvokeEvent) {
     trusted(e);
     if (e.sender !== main.webContents || quitting) throw Error('Use the main window to test alerts.');
-    // Use fixed copy and keep test deliveries entirely outside the budget ledger.
-    testingAlert ??= desktopBudgetAlert(
-      'Clockstitch · Test alert',
-      'Desktop alerts are working. This test leaves your projects and timers unchanged.',
-      true,
-    ).finally(() => {
+  }
+  ipcMain.handle('check-alert-permission', (e) => {
+    alertEditor(e);
+    return checkAlertPermission();
+  });
+  ipcMain.handle('open-notification-settings', async (e) => {
+    alertEditor(e);
+    const url =
+      process.platform === 'darwin'
+        ? 'x-apple.systempreferences:com.apple.Notifications-Settings.extension'
+        : process.platform === 'win32'
+          ? 'ms-settings:notifications'
+          : null;
+    if (!url) return false;
+    try {
+      await shell.openExternal(url);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  ipcMain.handle('test-budget-alert', (e) => {
+    alertEditor(e);
+    testingAlert ??= testAlert().finally(() => {
       testingAlert = undefined;
     });
     return testingAlert;
