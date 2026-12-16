@@ -205,6 +205,34 @@ try {
   await verifyAlerts(['50% 10h', '75% 15h', ...defaults]);
   await point(75).click();
   await point(50).click();
+  if (process.platform === 'win32') {
+    const probe = await app.evaluate(async () => {
+      const { execFile } = process.getBuiltinModule('node:child_process');
+      const { promisify } = process.getBuiltinModule('node:util');
+      const { join } = process.getBuiltinModule('node:path');
+      const root = process.env.SystemRoot;
+      if (!root) return 'Missing SystemRoot';
+      const results = [];
+      for (const command of [
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier('app.clockstitch.timetracker').Setting.ToString()",
+        "$ErrorActionPreference='Stop'; $n=[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier('app.clockstitch.timetracker'); $n.GetType().FullName; $n.Setting; [int]$n.Setting",
+        "$ErrorActionPreference='Stop'; $n=[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier('Microsoft.WindowsStore_8wekyb3d8bbwe!App'); $n.Setting",
+      ]) {
+        try {
+          const r = await promisify(execFile)(
+            join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+            ['-NoProfile', '-NonInteractive', '-Command', command],
+            { windowsHide: true, timeout: 5000 },
+          );
+          results.push([typeof r, r.stdout, r.stderr]);
+        } catch (e) {
+          results.push([e.code, e.message.slice(0, 800)]);
+        }
+      }
+      return results;
+    });
+    console.log('Windows notification API diagnostic', JSON.stringify(probe));
+  }
   const sendDesktop = dialog.getByLabel('Send desktop alerts');
   assert.equal(await dialog.getByRole('button', { name: 'Test alert' }).count(), 0);
   await app.evaluate(({ ipcMain, shell }) => {
