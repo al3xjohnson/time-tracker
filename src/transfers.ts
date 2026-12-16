@@ -82,49 +82,37 @@ type Interval = { start: number; end: number; note: string; imported: boolean; r
 // Group nearby CSV records into a single read. A pair of dates years apart
 // should not load everything between them. The one-day gap groups reads
 // while preserving the exact overlap and duplicate checks below.
-function existingEntries(
+function* existingEntries(
   entries: ImportSource['entries'],
   projects: Map<number, string>,
   intervals: Map<string, Interval[]>,
 ) {
-  if (Array.isArray(entries)) return entries;
-  const rows: Entry[] = [];
+  if (Array.isArray(entries)) {
+    yield* entries;
+    return;
+  }
   for (const [id, name] of projects) {
     const ranges = intervals.get(name);
     if (!ranges) continue;
     ranges.sort((a, b) => a.start - b.start);
     let previousEnd = -Infinity;
     let i = 0;
-    while (i < ranges.length) {
+    // The caller appends existing entries as we yield them. Only imported
+    // intervals determine which ranges to read.
+    const count = ranges.length;
+    while (i < count) {
       const first = ranges[i].start;
       let last = ranges[i++].end;
-      while (i < ranges.length && ranges[i].start <= last + 86400000) last = Math.max(last, ranges[i++].end);
+      while (i < count && ranges[i].start <= last + 86400000) last = Math.max(last, ranges[i++].end);
       for (const e of entries(id, first, last)) {
         // A session spanning the gap was included in the previous window.
-        if (e.start > previousEnd) rows.push(e);
+        if (e.start > previousEnd) yield e;
       }
       previousEnd = last;
     }
   }
-  return rows;
 }
-export function planImport(text: string, data: ImportSource, now: number): ImportPlan {
-  let rows: string[][];
-  try {
-    rows = parse(text, { bom: true, skip_empty_lines: true, max_record_size: 8192 });
-  } catch {
-    throw Error('Malformed CSV. Check quotes and column counts.');
-  }
-  const headers = rows.shift()?.map((s) => s.trim().toLowerCase()) ?? [];
-  if (
-    !headers.includes('project') ||
-    new Set(headers).size !== headers.length ||
-    headers.some((h) => !fields.some((f) => f.toLowerCase() === h)) ||
-    headers.includes('start') !== headers.includes('end')
-  )
-    throw Error(
-      'Use a Project column and, for time entries, both Start and End. See the Clockstitch CSV format.',
-    );
+export function planImport(text: string | Buffer, data: ImportSource, now: number): ImportPlan {
   const plan: ImportPlan = { projects: [], entries: [], skipped: 0 };
   const names = new Map<string, string>();
   const byId = new Map<number, string>();
@@ -137,15 +125,41 @@ export function planImport(text: string, data: ImportSource, now: number): Impor
   // Exports often repeat the same project on thousands of rows. Reuse
   // only exact input strings that have already passed name validation.
   const keys = new Map<string, string>();
-  for (const [i, row] of rows.entries()) {
-    const cell = (name: string) => row[headers.indexOf(name)] ?? '';
-    const bad = () =>
-      Error('Invalid CSV record ' + (i + 1) + '. Check the project, dates, note and project settings.');
+
+  const formatError =
+    'Use a Project column and, for time entries, both Start and End. See the Clockstitch CSV format.';
+  let columns: Record<string, number> | undefined;
+  let record = 0;
+  let problem: Error | undefined;
+  function bad(): undefined {
+    problem = Error(
+      'Invalid CSV record ' + record + '. Check the project, dates, note and project settings.',
+    );
+  }
+  // Keep only the plan and intervals. Returning undefined releases each raw
+  // row. Finish parsing even after a bad value so syntax errors still win.
+  function accept(row: string[]): undefined {
+    if (problem) return;
+    if (!columns) {
+      const headers = row.map((s) => s.trim().toLowerCase());
+      if (
+        !headers.includes('project') ||
+        new Set(headers).size !== headers.length ||
+        headers.some((h) => !fields.some((f) => f.toLowerCase() === h)) ||
+        headers.includes('start') !== headers.includes('end')
+      )
+        problem = Error(formatError);
+      else columns = Object.fromEntries(headers.map((name, i) => [name, i]));
+      return;
+    }
+    record++;
+    const index = columns;
+    const cell = (name: string) => row[index[name]] ?? '';
     const raw = readCell(cell('project'));
     let k = keys.get(raw);
     if (k === undefined) {
       const name = projectFields.name.safeParse(raw);
-      if (!name.success) throw bad();
+      if (!name.success) return bad();
       k = key(name.data);
       keys.set(raw, k);
       if (!names.has(k)) {
@@ -159,7 +173,7 @@ export function planImport(text: string, data: ImportSource, now: number): Impor
           pinned: cell('pinned') === '1',
         });
         if (!options.success || !/^[01]?$/.test(cell('pinned')) || !/^[01]?$/.test(cell('archived')))
-          throw bad();
+          return bad();
         plan.projects.push({ ...options.data, archived: cell('archived') === '1' });
         names.set(k, name.data);
       }
@@ -167,20 +181,28 @@ export function planImport(text: string, data: ImportSource, now: number): Impor
     const from = cell('start'),
       to = cell('end'),
       note = readCell(cell('note'));
-    if (!from && !to && !note) continue;
+    if (!from && !to && !note) return;
     if (!timestamp.safeParse(from).success || !timestamp.safeParse(to).success || note.length > 500)
-      throw bad();
+      return bad();
     const start = Date.parse(from),
       end = Date.parse(to);
     // The exported Running flag distinguishes timer snapshots (which can be
     // instantaneous) from hand-entered intervals requiring a positive duration.
     const flag = cell('running');
     if (!/^[01]?$/.test(flag) || !(start >= 0 && start <= end && end <= now) || (start === end && !flag))
-      throw bad();
+      return bad();
     const list = intervals.get(k) ?? [];
     list.push({ start, end, note, imported: true, running: flag === '1' });
     intervals.set(k, list);
   }
+
+  try {
+    parse(text, { bom: true, skip_empty_lines: true, max_record_size: 8192, on_record: accept });
+  } catch {
+    throw Error('Malformed CSV. Check quotes and column counts.');
+  }
+  if (problem) throw problem;
+  if (!columns) throw Error(formatError);
   if (!intervals.size) return plan;
   const entries = existingEntries(data.entries, byId, intervals);
   const active = new Map<string, Entry>();

@@ -219,6 +219,35 @@ test('a failed CSV flush closes the temporary file and preserves the destination
   }
 });
 
+test('CSV preview preserves record numbers and checks all syntax before offering an import', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-preview-'));
+  const db = new Tracker(':memory:');
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const files = new TransferFiles(db, new Backups(dir, db));
+  const path = join(dir, 'preview.csv');
+  const preview = (csv: string) => {
+    writeFileSync(path, csv);
+    return files.prepare(path);
+  };
+  const header = '\uFEFF"Note","End"," Project ","Start"\r\n';
+  const row = '"Café\r\n""🕒""",2020-01-01T02:00:00Z,One,2020-01-01T01:00:00Z\r\n';
+  const valid = header + row + '\r\n' + row;
+  const invalid = valid + 'Note,bad,Two,bad\r\n';
+  assert.deepEqual(preview(valid), { projects: 1, sessions: 1, skipped: 1 });
+  assert.throws(() => preview(invalid + ',bad,Three,bad'), /Invalid CSV record 3\./);
+  assert.throws(() => files.commit(), /Choose the CSV again/);
+  assert.throws(() => preview(invalid + '"unclosed'), /Malformed CSV/);
+  assert.throws(() => preview(invalid + 'too,few'), /Malformed CSV/);
+  assert.throws(() => preview('Bad header\n"unclosed'), /Malformed CSV/);
+  assert.equal(db.snapshot().projects.length, 0);
+  assert.deepEqual(preview('\uFEFF' + valid), { projects: 1, sessions: 1, skipped: 1 });
+  files.commit();
+  assert.equal(db.snapshot().entries[0].note, 'Café\r\n"🕒"');
+});
+
 test('CSV previews only load the imported dates, including touching and running entries', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'clockstitch-csv-'));
   const db = new Tracker(':memory:', () => 5000);

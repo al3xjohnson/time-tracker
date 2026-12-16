@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import {
   closeSync,
   fsyncSync,
@@ -12,6 +13,20 @@ import { randomUUID } from 'node:crypto';
 import type { Tracker } from './store';
 import type { Backups } from './backups';
 import { writeCSV, planImport, type ImportPlan } from './transfers';
+
+const bom = Buffer.from('\uFEFF');
+
+// Validate UTF-8 without decoding and re-encoding the entire file. Strip
+// the same initial byte order mark as TextDecoder before parsing.
+function csvBytes(file: string) {
+  try {
+    const bytes = readFileSync(file);
+    if (isUtf8(bytes)) return bytes.subarray(0, bom.length).equals(bom) ? bytes.subarray(bom.length) : bytes;
+  } catch {
+    // Unreadable files get the same advice as invalid input.
+  }
+  throw Error('Save the CSV as UTF-8 and try again.');
+}
 
 function counts(plan: ImportPlan) {
   return { projects: plan.projects.length, sessions: plan.entries.length, skipped: plan.skipped };
@@ -62,14 +77,8 @@ export class TransferFiles {
     this.cancel();
     const stat = lstatSync(file);
     if (!stat.isFile() || stat.size > 64 * 1024 * 1024) throw Error('Choose a CSV file up to 64 MB.');
-    let text: string;
-    try {
-      text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file));
-    } catch {
-      throw Error('Save the CSV as UTF-8 and try again.');
-    }
     this.preview = planImport(
-      text,
+      csvBytes(file),
       {
         projects: this.store.projects(),
         entries: (project, first, last) => this.store.importEntries(project, first, last),
