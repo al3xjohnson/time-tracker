@@ -7,7 +7,7 @@ Run a timer for each project on Windows or macOS. Each project gets its full tim
 [![Desktop CI](https://github.com/clockstitch/clockstitch/actions/workflows/desktop.yml/badge.svg)](https://github.com/clockstitch/clockstitch/actions/workflows/desktop.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-087959)](LICENSE)
 
-[Download](#download) · [Feature tour](#feature-tour) · [Screenshots](screenshots/README.md) · [Shortcuts](#keyboard-shortcuts) · [FAQ](#faq) · [Release notes](https://github.com/clockstitch/clockstitch/releases) · [Development](#development)
+[Download](#download) · [Feature tour](#feature-tour) · [Screenshots](screenshots/README.md) · [Shortcuts](#keyboard-shortcuts) · [FAQ](#faq) · [Release notes](https://github.com/clockstitch/clockstitch/releases) · [Sponsors](#sponsors) · [Development](#development)
 
 ## Download
 
@@ -105,6 +105,12 @@ If automatic installation fails, quit Clockstitch, close local clients and [inst
 **How do I uninstall?** Use **Installed apps** on Windows or move Clockstitch from Applications to the Trash on Mac. Your data and backups remain on the computer.
 
 [Report a bug](https://github.com/clockstitch/clockstitch/issues/new/choose) · [Report a vulnerability privately](SECURITY.md)
+
+## Sponsors
+
+Clockstitch is free and open source. [Sponsor Clockstitch on GitHub](https://github.com/sponsors/clockstitch) to help pay for trusted Windows signing and Apple notarization, so the app installs with fewer security warnings. Sponsorships also support maintenance, testing and new features.
+
+Sponsors who choose a tier with a listing appear here, if they’d like.
 
 ## Development
 
