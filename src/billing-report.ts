@@ -135,17 +135,25 @@ function forecast(
   return { projection: earnings, missingFutureRate };
 }
 
+type Purpose = 'report' | 'export' | 'tracking';
 export function reportWindow(
   data: Pick<Data, 'settings' | 'billing'>,
   { day, period }: BillingQuery,
+  purpose: Purpose = 'report',
   starts?: Map<number, number>,
 ) {
   const { from, until } = interval(day, period, data.settings.sundayStart);
-  const chargeFrom = period === 'month' ? monthStart(from, -5) : from;
-  return { from, until, chargeFrom, first: historyStart(data, chargeFrom, until, starts) };
+  // Only the on-screen monthly trend needs the preceding five months.
+  const chargeFrom = purpose === 'report' && period === 'month' ? monthStart(from, -5) : from;
+  return {
+    from,
+    until,
+    chargeFrom,
+    first: purpose === 'tracking' ? from : historyStart(data, chargeFrom, until, starts),
+  };
 }
-export function reportRows(data: Data, query: BillingQuery, now: number) {
-  const { from, until, first, chargeFrom } = reportWindow(data, query);
+export function reportRows(data: Data, query: BillingQuery, now: number, purpose: Purpose = 'report') {
+  const { from, until, first, chargeFrom } = reportWindow(data, query, purpose);
   const { rows, meter, usageByDay } = ledger(data, first, until, now, chargeFrom);
   return { from, until, rows, meter, usageByDay };
 }
@@ -251,10 +259,14 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
     elapsed,
   };
 }
-export function loadPeriod(store: Pick<Tracker, 'current' | 'entriesBetween'>, query: BillingQuery) {
+export function loadPeriod(
+  store: Pick<Tracker, 'current' | 'entriesBetween'>,
+  query: BillingQuery,
+  purpose: Purpose = 'report',
+) {
   const data = store.current();
   const starts = new Map<number, number>();
-  const { first, until, chargeFrom } = reportWindow(data, query, starts);
+  const { first, until, chargeFrom } = reportWindow(data, query, purpose, starts);
   return {
     ...data,
     entries: historyEntries(store, data, {
@@ -262,7 +274,7 @@ export function loadPeriod(store: Pick<Tracker, 'current' | 'entriesBetween'>, q
       visible: chargeFrom,
       until,
       starts,
-      dayOnly: query.period === 'day',
+      visibleOnly: query.period === 'day' || purpose === 'export',
     }),
   };
 }

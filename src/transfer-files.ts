@@ -33,15 +33,15 @@ export class TransferFiles {
     );
     return result;
   }
-  writeCsv(file: string, csv: string | ((write: (block: string) => void) => void)) {
+  writeCsv(file: string, csv: IterableIterator<string> | ((write: (block: string) => void) => void)) {
     if (!/\.csv$/i.test(file)) throw Error('Choose a .csv file.');
     const tmp = file + '.' + randomUUID() + '.partial';
     try {
       const fd = openSync(tmp, 'wx', 0o600);
       try {
         const write = (block: string) => writeFileSync(fd, block);
-        if (typeof csv === 'string') write(csv);
-        else csv(write);
+        if (typeof csv === 'function') csv(write);
+        else for (const block of csv) write(block);
         fsyncSync(fd);
       } finally {
         closeSync(fd);

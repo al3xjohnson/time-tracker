@@ -282,25 +282,25 @@ export function historyEntries(
     visible,
     until,
     starts,
-    dayOnly = false,
+    visibleOnly = false,
   }: {
     first: number;
     visible: number;
     until: number;
     starts: ReadonlyMap<number, number>;
-    dayOnly?: boolean;
+    visibleOnly?: boolean;
   },
 ) {
   if (data.since === undefined || first >= data.since) return data.entries;
   // Use a single end-time range when every project needs the same history.
   // Otherwise seek each project's earlier work from its own budget boundary.
   const shared =
-    !dayOnly &&
+    !visibleOnly &&
     starts.size === data.projects.length &&
     data.projects.every((p) => starts.get(p.id) === first);
   return store.entriesBetween(first, until, {
     omitNotes: true,
-    prior: starts.size && !shared ? { through: visible, starts, dayOnly } : undefined,
+    prior: starts.size && !shared ? { through: visible, starts, visibleOnly } : undefined,
   });
 }
 

@@ -8,14 +8,14 @@ type Session = Pick<Entry, 'start' | 'note'> & { project: string; end: number };
 export type ImportPlan = { projects: NewProject[]; entries: Session[]; skipped: number };
 const fields = ['Project', 'Start', 'End', 'Note', 'Color', 'Icon', 'Pinned', 'Archived', 'Running'];
 const dangerous = /^(?:['\t\r\n]|\s*[=+@-])/;
-export const safeCell = (text: string) => (dangerous.test(text) ? "'" + text : text);
+const safeCell = (text: string) => (dangerous.test(text) ? "'" + text : text);
 const readCell = (text: string) =>
   text.startsWith("'") && dangerous.test(text.slice(1)) ? text.slice(1) : text;
 // Match SQLite NOCASE for existing project names.
 const key = projectKey;
 // This format quotes every string, including empty ones. Escape formulas
 // before doubling embedded quotes, as in the original spreadsheet export.
-const quoted = (text: string) => '"' + safeCell(text).replaceAll('"', '""') + '"';
+export const quotedCell = (text: string) => '"' + safeCell(text).replaceAll('"', '""') + '"';
 export function exportCSV(data: Data, now: number) {
   const blocks: string[] = [];
   writeCSV(data, now, (block) => blocks.push(block));
@@ -31,13 +31,13 @@ export function writeCSV(
     data.projects.map((p) => [
       p.id,
       {
-        name: quoted(p.name),
+        name: quotedCell(p.name),
         settings: [+p.color, +p.icon, +p.pinned, +p.archived].join(','),
         seen: false,
       },
     ]),
   );
-  write('\uFEFF' + fields.map(quoted).join(',') + '\r\n');
+  write('\uFEFF' + fields.map(quotedCell).join(',') + '\r\n');
   const lines: string[] = [];
   const row = (id: number, e?: Entry) => {
     const p = projects.get(id)!;
@@ -45,7 +45,7 @@ export function writeCSV(
     const start = e ? new Date(e.start).toISOString() : '';
     const end = e ? new Date(e.end ?? Math.max(now, e.start)).toISOString() : '';
     lines.push(
-      `${p.name},"${start}","${end}",${quoted(e?.note ?? '')},${p.settings},${+(e?.end === null)}\r\n`,
+      `${p.name},"${start}","${end}",${quotedCell(e?.note ?? '')},${p.settings},${+(e?.end === null)}\r\n`,
     );
     // Bound the output buffer even when exporting the entire history.
     if (lines.length === 512) {

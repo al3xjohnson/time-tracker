@@ -175,7 +175,7 @@ export class Tracker {
     until: number,
     options?: {
       omitNotes: boolean;
-      prior?: { through: number; starts: ReadonlyMap<number, number>; dayOnly: boolean };
+      prior?: { through: number; starts: ReadonlyMap<number, number>; visibleOnly: boolean };
     },
   ) {
     const select = options?.omitNotes ? selectTimes : selectEntries;
@@ -189,9 +189,9 @@ export class Tracker {
        ${select} WHERE end>:from AND end<=:until AND start<:until
        UNION ALL
        ${select} ${crossing}`;
-    // Week and month include unused allowances. A day only needs balances
-    // for projects with sessions in the chart, even when all have budgets.
-    const chart = prior?.dayOnly ? `WITH chart AS MATERIALIZED (${window}) SELECT * FROM chart` : window;
+    // Week and month charts include unused allowances. A day or a CSV
+    // only needs balances for projects with sessions in that view.
+    const chart = prior?.visibleOnly ? `WITH chart AS MATERIALIZED (${window}) SELECT * FROM chart` : window;
     const earlier = prior
       ? `
        UNION ALL
@@ -199,7 +199,7 @@ export class Tracker {
        FROM json_each(:starts) ranges CROSS JOIN sessions s
        LEFT JOIN billing_overrides o ON o.entryId=s.id
        WHERE s.projectId=CAST(ranges.key AS INTEGER) AND s.end>ranges.value AND s.end<=:from
-       ${prior.dayOnly ? 'AND CAST(ranges.key AS INTEGER) IN (SELECT projectId FROM chart)' : ''}`
+       ${prior.visibleOnly ? 'AND CAST(ranges.key AS INTEGER) IN (SELECT projectId FROM chart)' : ''}`
       : '';
     return read(
       this.stmt(chart + earlier),

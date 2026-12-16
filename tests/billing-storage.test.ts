@@ -9,6 +9,7 @@ import { Backups, readBackup } from '../src/backups';
 import { type BillingChange, exact, initialTerms } from '../src/billing-model';
 import { claimAlerts, loadMeters } from '../src/budget';
 import { loadPeriod, report } from '../src/billing-report';
+import { reportCsv } from '../src/billing-csv';
 import { type Action, type Tool } from '../src/model';
 import { Service } from '../src/service';
 import { Tracker } from '../src/store';
@@ -217,6 +218,12 @@ test('daily reports skip idle projects but longer reports include their budget p
     const view = report(partial, query, now);
     assert.deepEqual(view, report(data, query, now));
     if (period !== 'day') assert.equal(view.budgets.find((b) => b.projectId === 2)?.used, 30 * minute);
+    const exported = loadPeriod(store, query, 'export');
+    assert.deepEqual(exported.entries.map((e) => e.id).sort(), [1, 3]);
+    assert.equal(reportCsv(exported, query, now, false), reportCsv(data, query, now, false));
+    const tracked = loadPeriod(store, query, 'tracking');
+    assert.deepEqual(tracked.entries.map((e) => e.id), [3]);
+    assert.equal(reportCsv(tracked, query, now, false, true), reportCsv(data, query, now, false, true));
   }
   const empty = { day: now - 20 * 86400000, period: 'day' } as const;
   const partial = loadPeriod(store, empty);

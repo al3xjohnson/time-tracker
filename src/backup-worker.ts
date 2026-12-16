@@ -7,7 +7,7 @@ import type { Data } from './model';
 import type { BackupJob, Request, WorkerReply } from './backup-client';
 import { loadPeriod, report } from './billing-report';
 import { loadMeters } from './budget';
-import { reportCsv } from './billing-csv';
+import { reportCsvBlocks } from './billing-csv';
 
 const dir: string = workerData;
 const store = new Tracker(databasePath(dir));
@@ -41,8 +41,11 @@ function execute(job: BackupJob): WorkerReply {
     case 'billing-report':
       return { report: report(loadPeriod(reports, job.query), job.query, Date.now()) };
     case 'billing-csv': {
-      const data = loadPeriod(reports, job.query);
-      transfers.writeCsv(job.file, reportCsv(data, job.query, Date.now(), job.hidden, job.trackingOnly));
+      const data = loadPeriod(reports, job.query, job.trackingOnly ? 'tracking' : 'export');
+      transfers.writeCsv(
+        job.file,
+        reportCsvBlocks(data, job.query, Date.now(), job.hidden, job.trackingOnly),
+      );
       return {};
     }
     case 'csv-write':
