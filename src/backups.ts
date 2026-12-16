@@ -53,20 +53,20 @@ const content = z.strictObject({
 });
 const invalid = 'Choose an intact Clockstitch backup. This file is damaged or has an unsupported format.';
 function fingerprint(data: Data, created: number, kind: BackupKind) {
-  return createHash('sha256')
-    .update(
-      JSON.stringify([
-        version,
-        created,
-        kind,
-        data.projects,
-        data.entries,
-        data.settings.seconds,
-        data.settings.shortcuts,
-        data.settings.sundayStart,
-      ]),
-    )
-    .digest('hex');
+  // Preserve the format-1 JSON byte stream, including the order and brackets
+  // of its entries array, without allocating one string for the whole history.
+  const hash = createHash('sha256');
+  hash.update(JSON.stringify([version, created, kind, data.projects]).slice(0, -1));
+  hash.update(',[');
+  const batch = 1024;
+  for (let i = 0; i < data.entries.length; i += batch) {
+    if (i) hash.update(',');
+    hash.update(JSON.stringify(data.entries.slice(i, i + batch)).slice(1, -1));
+  }
+  const { seconds, shortcuts, sundayStart } = data.settings;
+  hash.update('],');
+  hash.update(JSON.stringify([seconds, shortcuts, sundayStart]).slice(1));
+  return hash.digest('hex');
 }
 
 function validateRows(data: Data) {

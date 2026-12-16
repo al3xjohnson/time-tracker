@@ -62,6 +62,42 @@ test('a backup failure returns the current list and only exposes messages from e
   assert.deepEqual(b.failure({ message: 'unexpected details' }), { error: 'Backup failed.', status });
 });
 
+test('backup checksums match format 1 across empty, exact and partial batches', async (t) => {
+  const { b, store, project } = fixture(t);
+  const { createHash } = await import('node:crypto');
+  project('Résumé 🕐');
+  const check = () => {
+    const { projects, entries, settings } = store.snapshot();
+    const saved = b.create('manual');
+    const original = JSON.stringify([
+      1,
+      saved.created,
+      'manual',
+      projects,
+      entries,
+      settings.seconds,
+      settings.shortcuts,
+      settings.sundayStart,
+    ]);
+    assert.equal(saved.checksum, createHash('sha256').update(original).digest('hex'));
+  };
+  check();
+  for (const count of [1024, 1025]) {
+    const first = store.snapshot().entries.length;
+    store.append({
+      projects: [],
+      skipped: 0,
+      entries: Array.from({ length: count }, (_, i) => ({
+        project: 'Résumé 🕐',
+        start: (first + i) * 2,
+        end: (first + i) * 2 + 1,
+        note: 'Comma, "quotes", newline\n and brackets ] [ 中文 ' + i,
+      })),
+    });
+    check();
+  }
+});
+
 test('post-write verification rejects a valid SQLite file whose rows changed after hashing', (t) => {
   const { b, project, store } = fixture(t);
   project('Original');

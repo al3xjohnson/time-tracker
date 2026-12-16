@@ -1,7 +1,7 @@
 // Optional CPU and disk comparison. Use the same script on both revisions.
 // The regular desktop performance suite and its latency limits run separately.
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -50,10 +50,26 @@ function seed() {
   }
 }
 
-let store;
-try {
-  seed();
-  store = new Tracker(file, () => now);
+// Peak RSS is process-wide. Only time one full-file operation per process,
+// and capture its peak before the separate verification reads.
+function measurePeak(store, operation) {
+  const backups = new Backups(home, store);
+  const files = new TransferFiles(store, backups);
+  const csv = join(home, 'export.csv');
+  const started = performance.now();
+  const result = operation === 'backup' ? backups.create('manual') : files.write(csv);
+  const ms = performance.now() - started;
+  const peakMiB = process.resourceUsage().maxRSS / 1024;
+  if (operation === 'backup')
+    assert.equal(readBackup(join(backups.folder, result.file)).data.entries.length, size);
+  else {
+    assert.equal(result.sessions, size);
+    assert.ok(statSync(csv).size > 0);
+  }
+  console.log(JSON.stringify({ size, operation, ms: +ms.toFixed(2), peakMiB: +peakMiB.toFixed(1) }));
+}
+
+async function measureHistory(store) {
   const entry = store.entry(size / 10 + 1);
   const recent = store.entry(size);
   const { start, end } = entry;
@@ -128,6 +144,16 @@ try {
     false,
   );
   console.log(JSON.stringify({ size, metrics }));
+}
+
+let store;
+try {
+  const modes = ['backup', 'export'].filter((mode) => process.argv.includes('--peak-' + mode));
+  assert.ok(modes.length <= 1, 'Choose one peak measurement per process');
+  seed();
+  store = new Tracker(file, () => now);
+  if (modes.length) measurePeak(store, modes[0]);
+  else await measureHistory(store);
 } finally {
   store?.close();
   await clean(home);

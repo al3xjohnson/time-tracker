@@ -1,8 +1,17 @@
-import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  fsyncSync,
+  openSync,
+  lstatSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { Tracker } from './store';
 import type { Backups } from './backups';
-import { exportCSV, planImport, type ImportPlan } from './transfers';
+import { writeCSV, planImport, type ImportPlan } from './transfers';
 
 function counts(plan: ImportPlan) {
   return { projects: plan.projects.length, sessions: plan.entries.length, skipped: plan.skipped };
@@ -19,7 +28,13 @@ export class TransferFiles {
     const snapshot = this.store.snapshot();
     const tmp = file + '.' + randomUUID() + '.partial';
     try {
-      writeFileSync(tmp, exportCSV(snapshot, Date.now()), { flag: 'wx', mode: 0o600, flush: true });
+      const fd = openSync(tmp, 'wx', 0o600);
+      try {
+        writeCSV(snapshot, Date.now(), (block) => writeFileSync(fd, block));
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
       this.move(tmp, file);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code;

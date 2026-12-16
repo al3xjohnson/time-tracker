@@ -17,6 +17,12 @@ const key = projectKey;
 // before doubling embedded quotes, as in the original spreadsheet export.
 const quoted = (text: string) => '"' + safeCell(text).replaceAll('"', '""') + '"';
 export function exportCSV(data: Data, now: number) {
+  const blocks: string[] = [];
+  writeCSV(data, now, (block) => blocks.push(block));
+  return blocks.join('');
+}
+
+export function writeCSV(data: Data, now: number, write: (block: string) => void) {
   const projects = new Map(
     data.projects.map((p) => [
       p.id,
@@ -27,7 +33,7 @@ export function exportCSV(data: Data, now: number) {
       },
     ]),
   );
-  const blocks = ['\uFEFF' + fields.map(quoted).join(',') + '\r\n'];
+  write('\uFEFF' + fields.map(quoted).join(',') + '\r\n');
   const lines: string[] = [];
   const row = (id: number, e?: Entry) => {
     const p = projects.get(id)!;
@@ -37,16 +43,15 @@ export function exportCSV(data: Data, now: number) {
     lines.push(
       `${p.name},"${start}","${end}",${quoted(e?.note ?? '')},${p.settings},${+(e?.end === null)}\r\n`,
     );
-    // Flatten batches without keeping a second table of fields in memory.
+    // Bound the output buffer even when exporting the entire history.
     if (lines.length === 512) {
-      blocks.push(lines.join(''));
+      write(lines.join(''));
       lines.length = 0;
     }
   };
   for (const entry of data.entries) row(entry.projectId, entry);
   for (const [id, p] of projects) if (!p.seen) row(id);
-  blocks.push(lines.join(''));
-  return blocks.join('');
+  if (lines.length) write(lines.join(''));
 }
 
 const timestamp = z.iso.datetime({ offset: true });
@@ -171,18 +176,23 @@ export function planImport(text: string, data: ImportSource, now: number): Impor
   for (const [name, list] of intervals) {
     const live = active.get(name);
     list.sort((a, b) => a.start - b.start || a.end - b.end || Number(a.imported) - Number(b.imported));
-    let prev: (typeof list)[number] | undefined;
+    let prev: Interval | undefined;
+    // Several instant stops can share a timestamp. The date index and the
+    // full snapshot may return them in different orders, so compare all notes
+    // at that instant. A positive-duration entry cannot have such a tie.
+    const instantNotes = new Set<string>();
     for (const item of list) {
       if (item.running && live?.start === item.start && live.note === item.note) {
         plan.skipped++;
         continue;
       }
+      const instant = item.start === item.end;
+      if (instant && prev?.start !== item.start) instantNotes.clear();
       if (
         item.imported &&
-        prev &&
-        prev.start === item.start &&
-        prev.end === item.end &&
-        prev.note === item.note
+        (instant
+          ? instantNotes.has(item.note)
+          : prev?.start === item.start && prev.end === item.end && prev.note === item.note)
       ) {
         plan.skipped++;
         continue;
@@ -191,6 +201,7 @@ export function planImport(text: string, data: ImportSource, now: number): Impor
         throw Error(
           'Overlapping time entries in ' + names.get(name) + '. Check running timers and CSV dates.',
         );
+      if (instant) instantNotes.add(item.note);
       if (item.imported)
         plan.entries.push({ project: names.get(name)!, start: item.start, end: item.end, note: item.note });
       prev = item;
