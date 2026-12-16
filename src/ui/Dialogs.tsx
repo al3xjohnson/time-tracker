@@ -1,3 +1,4 @@
+import { colors, symbolNames, projectDefaults } from '../project-style';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import { X, Clock3, CalendarDays, NotebookPen, TriangleAlert, ArrowRightLeft, Play } from 'lucide-react';
 import { type Choice, type Entry, dayStart, weekStart, ordered } from '../model';
@@ -21,9 +22,7 @@ import {
   api,
   compact,
   style,
-  colors,
   symbols,
-  symbolNames,
   local,
   loadWeek,
   running,
@@ -269,8 +268,12 @@ function ProjectEditor({
   const [name, setName] = useState(p?.name ?? '');
   const nameInput = useRef<HTMLInputElement>(null);
   const [billing, setBilling] = useState<BillingChange | null>();
-  const [color, setColor] = useState(p?.color ?? ui.state.projects.length % colors.length);
-  const [icon, setIcon] = useState(p?.icon ?? ui.state.projects.length % symbols.length);
+  const [initialStyle] = useState(
+    () => p ?? projectDefaults(ui.state.projects).next(ui.state.projects.length),
+  );
+  const [color, setColor] = useState(initialStyle.color);
+  const [icon, setIcon] = useState(initialStyle.icon);
+  const Preview = symbols[icon];
   function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (billing === null) return;
@@ -298,22 +301,27 @@ function ProjectEditor({
     >
       <form className="project-editor" onSubmit={save}>
         <BillingFields ui={ui} project={p} section={section} setSection={setSection} onChange={setBilling}>
-          <label>
-            Project name
-            <input
-              ref={nameInput}
-              data-initial={section === 'details' || undefined}
-              disabled={section !== 'details'}
-              name="name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              required
-              pattern=".*\S.*"
-              maxLength={64}
-              autoComplete="off"
-              placeholder="e.g. Website redesign"
-            />
-          </label>
+          <div className="project project-preview" style={style(color)}>
+            <span className="tile" aria-hidden="true">
+              <Preview />
+            </span>
+            <label>
+              Project name
+              <input
+                ref={nameInput}
+                data-initial={section === 'details' || undefined}
+                disabled={section !== 'details'}
+                name="name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                required
+                pattern=".*\S.*"
+                maxLength={64}
+                autoComplete="off"
+                placeholder="e.g. Website redesign"
+              />
+            </label>
+          </div>
           {!p && (
             <label className="check">
               <input type="checkbox" name="start" />
@@ -324,7 +332,7 @@ function ProjectEditor({
             <summary>Color, icon and pin</summary>
             <fieldset>
               <legend>Color</legend>
-              <div className="row">
+              <div className="row project-colors">
                 {colors.map(([label], i) => (
                   <label className="swatch" key={i}>
                     <input
@@ -350,6 +358,7 @@ function ProjectEditor({
                     key={i}
                     type="button"
                     title={symbolNames[i]}
+                    aria-label={symbolNames[i]}
                     className="iconbutton"
                     aria-pressed={icon === i}
                     onClick={() => setIcon(i)}

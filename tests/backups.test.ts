@@ -1131,3 +1131,17 @@ test('readBackup rejects WAL-mode files, sidecars, symlinks, expression indexes,
     assert.throws(() => readBackup(f), /intact/, sql);
   }
 });
+
+test('restore preserves every legacy color and icon pair and the expanded range', async (t) => {
+  const { b, svc, state, act, project } = fixture(t);
+  for (let color = 0; color < 7; color++)
+    for (let icon = 0; icon < 8; icon++) {
+      act({ kind: 'create', name: 'Legacy ' + color + ' ' + icon, color, icon, start: false, pinned: false });
+    }
+  act({ kind: 'create', name: 'Logistics', color: 11, icon: 23, start: false, pinned: true });
+  const before = state().projects;
+  const saved = b.create('manual');
+  project('Later');
+  await restore(svc, b, b.select(saved.file, state()).token, false);
+  assert.deepEqual(state().projects, before);
+});

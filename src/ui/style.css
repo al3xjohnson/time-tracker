@@ -1311,10 +1311,13 @@
     gap: 10px;
   }
   .fastrow .tile {
-    width: 9px;
-    height: 9px;
-    background: var(--tone);
-    border-radius: 3px;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    svg {
+      width: 16px;
+      height: 16px;
+    }
   }
   .fastrow .mono {
     font-size: 15px;
@@ -1940,10 +1943,37 @@ select {
         right var(--select-inset) center;
     }
   }
+  .project-preview {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 12px;
+    align-items: end;
+  }
+  .project-preview label {
+    min-width: 0;
+  }
+  @media (forced-colors: none) {
+    .panel .project-colors {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      justify-items: center;
+      gap: 12px 4px;
+      @media (width < 480px) {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+      }
+    }
+  }
   .panel .iconpicker {
-    gap: 7px;
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    justify-items: center;
+    gap: 6px;
+    @media (width < 450px) {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
   }
   .iconpicker .iconbutton[aria-pressed='true'] {
+    box-shadow: inset 0 0 0 2px var(--tone);
     background: var(--wash);
     color: var(--tone);
   }
@@ -2027,10 +2057,6 @@ select {
   }
   .quick > .spread {
     margin-block: 2px 8px;
-  }
-  .fastrow .tile {
-    width: 9px;
-    height: 9px;
   }
   .fastrow .row {
     gap: 8px;

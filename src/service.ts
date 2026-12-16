@@ -1,3 +1,4 @@
+import { projectDefaults } from './project-style';
 import { schema, toolSchema } from './validation';
 import { randomUUID } from 'node:crypto';
 import { minute, suggestRange } from './duration';
@@ -155,8 +156,7 @@ export class Service {
         {
           kind: 'create',
           name: request.name,
-          color: count % 7,
-          icon: count % 8,
+          ...projectDefaults(this.data.projects).next(count),
           pinned: false,
           start: false,
         },

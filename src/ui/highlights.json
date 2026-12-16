@@ -1,5 +1,10 @@
 [
   {
+    "id": "project-colors-and-icons",
+    "title": "Tell projects apart at a glance",
+    "description": "Open Color, icon and pin in a project to choose from 12 colors and 24 icons. Preview your choice beside the name and see it in the mini timer."
+  },
+  {
     "id": "project-report-details",
     "title": "Explore time and budgets by project",
     "description": "Expand a project in Reports to see individual entries in Day, or check budget progress and alert thresholds in Week and Month. Choose Hide chart for more room."

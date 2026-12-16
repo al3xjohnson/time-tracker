@@ -1,3 +1,4 @@
+import { projectDefaults } from './project-style';
 import { projectFields } from './validation';
 import { parse } from 'csv-parse/sync';
 import * as z from 'zod';
@@ -94,6 +95,7 @@ const maxImportRows = 250_000;
 export function planImport(text: string, data: ImportSource, now: number): ImportPlan {
   const plan: ImportPlan = { projects: [], entries: [], skipped: 0 };
   const names = new Map<string, string>();
+  const defaults = projectDefaults(data.projects);
   const byId = new Map<number, string>();
   for (const project of data.projects) {
     const k = key(project.name);
@@ -148,17 +150,20 @@ export function planImport(text: string, data: ImportSource, now: number): Impor
           keys.set(raw, k);
           if (!names.has(k)) {
             const nextIndex = data.projects.length + plan.projects.length;
+            const fallback = defaults.next(nextIndex);
             const colorRaw = cell('color'),
               iconRaw = cell('icon');
             const options = projectSchema.safeParse({
               name: name.data,
-              color: colorRaw ? Number(colorRaw) : nextIndex % 7,
-              icon: iconRaw ? Number(iconRaw) : nextIndex % 8,
+              color: colorRaw ? Number(colorRaw) : fallback.color,
+              icon: iconRaw ? Number(iconRaw) : fallback.icon,
               pinned: cell('pinned') === '1',
             });
             if (!options.success || !/^[01]?$/.test(cell('pinned')) || !/^[01]?$/.test(cell('archived')))
               throw (failure = bad());
-            plan.projects.push({ ...options.data, archived: cell('archived') === '1' });
+            const project = { ...options.data, archived: cell('archived') === '1' };
+            defaults.record(project);
+            plan.projects.push(project);
             names.set(k, name.data);
           }
         }
