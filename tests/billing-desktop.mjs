@@ -228,14 +228,17 @@ try {
   'registered'
   Check-Toast
   $xml=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(4)
-  $xml.GetElementsByTagName('text')[0].InnerText='Notification check'
+  $xml.LoadXml('<toast><visual><binding template="ToastText01"><text id="1">Notification check</text></binding></visual><audio silent="true"/></toast>')
   $toast=[Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications,ContentType=WindowsRuntime]::new($xml)
   $toast.SuppressPopup=$true
   $n=[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id)
-  $n.Show($toast)
+  try { $n.Show($toast) } catch { $_.Exception.Message }
+  Get-Service Wpn* | Select-Object Name,Status | Out-String
+  Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications' -ErrorAction SilentlyContinue | Select-Object ToastEnabled | Out-String
+  Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings' -ErrorAction SilentlyContinue | Measure-Object | Select-Object Count
   'after toast'
   Check-Toast
-  $n.Hide($toast)
+  try { $n.Hide($toast) } catch { $_.Exception.Message }
 } finally { Remove-Item -LiteralPath $key }
 `;
       for (const command of [init]) {
@@ -247,7 +250,7 @@ try {
           );
           results.push([typeof r, r.stdout, r.stderr]);
         } catch (e) {
-          results.push([e.code, e.stdout, e.message.slice(0, 900)]);
+          results.push([e.code, e.stdout, e.stderr ?? e.message]);
         }
       }
       return results;
