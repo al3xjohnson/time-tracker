@@ -12,6 +12,8 @@ import { parseCommand } from '../src/commands';
 import { receiveUpdate, type Action, type Tool } from '../src/model';
 import { Connections } from '../src/connections';
 import { migrate, schemaVersion } from '../src/migrations';
+import { initialTerms } from '../src/billing-model';
+import { monthStart } from '../src/billing';
 
 function fixture(t: test.TestContext, path = ':memory:') {
   let now = new Date(2026, 11, 14, 14).getTime();
@@ -54,7 +56,7 @@ function fixture(t: test.TestContext, path = ':memory:') {
     },
   };
 }
-const add = { op: 'add', id: 1, date: '2025-06-05', minutes: 120, requestId: 'retro-1' } as const;
+const add = { op: 'add', id: 1, date: '2026-12-04', minutes: 120, requestId: 'retro-1' } as const;
 test('a named connection is required even on an upgrade with both legacy switches enabled', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'clockstitch-opt-in-'));
   const path = join(dir, 'profile.sqlite');
@@ -372,7 +374,8 @@ test('old requests survive migration, pruning, undo and restart with only 30 act
   await call(second.code, add);
   const db = new DatabaseSync(path, { readOnly: true });
   try {
-    assert.equal(db.prepare('SELECT COUNT(*) AS total FROM activity').get()!.total, 30);
+    assert.equal(db.prepare("SELECT COUNT(*) AS total FROM activity WHERE source='Work'").get()!.total, 60);
+    assert.equal(db.prepare("SELECT COUNT(*) AS total FROM activity WHERE source='Second'").get()!.total, 1);
   } finally {
     db.close();
   }
@@ -475,4 +478,95 @@ test('named assistants require approval for concurrent time and cannot make inva
   await assert.rejects(call(code, { op: 'edit', entryId, minutes: 45 }), /already has a time entry/);
   assert.equal(state().pending, null);
   assert.equal(state().entries.find((e) => e.id === entryId)!.end, new Date(2026, 11, 14, 15).getTime());
+});
+
+test('routine add escalates on dates older than 14 days, closed budget periods, or reviewed periods', async (t) => {
+  const { call, act, routine, state, answer } = fixture(t);
+  const code = routine();
+  const dec = monthStart(new Date(2026, 11, 14, 14).getTime());
+  const nextMonth = monthStart(dec, 1);
+  act({
+    kind: 'create',
+    name: 'Client',
+    color: 0,
+    icon: 0,
+    pinned: false,
+    start: false,
+    billing: {
+      effective: '2026-01-01',
+      terms: {
+        ...initialTerms,
+        billable: true,
+        rate: 100,
+        budget: {
+          minutes: 600,
+          period: 'month',
+          basis: 'billable',
+          overage: 'review',
+          thresholds: [],
+          desktop: false,
+        },
+      },
+    },
+  });
+  // Recent date inside the current open billing period stays automatic.
+  await call(code, { op: 'add', id: 1, date: '2026-12-11', minutes: 60, requestId: 'recent-open' });
+  assert.equal(state().pending, null);
+  // Date older than 14 days requires approval.
+  const older = call(code, { op: 'add', id: 1, date: '2025-06-05', minutes: 60, requestId: 'too-old' });
+  assert.equal(state().pending?.op, 'add');
+  answer('deny');
+  await assert.rejects(older, /denied/);
+  // Date within 14 days (2026-11-30 is 14 days before 2026-12-14) in a closed monthly budget period requires approval.
+  const closed = call(code, { op: 'add', id: 1, date: '2026-11-30', minutes: 60, requestId: 'closed-month' });
+  assert.equal(state().pending?.op, 'add');
+  answer('allow');
+  await closed;
+  // Once a billing review decision exists for the current period, routine add escalates to approval.
+  act({
+    kind: 'reviewBilling',
+    projectId: 1,
+    key: `${dec}|${nextMonth}|billable|600|test`,
+    decision: 'bill',
+  });
+  const reviewed = call(code, {
+    op: 'add',
+    id: 1,
+    date: '2026-12-10',
+    minutes: 60,
+    requestId: 'after-review',
+  });
+  assert.equal(state().pending?.op, 'add');
+  answer('allow');
+  await reviewed;
+});
+
+test('pending check runs before data lookups, routine bursts rate-limit, and denials trigger cooldown or disconnect', async (t) => {
+  const { call, act, routine, connect, state, tick } = fixture(t);
+  const code = routine();
+  const ask = connect('AskHelper');
+  act({ kind: 'create', name: 'Alpha', color: 0, icon: 0, pinned: false, start: false });
+  // While a request is pending, another assistant gets the waiting error before probing entry IDs.
+  const first = call(ask.code, { op: 'create', name: 'Beta' });
+  await assert.rejects(call(code, { op: 'edit', entryId: 999999, minutes: 10 }), /waiting for approval/);
+  act({ kind: 'answer', request: state().pending!.id, decision: 'deny' });
+  await assert.rejects(first, /denied/);
+  // Five consecutive denials trigger a cooldown that clears after time advances.
+  for (let i = 0; i < 4; i++) {
+    const req = call(ask.code, { op: 'create', name: 'Beta' });
+    act({ kind: 'answer', request: state().pending!.id, decision: 'deny' });
+    await assert.rejects(req, /denied/);
+  }
+  await assert.rejects(call(ask.code, { op: 'create', name: 'Beta' }), /Wait a moment/);
+  tick(1);
+  // Deny & disconnect atomically rejects and revokes the assistant.
+  const third = call(ask.code, { op: 'create', name: 'Beta' });
+  act({ kind: 'answer', request: state().pending!.id, decision: 'disconnect' });
+  await assert.rejects(third, /disconnected/);
+  await assert.rejects(call(ask.code, { op: 'status' }), /revoked/);
+  // Routine mutations rate-limit at 60 per minute and recover after 60 seconds.
+  for (let i = 0; i < 60; i++) await call(code, { op: i % 2 ? 'stop' : 'start', id: 1 });
+  await assert.rejects(call(code, { op: 'start', id: 1 }), /Too many automatic requests/);
+  tick(1);
+  await call(code, { op: 'start', id: 1 });
 });

@@ -31,9 +31,11 @@ if (identity)
     identity,
     platform: 'darwin',
     version,
-    optionsForFile: () => ({
+    optionsForFile: (filePath) => ({
       hardenedRuntime: true,
-      entitlements: resolve('scripts/installers/entitlements.mac.plist'),
+      ...(filePath.endsWith('/Contents/Helpers/ClockstitchUpdate')
+        ? {}
+        : { entitlements: resolve('scripts/installers/entitlements.mac.plist') }),
     }),
     preAutoEntitlements: false,
   });

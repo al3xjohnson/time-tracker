@@ -513,20 +513,19 @@ try {
   await click('New project');
   await page.getByLabel('Project name').fill('Unsaved project');
   if (process.platform === 'win32') {
-    const cli = join(config.args[0], '..', 'clockstitch.cmd');
+    assert.equal(existsSync(join(config.args[0], '..', 'clockstitch.cmd')), false);
     const invoke = (args) =>
       promisify(execFile)(
-        process.env.ComSpec || 'cmd.exe',
-        ['/d', '/s', '/c', '""' + cli + '" ' + args + '"'],
+        config.command,
+        [config.args[0], '--profile', config.env.CLOCKSTITCH_PROFILE, ...args],
         {
-          env: { ...env, CLOCKSTITCH_PROFILE: config.env.CLOCKSTITCH_PROFILE },
-          windowsVerbatimArguments: true,
+          env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
           timeout: 10000,
         },
       );
-    const projects = JSON.parse((await invoke('projects')).stdout);
+    const projects = JSON.parse((await invoke(['projects'])).stdout);
     assert.equal(projects.projects.length, 5);
-    const creating = invoke('create "Wrapper Project"').then(
+    const creating = invoke(['create', 'Wrapper Project']).then(
       () => false,
       () => true,
     );
@@ -570,7 +569,7 @@ try {
   await waitForState((s) => !!s.clients, false);
   await off();
   await assert.rejects(helper('status'), /revoked/);
-  // Run the actual pasted command, including the installed PowerShell + .cmd path.
+  // Run the actual pasted command, including the installed PowerShell path.
   await click('Connect an assistant');
   await selector().selectOption('grok');
   assert.equal(await page.getByLabel('Assistant name').inputValue(), 'Grok Bot');

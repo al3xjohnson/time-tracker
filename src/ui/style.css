@@ -322,6 +322,9 @@
   strong {
     font-weight: 760;
   }
+  bdi {
+    unicode-bidi: isolate;
+  }
   small,
   .sub {
     color: var(--dim);

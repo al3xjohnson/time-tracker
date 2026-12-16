@@ -1,7 +1,7 @@
 import { createHash, verify } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import * as z from 'zod';
 import type { UpdateStatus } from './model';
 
@@ -14,8 +14,9 @@ const expiredMessage = 'Update information expired. Check again or open GitHub R
 export const agent =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
+const versionSchema = z.string().regex(/^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/);
 const manifest = z.strictObject({
-  version: z.string().regex(/^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/),
+  version: versionSchema,
   windows: hash,
   mac: hash,
 });
@@ -92,6 +93,7 @@ export async function download(
 
 export class Updates {
   private release?: Release;
+  private floor?: string;
   private state: UpdateStatus;
   constructor(
     private options: {
@@ -101,6 +103,7 @@ export class Updates {
       clock?: () => number;
       windows: boolean;
       cache: string;
+      floorFile?: string;
       change: (status: UpdateStatus) => void;
       install: (path: string, version: string, expires: number) => Promise<void>;
       download?: typeof download;
@@ -137,6 +140,43 @@ export class Updates {
   }
   private get path() {
     return join(this.options.cache, this.file);
+  }
+  private async loadFloor() {
+    if (this.floor) return this.floor;
+    let best = this.options.current;
+    if (this.options.floorFile) {
+      try {
+        const stat = await lstat(this.options.floorFile);
+        if (stat.isFile() && stat.size > 0 && stat.size <= 128) {
+          const parsed = versionSchema.safeParse(
+            JSON.parse(await readFile(this.options.floorFile, 'utf8'))?.version,
+          );
+          if (parsed.success && newer(parsed.data, best)) best = parsed.data;
+        }
+      } catch {
+        // Missing or unreadable floor starts from the installed version.
+      }
+    }
+    this.floor = best;
+    return best;
+  }
+  private async saveFloor(version: string) {
+    const floor = await this.loadFloor();
+    if (!newer(version, floor)) return;
+    this.floor = version;
+    const target = this.options.floorFile;
+    if (!target) return;
+    await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+    const tmp = target + '.partial';
+    await unlink(tmp).catch(() => {});
+    const handle = await open(tmp, 'wx', 0o600);
+    try {
+      await handle.writeFile(JSON.stringify({ version }));
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(tmp, target);
   }
   private checksum(release: Release) {
     return this.options.windows ? release.windows : release.mac;
@@ -218,12 +258,20 @@ export class Updates {
         });
       }
       const now = clock();
+      const floor = await this.loadFloor();
       if (this.release && this.release.expires <= now) this.release = undefined;
-      // An older or replayed offer must not displace a valid newer one.
-      if (next.expires <= now && newer(next.version, current)) {
+      // An older or replayed offer must not displace a valid newer one or roll back past a verified version.
+      if (newer(next.version, current) && newer(floor, next.version)) {
+        if (!this.release) return this.expired();
+      } else if (next.expires <= now && newer(next.version, current)) {
         if (!this.release || newer(next.version, this.release.version)) return this.expired();
       } else if (!this.release || !newer(this.release.version, next.version)) {
-        this.release = newer(next.version, current) ? next : undefined;
+        if (newer(next.version, current)) {
+          await this.saveFloor(next.version).catch(() => {});
+          this.release = next;
+        } else {
+          this.release = undefined;
+        }
       }
       if (!this.release) {
         await this.clearCache();

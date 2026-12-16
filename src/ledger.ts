@@ -38,13 +38,18 @@ export function billableHoursMs(row: Charge) {
   return row.status === 'capped' ? row.eligible : row.billable;
 }
 
+const maxPieces = 500_000;
+
 // A daily subtotal only contains ordinary sessions. Explicit overrides are
 // separate charges, including zero. An entry charge belongs entirely to its
 // starting day, even if later days have a different rate or rounding policy.
-function pieces(data: Data, from: number, until: number, now: number) {
+function pieces(data: Data, from: number, until: number, now: number, chargeFrom: number) {
   const rows: Piece[] = [];
   const days = new Map<string, Piece>();
   const rules = indexPolicies(data.billing);
+  const budgeted = new Set(
+    data.billing?.policies.filter((p) => p.terms.budget).map((p) => p.projectId) ?? [],
+  );
   // Reuse calendar boundaries and the effective policy on each local day.
   // Always advance with addDays, including weeks with a DST transition.
   type CalendarDay = {
@@ -75,12 +80,14 @@ function pieces(data: Data, from: number, until: number, now: number) {
   for (const entry of data.entries) {
     const { projectId, start, end, billableMinutes } = entry;
     const stop = end ?? now;
-    if (start >= until || stop <= from || stop <= start) continue;
+    const startFrom = budgeted.has(projectId) ? from : chargeFrom;
+    if (start >= until || stop <= startFrom || stop <= start) continue;
     const first = dayStart(start);
     const original = policy(projectId, first);
     const manual = billableMinutes != null;
     const atStart = original.billable && (manual || original.rounding.scope === 'entry');
-    for (let day = Math.max(first, from); day < stop && day < until;) {
+    for (let day = Math.max(first, startFrom); day < stop && day < until;) {
+      if (rows.length >= maxPieces) throw Error('Report range exceeds supported limit.');
       const next = localDay(day).next;
       const left = Math.max(day, start),
         right = Math.min(next, stop),
@@ -207,7 +214,7 @@ function account(row: Piece, meter: Meter | undefined, decisions: Map<string, st
   return line;
 }
 export function ledger(data: Data, from: number, until: number, now: number, chargeFrom = from) {
-  const { rows, policy, calendarDay, localDay, days } = pieces(data, from, until, now);
+  const { rows, policy, calendarDay, localDay, days } = pieces(data, from, until, now, chargeFrom);
   const balances = new Map<number, Balance[]>();
   const decisions = new Map(data.billing?.reviews.map((r) => [r.projectId + ':' + r.key, r.decision]));
   const result: Charge[] = [];

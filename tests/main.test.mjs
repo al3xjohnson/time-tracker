@@ -27,7 +27,10 @@ test('Windows startup isolates the browser cache and repairs only our own shortc
   invoke('copy', 'prompt', 1);
   assert.match(calls.copied, /Windows PC/);
   invoke('copy', 'helper', 1);
-  assert.match(calls.copied, /^& '.*clockstitch\.cmd' --profile [a-f0-9]{32} status$/);
+  assert.match(
+    calls.copied,
+    /^\$env:ELECTRON_RUN_AS_NODE='1'; & '.*Clockstitch\.exe' '.*connector\.cjs' --profile [a-f0-9]{32} status$/,
+  );
   assert.ok(calls.copied.endsWith('--profile ' + profile + ' status'));
   await assert.rejects(invoke('check-helper', 1), /Invalid local response/);
   assert.deepEqual(calls.helper.args, [

@@ -32,7 +32,7 @@ export async function bundleApp(platform, arch, out) {
     ],
     extraResource: [
       resolve('build/connector.cjs'),
-      resolve('build/' + (mac ? 'clockstitch' : 'clockstitch.cmd')),
+      ...(mac ? [resolve('build/clockstitch')] : []),
       resolve('build/NOTICES.txt'),
     ],
     win32metadata: { CompanyName: 'Clockstitch', FileDescription: 'Clockstitch time tracker' },

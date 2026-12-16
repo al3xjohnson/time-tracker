@@ -303,12 +303,19 @@ function Changes({ ui, activity }: { ui: UI; activity: Activity[] }) {
           <p className="dialogcopy">
             {timer.op === 'start' ? (
               <>
-                Undoing this start will remove all time since <b>{timer.project}</b> started at{' '}
-                {stamp(timer.at)}.
+                Undoing this start will remove all time since{' '}
+                <b>
+                  <bdi>{timer.project}</bdi>
+                </b>{' '}
+                started at {stamp(timer.at)}.
               </>
             ) : (
               <>
-                Resuming <b>{timer.project}</b> will count all time since {stamp(timer.end ?? timer.at)}.
+                Resuming{' '}
+                <b>
+                  <bdi>{timer.project}</bdi>
+                </b>{' '}
+                will count all time since {stamp(timer.end ?? timer.at)}.
                 {timer.overlap === 'running' &&
                   ' Other timers will keep running. Each project will count the shared time.'}
                 {timer.overlap === 'recorded' &&

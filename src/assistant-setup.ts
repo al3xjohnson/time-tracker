@@ -19,14 +19,22 @@ export function assistantSetup(
 ) {
   const join = mac ? posix.join : win32.join;
   const quote = (s: string) => "'" + s.replaceAll("'", mac ? "'\\''" : "''") + "'";
-  const path = join(base, mac ? 'clockstitch' : 'clockstitch.cmd');
-  const installed = 'Programs\\Clockstitch Time Tracker\\App\\resources\\clockstitch.cmd';
-  const helper =
-    !mac && localAppData && win32.join(localAppData, installed) === path
-      ? '& "$env:LOCALAPPDATA\\' + installed + '"'
-      : (mac ? '' : '& ') + quote(path);
-  const command = helper + ' --profile ' + profileId(connection);
-  const args = [join(base, 'connector.cjs'), 'mcp'];
+  const script = join(base, 'connector.cjs');
+  const installedRoot = 'Programs\\Clockstitch Time Tracker\\App';
+  const defaultWindows =
+    !mac &&
+    !!localAppData &&
+    win32.join(localAppData, installedRoot, 'Clockstitch.exe') === executable &&
+    win32.join(localAppData, installedRoot, 'resources', 'connector.cjs') === script;
+  const command = mac
+    ? quote(join(base, 'clockstitch')) + ' --profile ' + profileId(connection)
+    : "$env:ELECTRON_RUN_AS_NODE='1'; & " +
+      (defaultWindows
+        ? `"$env:LOCALAPPDATA\\${installedRoot}\\Clockstitch.exe" "$env:LOCALAPPDATA\\${installedRoot}\\resources\\connector.cjs"`
+        : `${quote(executable)} ${quote(script)}`) +
+      ' --profile ' +
+      profileId(connection);
+  const args = [script, 'mcp'];
   const env = {
     ELECTRON_RUN_AS_NODE: '1',
     CLOCKSTITCH_DATA_DIR: dir,

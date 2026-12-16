@@ -10,12 +10,25 @@ export type Change = {
 };
 
 const shown = 30;
+const retainedPerSource = 60;
+const retainedTotal = 300;
 export const requestDigest = (key: string) => createHash('sha256').update(key).digest();
 
 export function pruneActivity(db: DatabaseSync) {
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('activity') WHERE name='source'").get()) {
+    db.prepare(
+      'DELETE FROM activity WHERE id <= (SELECT id FROM activity ORDER BY id DESC LIMIT 1 OFFSET ?)',
+    ).run(retainedTotal);
+    return;
+  }
   db.prepare(
-    'DELETE FROM activity WHERE id <= (SELECT id FROM activity ORDER BY id DESC LIMIT 1 OFFSET ?)',
-  ).run(shown);
+    `DELETE FROM activity WHERE id NOT IN (
+       SELECT id FROM (
+         SELECT id, ROW_NUMBER() OVER (PARTITION BY source ORDER BY id DESC) AS rn FROM activity
+       ) WHERE rn <= ?
+       ORDER BY id DESC LIMIT ?
+     )`,
+  ).run(retainedPerSource, retainedTotal);
 }
 
 export class Connections {

@@ -1,5 +1,7 @@
 import {
   closeSync,
+  constants,
+  fstatSync,
   fsyncSync,
   openSync,
   lstatSync,
@@ -55,11 +57,20 @@ export class TransferFiles {
   }
   prepare(file: string) {
     this.cancel();
-    const stat = lstatSync(file);
-    if (!stat.isFile() || stat.size > 64 * 1024 * 1024) throw Error('Choose a CSV file up to 64 MB.');
+    const link = lstatSync(file);
+    if (!link.isFile() || link.size > 64 * 1024 * 1024) throw Error('Choose a CSV file up to 64 MB.');
+    const fd = openSync(file, constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW));
+    let bytes: Buffer;
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.size > 64 * 1024 * 1024) throw Error('Choose a CSV file up to 64 MB.');
+      bytes = readFileSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     let text: string;
     try {
-      text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file));
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     } catch {
       throw Error('Save the CSV as UTF-8 and try again.');
     }
