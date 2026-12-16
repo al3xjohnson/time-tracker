@@ -508,6 +508,10 @@
     background: none;
     color: var(--brand);
   }
+  .row-icon {
+    background-color: currentColor;
+    forced-color-adjust: preserve-parent-color;
+  }
   .tile {
     width: 40px;
     height: 40px;
@@ -701,7 +705,8 @@
     contain: content;
     overflow-clip-margin: 6px;
   }
-  :is(.project.entry, .timeline-row:nth-child(n + 16)) :is(.action[aria-label], .iconbutton[title]),
+  :is(.project.entry, .timeline-row:nth-child(n + 16)) .action[aria-label],
+  :is(.project.entry:not(.project-columns), .timeline-row:nth-child(n + 16)) .iconbutton[title],
   .project.entry > .tile {
     content-visibility: auto;
   }
@@ -2469,8 +2474,8 @@ select {
     align-items: start;
   }
   .settings-navigation {
-    display: grid;
-    align-content: start;
+    display: flex;
+    flex-direction: column;
     gap: 5px;
     position: sticky;
     top: 22px;
@@ -2492,7 +2497,9 @@ select {
     }
   }
   .settings-groups {
-    display: grid;
+    display: flex;
+    flex-direction: column;
+    contain: inline-size;
     min-width: 0;
     gap: 32px;
     section {
@@ -2507,6 +2514,10 @@ select {
     }
     .setting {
       padding-block: 15px;
+      .stack {
+        display: flex;
+        flex-direction: column;
+      }
       &:last-child {
         border-bottom: none;
       }
@@ -2528,7 +2539,7 @@ select {
       gap: 18px;
     }
     .settings-navigation {
-      display: flex;
+      flex-direction: row;
       align-items: center;
       gap: 4px;
       top: 0;

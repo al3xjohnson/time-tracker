@@ -1,19 +1,6 @@
 import { flushSync } from 'react-dom';
 import { memo, useLayoutEffect, useRef, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
-import {
-  ArrowUpRight,
-  Pin,
-  PinOff,
-  Pencil,
-  Plus,
-  ChevronRight,
-  Clock3,
-  SlidersHorizontal,
-  Wallet,
-  HardDrive,
-  Plug,
-  Sparkles,
-} from 'lucide-react';
+import { ArrowUpRight, Clock3 } from 'lucide-react';
 import type { LiveMeter } from '../budget';
 import type { Charge } from '../ledger';
 import type { State } from '../model';
@@ -43,6 +30,7 @@ import {
   preciseClock,
   dateLabel,
   Tile,
+  icons,
   api,
 } from './shared';
 import { addDays, ordered, dayStart, summary, weekStart, type Project, type Entry } from '../model';
@@ -122,7 +110,7 @@ const ProjectRow = memo(function ProjectRow({
 }: Pick<UI, 'open' | 'toggle' | 'act' | 'billingEnabled'> & {
   p: Project;
   setArchived: (value: boolean) => void;
-  time: string;
+  time: number;
   active: boolean;
   policies: ReturnType<typeof indexPolicies>;
   hidden?: boolean;
@@ -139,7 +127,7 @@ const ProjectRow = memo(function ProjectRow({
     <div className={'project entry ' + columns} style={style(p.color)}>
       <div className="project-identity">
         <Name p={p} onClick={edit} />
-        <small>{archived ? 'Archived' : time + ' today'}</small>
+        <small>{archived ? 'Archived' : span(time) + ' today'}</small>
       </div>
       {billingEnabled && <ProjectRate p={p} policy={policy} hidden={hidden} open={open} />}
       <ProjectBudget
@@ -166,11 +154,11 @@ const ProjectRow = memo(function ProjectRow({
               })
             }
           >
-            {p.pinned ? <PinOff /> : <Pin />}
+            {p.pinned ? icons.unpin : icons.pin}
           </button>
         )}
         <button className="iconbutton" onClick={edit} title={'Edit ' + p.name}>
-          <Pencil />
+          {icons.edit}
         </button>
         {archived ? (
           <button
@@ -227,7 +215,7 @@ export function Projects({ ui }: { ui: UI }) {
           toggle={ui.toggle}
           act={act}
           setArchived={setArchived}
-          time={span(data.totals.get(p.id) ?? 0)}
+          time={data.totals.get(p.id) ?? 0}
           columns={columns}
           policies={policies}
           hidden={state.billing?.hideAmounts}
@@ -352,7 +340,7 @@ const EntryRow = memo(function EntryRow({
     <div className={'project entry' + (billing ? ' ledger-row' : '')} style={style(p.color)}>
       <Name p={p} sub={e.note || (billing ? undefined : 'Time entry')} onClick={edit} />
       <span className="range">
-        {e.start < date ? 'Earlier' : labels.start} – {end >= until ? 'Next day' : labels.end}
+        {(e.start < date ? 'Earlier' : labels.start) + ' – ' + (end >= until ? 'Next day' : labels.end)}
       </span>
       <span className={'mono ' + (e.end === null ? 'on' : 'entry-time')} title={duration(length)}>
         {e.end === null ? duration(length, seconds) : entryTime(length, seconds)}
@@ -376,7 +364,7 @@ const EntryRow = memo(function EntryRow({
         />
       )}
       <button className="iconbutton" onClick={edit} title={'Edit ' + p.name + ' time entry'}>
-        <Pencil />
+        {icons.edit}
       </button>
       {daily && expanded && <DailyDetails charge={daily} project={p} state={expanded} id={detailId} />}
     </div>
@@ -393,7 +381,10 @@ export function History({ ui }: { ui: UI }) {
   const { date, state, now } = ui,
     until = addDays(date, 1);
   const es = useDayEntries(state.entries, date, until, now);
-  const total = summary(es, date, until, now);
+  const total = es.reduce(
+    (ms, e) => ms + Math.max(0, Math.min(until, e.end ?? now) - Math.max(date, e.start)),
+    0,
+  );
   const billing = ui.billingEnabled;
   const ledgerClass = billing ? ' ledger-row' : '';
   const { report, failed, retry } = useReport(ui, 'day', billing);
@@ -412,7 +403,7 @@ export function History({ ui }: { ui: UI }) {
             </small>
             <div className="row">
               <span>
-                <b>{span(total.total)}</b> tracked
+                <b>{span(total)}</b> tracked
               </span>
               {report && (
                 <span>
@@ -431,7 +422,7 @@ export function History({ ui }: { ui: UI }) {
       ) : (
         <div className="groupname">
           {es.length} {es.length === 1 ? 'entry' : 'entries'}
-          <span>{span(total.total)} tracked</span>
+          <span>{span(total)} tracked</span>
         </div>
       )}
       {es.map((e) => {
@@ -562,7 +553,7 @@ const TimelineRow = memo(function TimelineRow({
               title={'Add time for ' + p.name}
               onClick={() => open({ kind: 'add', date, projectId: p.id })}
             >
-              <Plus />
+              {icons.add}
             </button>
           ))}
       </div>
@@ -703,6 +694,27 @@ export function Day({ ui }: { ui: UI }) {
     </>
   );
 }
+function ProjectDays({
+  ui,
+  days,
+  id,
+  openDay,
+}: {
+  ui: UI;
+  days: ReturnType<typeof trackedWeek>;
+  id: number;
+  openDay: (day: number) => void;
+}) {
+  return (
+    <DailyBreakdown
+      days={days
+        .filter((d) => d.byProject[id])
+        .map((d) => ({ day: d.day, tracked: d.byProject[id].tracked, billable: 0 }))}
+      ui={ui}
+      openDay={openDay}
+    />
+  );
+}
 function TimeReport({
   ui,
   charts,
@@ -740,18 +752,16 @@ function TimeReport({
                 <>
                   <strong className="trend-name">{p.name}</strong>
                   <TrendAmount trend={trend} totals={{ tracked: d.totals.get(p.id)! }} />
-                  <ChevronRight aria-hidden />
+                  {icons.next}
                 </>
               ) : (
                 <>
                   <Tile p={p} />
                   <span className="stack expand">
                     <strong className="cut">{p.name}</strong>
-                    <small>
-                      {d.counts.get(p.id)} {d.counts.get(p.id) === 1 ? 'entry' : 'entries'}
-                    </small>
+                    <small>{d.counts.get(p.id) === 1 ? '1 entry' : d.counts.get(p.id) + ' entries'}</small>
                   </span>
-                  <ChevronRight aria-hidden />
+                  {icons.next}
                   <span className="mono entry-time" title={duration(d.totals.get(p.id)!)}>
                     {span(d.totals.get(p.id)!)}
                   </span>
@@ -761,13 +771,7 @@ function TimeReport({
           }
         >
           {week ? (
-            <DailyBreakdown
-              ui={ui}
-              openDay={openDay}
-              days={days
-                .filter((d) => d.byProject[p.id])
-                .map((d) => ({ day: d.day, tracked: d.byProject[p.id].tracked, billable: 0 }))}
-            />
+            <ProjectDays ui={ui} days={days} id={p.id} openDay={openDay} />
           ) : (
             <DayEntries ui={ui} projectId={p.id} />
           )}
@@ -938,7 +942,7 @@ export function Settings({ ui }: { ui: UI }) {
           aria-description={ui.highlights.unread ? 'New release highlights' : undefined}
           onClick={() => ui.go('highlights')}
         >
-          <Sparkles />
+          {icons.highlights}
           What’s new
           {ui.highlights.unread && <i className="news-dot" aria-hidden="true" />}
         </button>
@@ -1056,7 +1060,7 @@ export function Settings({ ui }: { ui: UI }) {
                 sub="Set hourly rates, rounding and hour budgets for each project."
               >
                 <button className="outline" onClick={() => ui.go('projects')}>
-                  Manage projects <ChevronRight />
+                  Manage projects {icons.next}
                 </button>
               </Setting>
             </section>
@@ -1091,7 +1095,7 @@ export function Settings({ ui }: { ui: UI }) {
             >
               <button ref={manageBackups} className="outline" onClick={() => setBackups(true)}>
                 Manage backups
-                <ChevronRight />
+                {icons.next}
               </button>
             </Setting>
             <BackupDestination />
@@ -1154,7 +1158,7 @@ export function Settings({ ui }: { ui: UI }) {
             >
               <button className="outline" onClick={() => ui.go('bot')}>
                 Integrations
-                <ChevronRight />
+                {icons.next}
               </button>
             </Setting>
           </section>
@@ -1174,14 +1178,6 @@ export function Settings({ ui }: { ui: UI }) {
   );
 }
 
-const preferenceLinks = [
-  ['general', 'General', SlidersHorizontal],
-  ['billing', 'Billing', Wallet],
-  ['tracking', 'Time tracking', Clock3],
-  ['data', 'Data & backups', HardDrive],
-  ['connections', 'Connections', Plug],
-] as const;
-
 function SettingsNavigation({ billingEnabled }: { billingEnabled: boolean }) {
   const nav = useRef<HTMLElement>(null);
   const [active, setActive] = useState<string>('general');
@@ -1198,19 +1194,21 @@ function SettingsNavigation({ billingEnabled }: { billingEnabled: boolean }) {
         return current?.id ?? 'general';
       });
     }
-    markSection();
+    // A newly mounted Settings view always starts at General. Observe
+    // layout changes without forcing a synchronous layout on navigation.
+    const observer = new ResizeObserver(markSection);
+    observer.observe(root);
     root.addEventListener('scroll', markSection);
-    window.addEventListener('resize', markSection);
     return () => {
       root.removeEventListener('scroll', markSection);
-      window.removeEventListener('resize', markSection);
+      observer.disconnect();
     };
   }, [billingEnabled]);
   return (
     <nav ref={nav} className="settings-navigation" aria-label="Settings sections">
-      {preferenceLinks
+      {icons.settings
         .filter(([id]) => billingEnabled || id !== 'billing')
-        .map(([id, title, Icon]) => (
+        .map(([id, title, symbol]) => (
           <button
             type="button"
             key={id}
@@ -1222,7 +1220,7 @@ function SettingsNavigation({ billingEnabled }: { billingEnabled: boolean }) {
               setActive(id);
             }}
           >
-            <Icon />
+            {symbol}
             {title}
           </button>
         ))}

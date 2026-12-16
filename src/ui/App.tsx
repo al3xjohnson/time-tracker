@@ -23,6 +23,7 @@ import {
   pages,
   destinations,
   Brand,
+  icons,
   api,
   compact,
   loadWeek,
@@ -67,6 +68,7 @@ function useBackupIndicator() {
   }, []);
   return { backupWarning, backupConfigured };
 }
+const pageIcons = new Map(Object.entries(pages).map(([key, [, Icon]]) => [key, <Icon />]));
 const Navigation = memo(function Navigation({
   page,
   go,
@@ -76,7 +78,7 @@ const Navigation = memo(function Navigation({
 }: Pick<UI, 'page' | 'go'> & { count: number; highlights: boolean; backupWarning: string }) {
   const current = page === 'day' ? 'history' : page === 'bot' || page === 'highlights' ? 'settings' : page;
   function link(page: Page) {
-    const [label, Icon] = pages[page];
+    const [label] = pages[page];
     const selected = current === page;
     const unread = page === 'settings' && highlights && !backupWarning;
     const description = unread
@@ -96,7 +98,7 @@ const Navigation = memo(function Navigation({
         className={'navitem' + (selected ? ' chosen' : '')}
         onClick={() => go(page)}
       >
-        {page === 'settings' && backupWarning ? <TriangleAlert className="danger" /> : <Icon />}
+        {page === 'settings' && backupWarning ? <TriangleAlert className="danger" /> : pageIcons.get(page)}
         <span>{label}</span>
         {unread && <i className="news-dot" aria-hidden="true" />}
         {page === 'timers' && count > 0 && (
@@ -380,7 +382,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       if (p === 'timers' || !['history', 'reports', 'day'].includes(page)) setPast(null);
       if (p === 'settings') visitPreferences((n) => n + 1);
       setPage(p);
-      document.querySelector('.main')?.scrollTo(0, 0);
+      if (p === page) document.querySelector('.main')?.scrollTo(0, 0);
     },
     [page],
   );
@@ -570,6 +572,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         <Timers ui={ui} />
       ) : (
         <div className="page">
+          {icons.definitions}
           <Navigation
             page={page}
             go={go}
