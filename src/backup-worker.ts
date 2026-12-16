@@ -22,8 +22,9 @@ let cache: { version: ReturnType<Tracker['version']>; data: Data } | undefined;
 function current() {
   const version = store.version();
   // Share one live window across reports, meters and automatic backup checks.
-  if (!cache || cache.version !== version || cache.data.since !== store.currentSince())
-    cache = { version, data: store.current() };
+  const since = store.currentSince();
+  if (!cache || cache.version !== version || cache.data.since !== since)
+    cache = { version, data: store.reportData(since) };
   return cache.data;
 }
 const reports = {

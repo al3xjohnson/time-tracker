@@ -332,6 +332,44 @@ test('CSV previews only load the imported dates, including touching and running 
   assert.equal(interval(1, 1000, 5000).sessions, 1);
 });
 
+test('sparse CSV previews skip intervening sessions and stop at a definite overlap', (t) => {
+  const now = 86400000;
+  const store = new Tracker(':memory:', () => now);
+  t.after(() => store.close());
+  store.commit(create);
+  const entries = Array.from({ length: 1200 }, (_, i) => {
+    const start = (i + 1) * 60000;
+    return { id: i + 1, projectId: 1, start, end: start + 30000, note: 'Session ' + i };
+  });
+  const data = { ...store.snapshot(), entries };
+  store.replace(data, now, true);
+  let visited = 0;
+  const indexed = {
+    projects: data.projects,
+    *entries(project: number, first: number, last: number) {
+      for (const e of store.importEntries(project, first, last)) {
+        visited++;
+        yield e;
+      }
+    },
+  };
+  const first = entries[0],
+    last = entries.at(-1)!;
+  const csv = (rows: typeof entries) => exportCSV({ ...data, entries: rows }, now);
+  const sparse = csv([last, first, first]);
+  assert.deepEqual(planImport(sparse, indexed, now), { projects: [], entries: [], skipped: 3 });
+  assert.ok(visited <= 4, 'A gap should cause an indexed seek');
+  visited = 0;
+  const overlap = csv([{ ...first, start: 0, end: now }]);
+  assert.throws(() => planImport(overlap, indexed, now), /Overlapping time entries in Alpha/);
+  assert.equal(visited, 1);
+  // A duplicate still blocks a different note, and a stopped iterator can be reused.
+  const conflict = csv([first, { ...first, note: 'Different' }]);
+  assert.throws(() => planImport(conflict, indexed, now), /Overlapping/);
+  const fresh = csv([{ ...first, start: first.end, end: entries[1].start }, last]);
+  assert.deepEqual(planImport(fresh, indexed, now), planImport(fresh, data, now));
+});
+
 test('CSV duplicates at an instant match every note regardless of index order', (t) => {
   const db = new Tracker(':memory:', () => 5000);
   t.after(() => db.close());

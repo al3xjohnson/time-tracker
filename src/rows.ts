@@ -45,13 +45,16 @@ export function readEntries(statement: StatementSync, params: Record<string, SQL
   );
 }
 
-export function* streamEntries(statement: StatementSync): Iterable<Entry> {
+export function* streamEntries(
+  statement: StatementSync,
+  params: Record<string, SQLInputValue> = {},
+): Iterable<Entry> {
   statement.setReturnArrays(true);
-  for (const fields of statement.iterate() as unknown as Iterable<Fields>) yield asEntry(fields);
+  for (const fields of statement.iterate(params) as unknown as Iterable<Fields>) yield asEntry(fields);
 }
 
-export function readProjects(db: DatabaseSync) {
-  const statement = db.prepare('SELECT id, name, color, icon, pinned, archived FROM projects ORDER BY id');
+export const selectProjects = 'SELECT id, name, color, icon, pinned, archived FROM projects ORDER BY id';
+export function readProjects(statement: StatementSync) {
   statement.setReturnArrays(true);
   const rows = statement.all() as unknown as [number, string, number, number, number, number][];
   return rows.map(([id, name, color, icon, pinned, archived]) => ({
@@ -64,8 +67,8 @@ export function readProjects(db: DatabaseSync) {
   }));
 }
 
-function profile(db: DatabaseSync) {
-  const projects = readProjects(db);
+export function readProfile(db: DatabaseSync) {
+  const projects = readProjects(db.prepare(selectProjects));
   const hasBilling = hasBillingTables(db);
   const settings = { ...initial };
   let hideAmounts = false;
@@ -81,14 +84,14 @@ function profile(db: DatabaseSync) {
   return { data: { projects, settings, ...(billing && { billing }) }, hasBilling };
 }
 export function snapshotRows(db: DatabaseSync, order: 'history' | 'id' = 'history') {
-  const { data, hasBilling } = profile(db);
+  const { data, hasBilling } = readProfile(db);
   const hasOverrides = hasBilling && !!db.prepare('SELECT 1 FROM billing_overrides LIMIT 1').get();
   const select = hasOverrides ? selectEntries : sessions;
   const by = order === 'id' ? 'id' : 'start DESC,id DESC';
   return { data, entries: streamEntries(db.prepare(select + ' ORDER BY ' + by)), hasOverrides };
 }
 export function readData(db: DatabaseSync, since?: number): Data {
-  const { data, hasBilling } = profile(db);
+  const { data, hasBilling } = readProfile(db);
   const select = hasBilling ? selectEntries : sessions;
   const entries =
     since === undefined

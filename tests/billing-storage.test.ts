@@ -102,6 +102,34 @@ test('billing histories replace only the selected effective date and retain each
   }
 });
 
+test('pinning and changing project appearance leave the name index alone', (t) => {
+  const { store, path } = profile(t);
+  store.commit(create);
+  store.commit({ ...create, name: 'Team' });
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(`CREATE TABLE renames (name TEXT);
+      CREATE TRIGGER track_renames AFTER UPDATE OF name ON projects
+      BEGIN INSERT INTO renames VALUES (NEW.name); END`);
+    const edit = { ...update, color: 2, icon: 5, pinned: true };
+    assert.deepEqual(store.apply(edit).projects[0], {
+      ...project,
+      id: 1,
+      color: 2,
+      icon: 5,
+      pinned: true,
+      archived: false,
+    });
+    assert.equal(db.prepare('SELECT 1 FROM renames').get(), undefined);
+    assert.throws(() => store.commit({ ...edit, name: 'TEAM' }), /already in use/);
+    store.commit({ ...edit, name: 'STUDIO' });
+    assert.equal(db.prepare('SELECT name FROM renames').get()!.name, 'STUDIO');
+    assert.equal(store.projects()[0].name, 'STUDIO');
+  } finally {
+    db.close();
+  }
+});
+
 test('note and billing edits leave indexed times alone and still publish the saved values', (t) => {
   const { store, path } = profile(t);
   store.commit(create);
@@ -263,6 +291,35 @@ test('daily reports skip idle projects but longer reports include their budget p
   const partial = loadPeriod(store, empty);
   assert.deepEqual(partial.entries, []);
   assert.deepEqual(report(partial, empty, now), report(data, empty, now));
+});
+
+test('the reporting window includes running timers and explicit zeros without loading notes', (t) => {
+  const { store } = profile(t);
+  store.commit({ ...create, billing });
+  store.commit({ ...create, name: 'Other', billing });
+  store.commit({ ...entry, note: 'Private', billableMinutes: 0 });
+  const since = store.currentSince();
+  const full = store.snapshot();
+  full.entries.push({ id: 2, projectId: 2, start: since - minute, end: null, note: 'Still running' });
+  full.entries.push({ id: 3, projectId: 1, start: since - 2 * minute, end: since - minute, note: 'Older' });
+  store.replace(full, now, true);
+  const live = store.current();
+  const window = store.reportData(since);
+  assert.deepEqual(
+    window.entries.toSorted((a, b) => a.id - b.id),
+    live.entries.map((e) => ({ ...e, note: '' })).sort((a, b) => a.id - b.id),
+  );
+  assert.equal(window.entries.find((e) => e.id === 1)!.billableMinutes, 0);
+  assert.equal(window.entries.find((e) => e.id === 2)!.end, null);
+  assert.equal(store.entry(1)!.note, 'Private');
+  const source = { current: () => window, entriesBetween: store.entriesBetween.bind(store) };
+  assert.deepEqual(loadMeters(source, now), loadMeters(store, now));
+  for (const period of ['day', 'week', 'month'] as const) {
+    const q = { day: now, period };
+    const periodData = loadPeriod(source, q);
+    assert.deepEqual(report(periodData, q, now), report(store.snapshot(), q, now));
+    assert.equal(reportCsv(periodData, q, now, false), reportCsv(store.snapshot(), q, now, false));
+  }
 });
 
 test('billable projects keep their allowances without loading unrelated lifetime tracking rows', (t) => {

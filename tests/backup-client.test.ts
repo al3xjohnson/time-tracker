@@ -242,6 +242,14 @@ test(
     );
     await checkAutomatic();
 
+    // The shared reporting window excludes notes. A note-only edit must
+    // still change the automatic backup and its verified checksum.
+    const end = Date.now();
+    store.commit({ kind: 'save', projectId: 1, start: end - 60000, end, note: 'Original note' });
+    await checkAutomatic();
+    store.commit({ kind: 'save', ...store.snapshot().entries[0], note: 'Revised note' });
+    await checkAutomatic();
+
     const manual = await client.run({ kind: 'create' });
     const file = manual.status!.items.find((item) => item.kind === 'manual')!.file;
     const deleted = await client.run({ kind: 'delete', file });

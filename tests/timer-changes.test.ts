@@ -145,7 +145,15 @@ test('indexed time queries agree with all rows at ties, gaps and week boundaries
         const touching = all.filter(
           (e) => e.projectId === p && e.start <= until && (e.end === null || e.end >= from),
         );
-        assert.deepEqual(db.importEntries(p, from, until).sort(byId), touching.sort(byId));
+        const matches = [...db.importEntries(p, from, until)];
+        assert.deepEqual(
+          matches.map((e) => e.start),
+          matches.map((e) => e.start).sort((a, b) => a - b),
+        );
+        assert.deepEqual(
+          matches.sort(byId),
+          touching.sort(byId).map((e) => ({ ...e })),
+        );
         for (const id of [0, ...rows.filter((e) => e.projectId === p).map((e) => e.id)]) {
           const neighbors = all.filter((e) => e.projectId === p && e.id !== id);
           const max = 8640000000000000;

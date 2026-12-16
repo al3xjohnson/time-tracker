@@ -75,49 +75,86 @@ export function writeCSV(
 
 const timestamp = z.iso.datetime({ offset: true });
 const projectSchema = z.object(projectFields);
+const importFields = new Set(fields.map((name) => name.toLowerCase()));
 type ImportSource = {
   projects: Project[];
-  entries: Entry[] | ((project: number, from: number, until: number) => Entry[]);
+  // Indexed reads yield sessions in ascending start order.
+  entries: Entry[] | ((project: number, from: number, until: number) => Iterable<Entry>);
 };
 type Interval = { start: number; end: number; note: string; imported: boolean; running: boolean };
 // Group nearby CSV records into a single read. A pair of dates years apart
 // should not load everything between them. The one-day gap groups reads
 // while preserving the exact overlap and duplicate checks below.
-function* existingEntries(
+function collectExisting(
   entries: ImportSource['entries'],
   projects: Map<number, string>,
   intervals: Map<string, Interval[]>,
+  plan: ImportPlan,
 ) {
+  const active = new Map<string, Entry>();
+  function include(e: Entry) {
+    const name = projects.get(e.projectId)!;
+    const list = intervals.get(name);
+    if (!list) return;
+    list.push({ start: e.start, end: e.end ?? Infinity, note: e.note, imported: false, running: false });
+    if (e.end === null) active.set(name, e);
+  }
   if (Array.isArray(entries)) {
-    yield* entries;
-    return;
+    entries.forEach(include);
+    return active;
   }
   for (const [id, name] of projects) {
     const ranges = intervals.get(name);
     if (!ranges) continue;
     ranges.sort((a, b) => a.start - b.start);
     let previousEnd = -Infinity;
-    let i = 0;
-    // The caller appends existing entries as we yield them. Only imported
-    // intervals determine which ranges to read.
+    // We append matches to this array. Only CSV rows define the windows.
     const count = ranges.length;
+    let i = 0;
     while (i < count) {
-      const first = ranges[i].start;
+      let next = i;
       let last = ranges[i++].end;
       while (i < count && ranges[i].start <= last + 86400000) last = Math.max(last, ranges[i++].end);
-      for (const e of entries(id, first, last)) {
-        // A session spanning the gap was included in the previous window.
-        if (e.start > previousEnd) yield e;
+
+      // Nearby dates can still span thousands of unrelated sessions. Stream
+      // in start order, then seek to the next CSV record when we hit a gap.
+      scan: while (next < i) {
+        for (const e of entries(id, ranges[next].start, last)) {
+          if (e.start <= previousEnd) continue;
+          while (next < i && ranges[next].end < e.start) next++;
+          if (next === i) break;
+          const range = ranges[next];
+          if (e.end !== null && e.end < range.start) continue scan;
+          // An exact positive-duration match is unique. Keep the CSV
+          // interval as the stored row so any other imports still see it.
+          // Instant stops may share a timestamp and need all their notes.
+          if (
+            range.start === e.start &&
+            range.end === e.end &&
+            range.end > range.start &&
+            range.note === e.note
+          ) {
+            range.imported = false;
+            plan.skipped++;
+            continue;
+          }
+          include(e);
+          // A start strictly inside an imported interval proves an overlap.
+          // The normal merge below will report it in CSV project order.
+          if (range.start < e.start && e.start < range.end) break;
+        }
+        break;
       }
       previousEnd = last;
     }
   }
+  return active;
 }
 const maxImportRows = 250_000;
 export function planImport(text: string | Buffer, data: ImportSource, now: number): ImportPlan {
   const plan: ImportPlan = { projects: [], entries: [], skipped: 0 };
   const names = new Map<string, string>();
-  const defaults = projectDefaults(data.projects);
+  let defaults: ReturnType<typeof projectDefaults> | undefined;
   const byId = new Map<number, string>();
   for (const project of data.projects) {
     const k = key(project.name);
@@ -149,7 +186,7 @@ export function planImport(text: string | Buffer, data: ImportSource, now: numbe
       if (
         !headers.includes('project') ||
         new Set(headers).size !== headers.length ||
-        headers.some((h) => !fields.some((f) => f.toLowerCase() === h)) ||
+        headers.some((h) => !importFields.has(h)) ||
         headers.includes('start') !== headers.includes('end')
       )
         fail(formatError);
@@ -168,6 +205,7 @@ export function planImport(text: string | Buffer, data: ImportSource, now: numbe
       k = key(name.data);
       keys.set(raw, k);
       if (!names.has(k)) {
+        defaults ??= projectDefaults(data.projects);
         const nextIndex = data.projects.length + plan.projects.length;
         const fallback = defaults.next(nextIndex);
         const colorRaw = cell('color'),
@@ -212,15 +250,7 @@ export function planImport(text: string | Buffer, data: ImportSource, now: numbe
   }
   if (!columns) throw Error(formatError);
   if (!intervals.size) return plan;
-  const entries = existingEntries(data.entries, byId, intervals);
-  const active = new Map<string, Entry>();
-  for (const e of entries) {
-    const name = byId.get(e.projectId)!;
-    const list = intervals.get(name);
-    if (!list) continue;
-    list.push({ start: e.start, end: e.end ?? Infinity, note: e.note, imported: false, running: false });
-    if (e.end === null) active.set(name, e);
-  }
+  const active = collectExisting(data.entries, byId, intervals, plan);
   for (const [name, list] of intervals) {
     const live = active.get(name);
     list.sort((a, b) => a.start - b.start || a.end - b.end || Number(a.imported) - Number(b.imported));

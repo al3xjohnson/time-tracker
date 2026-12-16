@@ -4,9 +4,11 @@ import {
   projectRow,
   readData,
   readEntries,
+  readProfile,
   readProjects,
   readTimes,
   selectEntries,
+  selectProjects,
   selectTimes,
   sessionFields,
   snapshotRows,
@@ -18,14 +20,14 @@ import { restoreBilling, saveDefault, savePolicy, updatePolicy, saveReview } fro
 import type { ImportPlan } from './transfers';
 import { type Action, type Choice, type Data, type DataPatch, type Entry, addDays, weekStart } from './model';
 
-// A project cannot overlap itself. Of the entries starting before the
-// cutoff only its last can extend past it. Prefer a positive duration to
-// an instant stop at the same start. The by_time index supports this seek.
+// A project cannot overlap itself. Check its last start before the cutoff
+// in the by_time index, preferring a positive duration to a tied instant
+// stop. Fetch the session itself only if it crosses the cutoff.
 const crossing = `WHERE id IN (
-  SELECT (SELECT id FROM sessions WHERE projectId=p.id AND start<:until
-    ORDER BY start DESC, end DESC LIMIT 1) FROM projects p
-    WHERE EXISTS (SELECT 1 FROM sessions WHERE end>:until)
-) AND end>:until`;
+  SELECT (SELECT CASE WHEN end>:until THEN id END FROM sessions
+    WHERE projectId=p.id AND start<:until ORDER BY start DESC, end DESC LIMIT 1)
+    FROM projects p WHERE EXISTS (SELECT 1 FROM sessions WHERE end>:until)
+)`;
 
 export class Tracker {
   private db: DatabaseSync;
@@ -58,7 +60,7 @@ export class Tracker {
     this.db.close();
   }
   projects() {
-    return readProjects(this.db);
+    return readProjects(this.stmt(selectProjects));
   }
   snapshot(): Data {
     return Tracker.readData(this.db);
@@ -90,6 +92,17 @@ export class Tracker {
   }
   current(): Data {
     return Tracker.readData(this.db, this.currentSince());
+  }
+  // Reports and budget meters need times and overrides, never notes.
+  // Automatic backup checks read their checksum from the full snapshot.
+  reportData(since: number): Data {
+    const { data } = readProfile(this.db);
+    // The ledger sorts charges itself. Read the two disjoint end-time ranges directly.
+    const entries = readTimes(
+      this.stmt(`${selectTimes} WHERE end IS NULL UNION ALL ${selectTimes} WHERE end>=:since`),
+      { since },
+    );
+    return { ...data, entries, since };
   }
   currentSince() {
     return addDays(weekStart(this.clock()), -7);
@@ -216,14 +229,19 @@ export class Tracker {
   // At most one earlier start can overlap the left boundary, so start the
   // covering index scan at the preceding timestamp (including tied starts).
   trackedUsage(starts: ReadonlyMap<number, number>, until: number) {
+    // Decode each range once. Reading json_each.value inside the sum
+    // repeats the conversion for every session in the project's history.
     const rows = this.stmt(
       `
-      SELECT CAST(r.key AS INTEGER) AS projectId,
-        (SELECT COALESCE(SUM(MIN(end, :until)-MAX(start, r.value)), 0) FROM sessions
-         WHERE projectId=CAST(r.key AS INTEGER) AND end>r.value AND start<:until
-           AND start>=COALESCE((SELECT start FROM sessions WHERE projectId=CAST(r.key AS INTEGER)
-             AND start<r.value ORDER BY start DESC LIMIT 1), r.value)) AS used
-      FROM json_each(:starts) r
+      WITH ranges(id, since) AS MATERIALIZED (
+        SELECT CAST(key AS INTEGER), value FROM json_each(:starts)
+      )
+      SELECT r.id AS projectId,
+        (SELECT COALESCE(SUM(MIN(end, :until)-MAX(start, r.since)), 0) FROM sessions
+         WHERE projectId=r.id AND end>r.since AND start<:until
+           AND start>=COALESCE((SELECT start FROM sessions WHERE projectId=r.id
+             AND start<r.since ORDER BY start DESC LIMIT 1), r.since)) AS used
+      FROM ranges r
     `,
     ).all({ starts: JSON.stringify(Object.fromEntries(starts)), until });
     return new Map(rows.map((r) => [Number(r.projectId), Number(r.used)]));
@@ -270,14 +288,15 @@ export class Tracker {
   // Unlike report windows this range includes both endpoints, so reimporting
   // an instant stop still finds it. Only the predecessor can cross its start.
   importEntries(project: number, first: number, last: number) {
-    return readEntries(
+    return streamEntries(
       this.stmt(
-        `SELECT ${sessionFields} FROM sessions WHERE projectId=:project AND start BETWEEN :first AND :last
+        `SELECT ${sessionFields} FROM sessions WHERE id=COALESCE(
+          (SELECT id FROM sessions INDEXED BY one_running WHERE projectId=:project AND end IS NULL AND start<:first),
+          (SELECT id FROM sessions WHERE projectId=:project AND start<:first ORDER BY start DESC, end DESC LIMIT 1)
+       ) AND (end IS NULL OR end>=:first)
        UNION ALL
-       SELECT ${sessionFields} FROM sessions WHERE id=(
-         SELECT id FROM sessions WHERE projectId=:project AND start<:first
-         ORDER BY start DESC, end DESC NULLS FIRST LIMIT 1
-       ) AND (end IS NULL OR end>=:first)`,
+       SELECT ${sessionFields} FROM sessions WHERE projectId=:project AND start BETWEEN :first AND :last
+       ORDER BY start, end`,
       ),
       { project, first, last },
     );
@@ -351,16 +370,20 @@ export class Tracker {
           break;
         }
         case 'update':
-          project(a.id);
-          validateName(a.name, a.id);
-          run(
-            'UPDATE projects SET name=?,color=?,icon=?,pinned=? WHERE id=?',
-            a.name,
-            a.color,
-            a.icon,
-            +a.pinned,
-            a.id,
-          );
+          // Pin and appearance changes leave the unique name index untouched.
+          if (project(a.id).name === a.name) {
+            run('UPDATE projects SET color=?,icon=?,pinned=? WHERE id=?', a.color, a.icon, +a.pinned, a.id);
+          } else {
+            validateName(a.name, a.id);
+            run(
+              'UPDATE projects SET name=?,color=?,icon=?,pinned=? WHERE id=?',
+              a.name,
+              a.color,
+              a.icon,
+              +a.pinned,
+              a.id,
+            );
+          }
           if (a.billing) updatePolicy(this.db, a.id, a.billing, t);
           break;
         case 'archive':
