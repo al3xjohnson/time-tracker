@@ -10,7 +10,10 @@ const initial: Settings = {
 
 const withOverrides = `, billing_overrides.minutes AS billableMinutes
   FROM sessions LEFT JOIN billing_overrides ON billing_overrides.entryId=sessions.id`;
-export const selectEntries = 'SELECT sessions.*' + withOverrides;
+const sessionColumns = ['id', 'projectId', 'start', 'end', 'note'];
+export const sessionFields = sessionColumns.join(', ');
+export const selectEntries = 'SELECT ' + sessionFields + withOverrides;
+const selectSnapshotEntries = 'SELECT sessions.*' + withOverrides;
 export const selectTimes = "SELECT id, projectId, start, end, '' AS note" + withOverrides;
 
 export function projectRow(row: Record<string, SQLOutputValue>) {
@@ -22,10 +25,12 @@ export function projectRow(row: Record<string, SQLOutputValue>) {
 // StatementSync.all(). Keep unfamiliar columns visible to strict validation.
 type Fields = [number, number, number, number | null, string, (number | null)?];
 function hasFields(statement: StatementSync) {
-  const names = ['id', 'projectId', 'start', 'end', 'note'];
   const columns = statement.columns();
-  const overrides = columns.length === names.length + 1 && columns.at(-1)?.name === 'billableMinutes';
-  return (columns.length === names.length || overrides) && names.every((name, i) => columns[i].name === name);
+  const count = sessionColumns.length;
+  const overrides = columns.length === count + 1 && columns.at(-1)?.name === 'billableMinutes';
+  return (
+    (columns.length === count || overrides) && sessionColumns.every((name, i) => columns[i].name === name)
+  );
 }
 function asEntry([id, projectId, start, end, note, minutes]: Fields) {
   const row: Entry = { id, projectId, start, end, note };
@@ -38,7 +43,7 @@ export function readTimes(statement: StatementSync, params: Record<string, SQLIn
   statement.setReturnArrays(true);
   return (statement.all(params) as unknown as Fields[]).map(asEntry);
 }
-export function readEntries(statement: StatementSync, params: Record<string, SQLInputValue> = {}) {
+function readSnapshotEntries(statement: StatementSync, params: Record<string, SQLInputValue> = {}) {
   if (!hasFields(statement)) {
     const entries = statement.all(params);
     for (const entry of entries) {
@@ -46,6 +51,12 @@ export function readEntries(statement: StatementSync, params: Record<string, SQL
     }
     return entries as Entry[];
   }
+  return readEntries(statement, params);
+}
+
+// Live queries name the fields in tuple order. Only snapshot reads need
+// to inspect the columns before choosing the decoder.
+export function readEntries(statement: StatementSync, params: Record<string, SQLInputValue>) {
   statement.setReturnArrays(true);
   return (statement.all(params) as unknown as Fields[]).map(
     (fields) => Object.setPrototypeOf(asEntry(fields), null) as Entry,
@@ -85,7 +96,7 @@ export function readProjects(db: DatabaseSync) {
 function profile(db: DatabaseSync) {
   const projects = readProjects(db);
   const hasBilling = hasBillingTables(db);
-  const select = hasBilling ? selectEntries : 'SELECT * FROM sessions';
+  const select = hasBilling ? selectSnapshotEntries : 'SELECT * FROM sessions';
   const settings = { ...initial };
   let hideAmounts = false;
   for (const row of db.prepare('SELECT * FROM preferences').all()) {
@@ -102,7 +113,7 @@ function profile(db: DatabaseSync) {
 export function snapshotRows(db: DatabaseSync, order: 'history' | 'id' = 'history') {
   const { data, hasBilling } = profile(db);
   const hasOverrides = hasBilling && !!db.prepare('SELECT 1 FROM billing_overrides LIMIT 1').get();
-  const select = hasOverrides ? selectEntries : 'SELECT * FROM sessions';
+  const select = hasOverrides ? selectSnapshotEntries : 'SELECT * FROM sessions';
   const by = order === 'id' ? 'id' : 'start DESC,id DESC';
   return { data, entries: streamEntries(db.prepare(select + ' ORDER BY ' + by)), hasOverrides };
 }
@@ -110,9 +121,10 @@ export function readData(db: DatabaseSync, since?: number): Data {
   const { data, select } = profile(db);
   const entries =
     since === undefined
-      ? readEntries(db.prepare(select + ' ORDER BY start DESC,id DESC'))
-      : readEntries(db.prepare(select + ' WHERE end IS NULL OR end>=:since ORDER BY start DESC,id DESC'), {
-          since,
-        });
+      ? readSnapshotEntries(db.prepare(select + ' ORDER BY start DESC,id DESC'))
+      : readSnapshotEntries(
+          db.prepare(select + ' WHERE end IS NULL OR end>=:since ORDER BY start DESC,id DESC'),
+          { since },
+        );
   return { ...data, entries, ...(since === undefined ? {} : { since }) };
 }
