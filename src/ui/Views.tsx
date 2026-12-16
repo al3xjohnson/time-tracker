@@ -552,9 +552,7 @@ export function Reports({ ui }: { ui: UI }) {
   const list = (trend?: ProjectTrend) => (
     <>
       <div className={trend ? 'trend-columns groupname' : 'groupname'}>
-        <span className={trend?.preview ? 'inspecting' : undefined}>
-          {trend?.preview?.label ?? (trend ? 'Week total' : 'Project')}
-        </span>
+        <span>{trend ? 'Week total' : 'Project'}</span>
         <span>Tracked time</span>
       </div>
       {projects.map((p) => (
@@ -568,7 +566,7 @@ export function Reports({ ui }: { ui: UI }) {
               {trend ? (
                 <>
                   <strong className="trend-name">{p.name}</strong>
-                  <TrendAmount trend={trend} id={p.id} totals={{ tracked: d.totals.get(p.id)! }} />
+                  <TrendAmount trend={trend} totals={{ tracked: d.totals.get(p.id)! }} />
                   <ChevronRight aria-hidden />
                 </>
               ) : (

@@ -16,9 +16,10 @@
 ### Changed
 
 - See one tracked total in Timers, Timeline and Reports. A note explains any overlapping time. **View today’s report** opens Day directly.
-- Use one project list in **Week** and **6-month trend**. Toggle a project on the chart with its colored checkbox or select its name to open details.
+- Use one project list in **Week** and **6-month trend**. Preview a date on the chart while keeping the list on the selected report. Choose **Top 5** to restore the default chart selection.
 - Select a slice in **Project mix** to expand that project in the list. The list now shows percentages alongside the hours and budgets.
-- Choose **View history** beside the effective date to browse past, current and scheduled billing or budget settings.
+- Choose **Apply changes from** to date billing or budget edits. **View history** shows past, current and scheduled settings.
+- See recorded seconds when editing short entries. Time entries label shared billable hours as a day total and show how many entries contributed.
 - When a longer duration would end in the future or overlap another entry on that project, the editor previews an earlier start or offers the longest duration that fits.
 - Choose an assistant and its permissions before enabling access. Older setups without a named connection need fresh instructions from **Settings → Integrations**. (#26)
 - Clockstitch downloads updates in the background. Choose **Restart to update** when you’re ready. Timers keep counting. (#25)

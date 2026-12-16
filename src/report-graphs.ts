@@ -7,6 +7,7 @@ export type Metric = 'tracked' | 'billable' | 'earnings';
 export type Measure = Metric | 'compare';
 export type GraphStyle = 'bars' | 'lines';
 export type Visibility = { all?: boolean; projects?: Record<number, boolean> };
+export const defaultSeriesCount = 5;
 export type Series = {
   project: Project;
   values: (number | undefined)[];
@@ -69,7 +70,7 @@ export function projectSeries(
       project,
       total,
       values: points.map((point) => value(point.byProject[id])),
-      visible: visibility.projects?.[id] ?? visibility.all ?? order < 5,
+      visible: visibility.projects?.[id] ?? visibility.all ?? order < defaultSeriesCount,
       dash: patterns[index % patterns.length],
     };
   });

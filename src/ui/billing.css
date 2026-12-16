@@ -341,6 +341,7 @@
     margin-top: 8px;
   }
   .meter {
+    container: meter / inline-size;
     display: grid;
     gap: 6px;
     min-width: 0;
@@ -350,6 +351,11 @@
   .meter .spread {
     flex-wrap: wrap;
     gap: 3px 7px;
+  }
+  @container meter (width < 290px) {
+    .meter-used {
+      display: none;
+    }
   }
   .meter strong {
     color: var(--ink);

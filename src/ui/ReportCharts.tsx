@@ -411,8 +411,8 @@ export function ReportCharts(props: Props) {
       ? projectSeries(points, projects, active, currency, options.visibility)
       : [];
   const partial = series.some((s) => s.visible) && series.some((s) => !s.visible);
-  // Only the chart and the metric column follow a hovered point. Budgets
-  // and disclosure details always refer to the selected report.
+  // A hover or focus previews the chart caption only. The entire project
+  // directory, including budgets, stays on the selected report until activation.
   const trend: ProjectTrend | undefined =
     !hidden && view === 'trend'
       ? {
@@ -421,7 +421,6 @@ export function ReportCharts(props: Props) {
           points,
           currency: code,
           select,
-          preview: preview !== undefined && preview !== selected ? inspected : undefined,
           lines: new Map(series.map((line) => [line.project.id, line])),
           highlight: setHighlight,
           choose: (selection) =>

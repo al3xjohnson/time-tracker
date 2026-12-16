@@ -146,11 +146,34 @@ try {
   assert.equal(await p.getByRole('button', { name: 'Export CSV', exact: true }).count(), 1);
   await go('Timers');
   await go('Create your first project');
-  await dialog.getByLabel('Project name').fill('Design studio');
+  // An unnamed draft can visit the other sections. Submitting it returns
+  // to the editable name instead of leaving a hidden required field invalid.
+  await go('Budget');
+  await go('Create project');
+  const nameInput = dialog.getByLabel('Project name');
+  await nameInput.waitFor();
+  await dialog.locator('input[name=name]:focus').waitFor();
+  assert.equal(await nameInput.evaluate((el) => el.validity.valueMissing), true);
+  await p.setViewportSize({ width: 404, height: 636 });
+  await nameInput.fill('An unusually long project name with sixty-four characters in full');
+  await go('Budget');
+  const heading = await dialog.locator('.heading h2').boundingBox();
+  const dismiss = await dialog.getByTitle('Close', { exact: true }).boundingBox();
+  assert.ok(
+    dismiss.x >= heading.x + heading.width && dismiss.y < heading.y + heading.height,
+    'Keep Close beside a long project name at high zoom',
+  );
+  await go('Details');
+  await p.setViewportSize({ width: 1040, height: 840 });
+  await nameInput.fill('Design studio');
   await go('Billing');
-  await dialog.getByLabel('Effective from').fill(effective);
+  assert.equal(await nameInput.isVisible(), false);
+  assert.equal(await dialog.getByRole('heading').first().innerText(), 'Design studio');
+  await dialog.getByLabel('Apply changes from').fill(effective);
   await dialog.getByLabel('Billable project').check();
   await dialog.getByLabel('Hourly rate').fill('100');
+  await dialog.locator('.effective-control').getByRole('button', { name: 'Reset edits' }).waitFor();
+  assert.equal(await dialog.getByRole('button', { name: 'View history' }).count(), 0);
   await go('Budget');
   await dialog.getByLabel('Hour budget').check();
   const picker = dialog.getByRole('group', { name: 'Alert me at' });
@@ -307,7 +330,7 @@ try {
       throw Error('The settings link should reveal and focus Billing');
   });
   await go('Edit default rounding');
-  await dialog.getByLabel('Effective from').fill(effective);
+  await dialog.getByLabel('Apply changes from').fill(effective);
   const rounding = dialog.getByRole('combobox', { name: 'Rounding', exact: true });
   await p.emulateMedia({ forcedColors: 'active' });
   try {
@@ -358,6 +381,21 @@ try {
   assert.equal(await p.locator('.billing-project[open]').count(), 0);
   assert.equal(await p.getByRole('button', { name: 'Hide chart' }).getAttribute('aria-expanded'), 'true');
   assert.match(await selectedMonth.getAttribute('title'), /2,?000\.00 USD/);
+  // Inspecting another month must not pair its hours with the selected month's budgets.
+  const directory = p.locator('.chart-directory');
+  const selectedRows = await directory.innerText();
+  const chartCaption = p.locator('.lines-total');
+  const captionDate = chartCaption.locator('small');
+  const selectedDate = await captionDate.innerText();
+  const currentCaption = await chartCaption.innerText();
+  await months.first().hover();
+  await captionDate.filter({ hasNotText: selectedDate }).waitFor();
+  assert.notEqual(await chartCaption.innerText(), currentCaption);
+  assert.equal(await directory.innerText(), selectedRows, 'Hover keeps the report on its selected month');
+  await p.mouse.move(2, 2);
+  await captionDate.filter({ hasText: selectedDate }).waitFor();
+  assert.equal(await chartCaption.innerText(), currentCaption);
+  assert.match(await directory.locator('.meter').innerText(), /20h 30m of 20h billable/);
   await snap('monthly-trend');
   const assertPicked = (name) => p.getByRole('button', { name, exact: true, pressed: true }).waitFor();
   const titles = () => months.evaluateAll((nodes) => nodes.map((n) => n.title));
@@ -532,14 +570,14 @@ try {
   const chooseSaved = async (day) => {
     await savedDates.click();
     await version(day).click();
-    assert.equal(await dialog.getByLabel('Effective from').inputValue(), day);
+    assert.equal(await dialog.getByLabel('Apply changes from').inputValue(), day);
     assert.equal(await savedDates.getAttribute('aria-expanded'), 'false');
     assert.ok(await savedDates.evaluate((el) => document.activeElement === el));
   };
   const hourlyRate = dialog.getByLabel('Hourly rate', { exact: true });
   const scheduled = local(date(1));
   await editStudio();
-  await dialog.getByLabel('Effective from').fill(scheduled);
+  await dialog.getByLabel('Apply changes from').fill(scheduled);
   await hourlyRate.fill('125.12345');
   assert.ok(await dialog.getByRole('button', { name: 'Save', exact: true }).isDisabled());
   await savedDates.click();
@@ -550,10 +588,14 @@ try {
   await dialog.getByLabel('Currency').selectOption('EUR');
   await saveTerms();
   await editStudio();
+  const dateContext = dialog.locator('.billing-date [aria-live]');
+  assert.match(await dateContext.innerText(), /Current since .+ · Next change .+/);
   await chooseSaved(scheduled);
+  assert.match(await dateContext.innerText(), /^Scheduled for /);
   assert.equal(await hourlyRate.inputValue(), '125.5');
   assert.equal(await dialog.getByLabel('Currency').inputValue(), 'EUR');
   await chooseSaved(effective);
+  assert.match(await dateContext.innerText(), /Current since .+ · Next change .+/);
   assert.equal(await hourlyRate.inputValue(), '100');
   assert.equal(await dialog.getByLabel('Currency').inputValue(), 'USD');
   // At high zoom the arrow needs its own space, even for the longest budget choice.
@@ -733,6 +775,8 @@ try {
     await shortcut.press('Enter');
     const selected = dialog.getByRole('button', { name: section, exact: true, pressed: true });
     assert.ok(await selected.evaluate((el) => document.activeElement === el));
+    assert.equal(await dialog.getByRole('heading').first().innerText(), 'Studio support');
+    assert.equal(await nameInput.isVisible(), false);
     if (section === 'Billing') assert.equal(await hourlyRate.inputValue(), '125');
     else assert.equal(await dialog.getByLabel('Extra minutes').inputValue(), '45');
     await go('Cancel');
@@ -793,10 +837,7 @@ try {
   const directoryBox = () => p.locator('.chart-directory').boundingBox();
   const trend = await trendBox();
   assert.ok(trend.y + trend.height <= smallWindow.height, 'Show all six months without scrolling');
-  assert.ok(
-    (await directoryBox()).x >= trend.x + trend.width,
-    'Keep the shared project list alongside the graph',
-  );
+  assert.ok((await directoryBox()).y >= trend.y + trend.height, 'Stack the list at minimum window width');
   await p.setViewportSize({ width: 404, height: 610 });
   await snap('trend-zoomed');
   const stacked = await trendBox();
@@ -808,6 +849,8 @@ try {
   await p.setViewportSize({ width: 1040, height: 840 });
   await p.locator('main').evaluate((el) => (el.scrollTop = 0));
   await snap('trend');
+  const desktopTrend = await trendBox();
+  assert.ok((await directoryBox()).x >= desktopTrend.x + desktopTrend.width, 'Keep desktop side by side');
 
   // Keep the controls under the pointer when switching periods or leaving a date field.
   const reportControls = async () => {
@@ -889,9 +932,9 @@ try {
   assert.equal(await p.locator('.daily-charge').count(), 0);
   assert.equal(await details.count(), 0);
   assert.equal(await callsByDay.count(), 2);
-  assert.match(await callsByDay.first().innerText(), /0h 30m\s*2 entries/);
+  assert.match(await callsByDay.first().innerText(), /30 min day total\s*2 entries/);
   assert.match(await callsByDay.last().innerText(), /Included in daily total/);
-  assert.doesNotMatch(await callsByDay.last().innerText(), /0h 30m|0h 45m/);
+  assert.doesNotMatch(await callsByDay.last().innerText(), /30 min day total|0h 30m|0h 45m/);
   assert.match(await supportByDay.innerText(), /4h 00m\s*By day/);
   assert.match(
     await p.getByRole('button', { name: /Daily rounding for Maintenance/ }).innerText(),
@@ -968,6 +1011,7 @@ try {
   await go('Custom');
   await custom.fill('95');
   await go('Add');
+  await dateContext.filter({ hasText: 'Saving replaces this date’s settings.' }).waitFor();
   await go('Custom');
   await custom.fill('85');
   await snap('compact-custom-alert');
@@ -1081,11 +1125,21 @@ try {
         .locator('.trend-plot')
         .evaluate((el) => el.getBoundingClientRect().top + el.closest('main').scrollTop);
     const start = await top();
+    const rowsBefore = await directory.innerText();
+    const before = await chartCaption.innerText();
+    const date = await captionDate.innerText();
     await control.focus();
-    await p.locator('.trend-summary .trend-amount.inspecting').first().waitFor();
+    await captionDate.filter({ hasNotText: date }).waitFor();
+    assert.notEqual(await chartCaption.innerText(), before);
+    assert.equal(
+      await directory.innerText(),
+      rowsBefore,
+      'Previewing a date keeps all rows on the report period',
+    );
     assert.equal(await top(), start, 'Previewing a date keeps the graph in place');
     await control.blur();
-    await p.locator('.trend-amount.inspecting').first().waitFor({ state: 'detached' });
+    await captionDate.filter({ hasText: date }).waitFor();
+    assert.equal(await chartCaption.innerText(), before);
   };
   await checkPreview(bar);
   const weeklyComparison = await titles();
@@ -1111,7 +1165,8 @@ try {
   );
   const weekTotal = await weekChart.locator('.lines-total strong').innerText();
   await bar.focus();
-  assert.match(await retainerBar.locator('.trend-amount.inspecting').innerText(), /1h 00m/);
+  assert.match(await retainerBar.locator('.trend-amount').innerText(), /1h 00m/);
+  assert.equal(await weekChart.locator('.trend-columns > span').first().innerText(), 'Week total');
   const weeklyLine = onChart('Design studio');
   assert.equal(await weeklyLine.getAttribute('aria-pressed'), 'true');
   await weeklyLine.press('Space');
@@ -1203,6 +1258,14 @@ try {
   // total path and per-currency totals remain available throughout the drill-down.
   const traces = p.locator('.project-trace');
   const toggles = projectLines.locator('.series-toggle[aria-pressed=true]');
+  const chosenNames = () => toggles.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')));
+  const defaultNames = await chosenNames();
+  const substituteName = await projectLines
+    .locator('.series-toggle[aria-pressed=false]')
+    .first()
+    .getAttribute('aria-label');
+  const topFive = projectLines.getByRole('button', { name: 'Top 5', exact: true });
+  assert.equal(await topFive.count(), 0);
   const designLine = onChart('Design studio');
   const prior = onChart('Prior contract');
   const historyRow = projectLines.locator('.history-project').filter({ hasText: 'Prior contract' });
@@ -1232,6 +1295,12 @@ try {
   await designLine.press('Space');
   assert.equal(await designLine.getAttribute('aria-pressed'), 'false');
   assert.equal(await traces.count(), 4);
+  await projectLines.getByRole('button', { name: substituteName, exact: true }).press('Space');
+  assert.equal(await toggles.count(), 5);
+  assert.notDeepEqual(await chosenNames(), defaultNames);
+  await topFive.press('Enter');
+  assert.deepEqual(await chosenNames(), defaultNames);
+  await designLine.press('Space');
   const usdTitles = await titles();
   await go('Bars');
   assert.deepEqual(await titles(), usdTitles);
@@ -1266,6 +1335,15 @@ try {
   assert.equal(await toggles.count(), 0);
   assert.equal(await total.innerText(), original);
   assert.equal(await totalPath.getAttribute('d'), plotted);
+  await topFive.press('Enter');
+  assert.deepEqual(await chosenNames(), defaultNames);
+  assert.equal(await topFive.count(), 0);
+  assert.equal(await totalPath.getAttribute('d'), plotted);
+  assert.ok(
+    await projectLines
+      .getByRole('button', { name: 'Total only' })
+      .evaluate((el) => el === document.activeElement),
+  );
   await go('Show all');
   assert.equal(await traces.count(), lineCount);
   assert.ok((await traces.locator('path[stroke-dasharray]').count()) > 0);
@@ -1281,7 +1359,8 @@ try {
   assert.equal(await traces.locator('circle').count(), 1);
   assert.doesNotMatch(await traces.locator('path').getAttribute('d'), /L/);
   await months.nth(4).focus();
-  assert.match(await historyRow.locator('.trend-amount').innerText(), /160\.00/);
+  assert.ok((await historyRow.innerText()).includes('View ' + labels[4]));
+  assert.equal(await historyRow.locator('.trend-amount').count(), 0);
   await historyRow.locator('.history-month').press('Enter');
   await selectedMonth.filter({ hasText: labels[4] }).waitFor();
   assert.equal(await historyRow.count(), 0);

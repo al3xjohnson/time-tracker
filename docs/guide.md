@@ -22,11 +22,11 @@ Clockstitch shows tracked time only when no active project is billable today. Yo
 
 To start billing, select a project’s name in **Projects**, open [**Billing**](../screenshots/project-billing.png) and turn on **Billable project**. Save your changes. When the effective date arrives, the **Billing** column in Projects and **Settings → Billing** appear automatically. Turning off billing for the last billable project or archiving it hides these views. Your time entries and saved rules stay intact.
 
-Select the budget meter or **Set budget** to open [**Budget**](../screenshots/project-budget.png). You can switch between sections in the project editor and save once.
+Select the budget meter or **Set budget** to open [**Budget**](../screenshots/project-budget.png). Edit the project name in **Details**. Billing and Budget show the name in the title. You can switch sections and save all changes at once.
 
 You can make a project billable without a rate or enter an hourly rate and currency to see estimated earnings. An empty rate leaves those hours unpriced. A zero rate is an explicit price.
 
-Choose **Effective from** before changing the terms. Billing and Budget share this date. Earlier work keeps its previous settings. Choose a future date to schedule a new rate, or an earlier date to apply settings to work you already recorded. Choose **View history** to load a past, current or scheduled version. If you have unsaved edits, you can still view the dates. Save or reset the edits before loading another version. Saving on an existing date replaces that version until the next saved date. Shared rounding defaults have their own history.
+Choose **Apply changes from** to set the start date for your edits. Billing and Budget share this date. **Current since** shows when the settings in use today took effect. **Next change** shows when the next saved settings will take over. Earlier work keeps its previous settings. Choose a future date to schedule a new rate, or an earlier date to apply settings to work you already recorded. Choose **View history** to load a past, current or scheduled version. If you have unsaved edits, you can still view the dates. Save or reset the edits before loading another version. Saving on an existing date replaces that version until the next saved date. Shared rounding defaults have their own history.
 
 ### Round billable time
 
@@ -45,7 +45,7 @@ Tracked time splits at local midnight. With per-entry rounding, a call from 11:5
 
 When adding or editing time, choose **Override** and enter whole billable minutes, including zero. **Reset to automatic** removes the exception. With project-day rounding, overrides appear separately as **Manual**. The other entries are rounded together.
 
-In **Time entries**, select **By day** in the **Billable** column to see the calculation. When several entries share a charge, the most recent one shows the combined time and entry count. Earlier rows say **Included in daily total**. Select the count or that label to see the same calculation. The list, timeline and editors show time only. Open **Reports** to see earnings and amounts pending review.
+In **Time entries**, select **By day** in the **Billable** column to see the calculation. When several entries share a charge, the most recent one shows the **day total** and the entry count. Earlier rows say **Included in daily total**. Select the count or that label to see the same calculation. For entries under a minute, the duration editor shows the recorded seconds even when the hours and minutes are zero. The list, timeline and editors show time only. Open **Reports** to see earnings and amounts pending review.
 
 ### Watch a budget
 
@@ -72,7 +72,7 @@ Choose **Day**, **Week** or **Month** in **Reports**, then pick a date. When a p
 
 **Tracked hours** adds up all projects. When timers overlap, a note shows how much time the overlap added. If the elapsed and tracked totals differ at minute precision, the note also shows the elapsed time. For example, two projects running from 9 to 10 give you two tracked hours and one hour elapsed.
 
-Open a project row to inspect its details. Opening another project closes the first one. On narrow screens, expand a project to see its billing details. The budget bar shows the full amount over the limit. The review banner shows only the time still awaiting a decision.
+Open a project row to inspect its details. Opening another project closes the first one. On narrow screens, expand a project to see its billing details. When billing is on, each budget bar says whether it counts tracked or billable hours. It shows the full amount over the limit. The review banner shows only the time still awaiting a decision.
 
 - **Day** lists the individual time entries with their times, notes and durations. An overnight entry shows only the time worked on the selected day. The budget bar shows how much of the project’s allowance remains.
 - **Week** and **Month** show the budget chart and alert thresholds inside the project row. Use **Daily breakdown** to open a day. Projects with budgets but no time in the report appear below the tracked projects.
@@ -82,9 +82,9 @@ Open a project row to inspect its details. Opening another project closes the fi
 
 - Choose **Tracked** to see project hours, including overlapping timers. **Billable** reflects rounding and hard caps. **Earnings** is available when amounts are visible and the graph includes priced work. A gap means no priced work in that currency. A point at zero means a zero charge.
 - Choose **Compare hours** to see tracked and billable time side by side as bars or as solid and dashed lines.
-- Week and **6-month trend** use one project list. Select the colored checkbox beside a project to show or hide it on the chart. Select the name or arrow to open its details. Hiding the chart gives the list the full width of the report.
-- When multiple projects contribute, up to five appear on the chart by default, ranked across the full week or six months. Use **Total only** or **Show all** to change them together. The total includes every project. Hidden projects share a gray section of each stacked bar.
-- Hover over a day or month, or focus it with the keyboard, to preview its values in the list. Budgets and open details stay on the selected report. Under **Other months**, select a project to visit the latest month it contributed to the chart.
+- Week and **6-month trend** use one project list beside the chart. On narrow screens the chart moves above the list. Select the colored checkbox beside a project to show or hide it on the chart. Select the name or arrow to open its details. Hiding the chart gives the list the full width of the report.
+- When multiple projects contribute, up to five appear on the chart by default, ranked across the full week or six months. Use **Total only** or **Show all** to change them together. With more than five projects, choose **Top 5** to restore the default selection. The total includes every project. Hidden projects share a gray section of each stacked bar.
+- Hover over a day or month, or focus it with the keyboard, to preview its date and total on the chart. Project hours, earnings and budgets stay on the selected report until you click or press Enter. Under **Other months**, select a project to visit the latest month it contributed to the chart.
 
 On **Month**, choose **Project mix** beside **6-month trend** to see each project’s share of tracked hours, billable hours or earnings. The percentages appear beside the projects in the same list. Select a slice or a project row to open its details and highlight its share in the chart. Select it again to return to the total. Open **How totals are calculated** to check how overlap, rounding and budgets affect the totals.
 

@@ -334,7 +334,7 @@ function ProjectLine({
                 {p.name}
                 {p.archived && <small> · Archived</small>}
               </strong>
-              <TrendAmount trend={trend} id={p.id} totals={item} />
+              <TrendAmount trend={trend} totals={item} />
             </>
           ) : (
             <>
@@ -378,7 +378,7 @@ function ProjectLine({
           {(trend ? item.meter : showBudget) && (
             <span className="balance">
               {item.meter ? (
-                <MeterBar meter={item.meter} name={p.name} now={ui.now} />
+                <MeterBar meter={item.meter} name={p.name} now={ui.now} showBasis={ui.billingEnabled} />
               ) : (
                 <small className="no-allowance" aria-label="No budget" role="img">
                   —
@@ -800,9 +800,7 @@ export function BillingReportView({
             {!!projects.length &&
               (trend ? (
                 <div className="trend-columns groupname" role="group" aria-label="Sort projects">
-                  <span className={trend.preview ? 'inspecting' : undefined}>
-                    {trend.preview?.label ?? (monthly ? monthName(from) : 'Week total')}
-                  </span>
+                  <span>{monthly ? monthName(from) : 'Week total'}</span>
                   {trend.metric !== 'earnings' &&
                     trend.metric !== 'billable' &&
                     chooseSort('tracked', 'Tracked')}
@@ -869,8 +867,7 @@ export function BillingReportView({
                         {!trend && <Tile p={p} />}
                         <strong>{p.name}</strong>
                       </span>
-                      {trend?.preview && <TrendAmount trend={trend} id={p.id} />}
-                      <MeterBar meter={meter} name={p.name} now={ui.now} />
+                      <MeterBar meter={meter} name={p.name} now={ui.now} showBasis={ui.billingEnabled} />
                       <ChevronRight aria-hidden />
                     </summary>
                   }

@@ -50,6 +50,7 @@ function EffectiveDate({
     .reverse();
   const next = dates.findLast((d) => d > date);
   const current = dates.find((d) => d <= today);
+  const version = dates.find((d) => d <= date);
   const [open, setOpen] = useState(false);
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -59,11 +60,24 @@ function EffectiveDate({
       day: 'numeric',
       year: full || day.slice(0, 4) !== today.slice(0, 4) ? 'numeric' : undefined,
     });
+  const context = [
+    version &&
+      (version === current ? 'Current since ' : version > today ? 'Scheduled for ' : 'Saved ') +
+        format(version),
+    next && 'Next change ' + format(next),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const resetButton = reset && (
+    <button className="tlink" type="button" onClick={reset}>
+      Reset edits
+    </button>
+  );
   return (
     <div className="billing-date stack">
       <div className="effective-control">
         <label>
-          Effective from
+          Apply changes from
           <input
             type="date"
             min="1970-01-01"
@@ -76,7 +90,7 @@ function EffectiveDate({
             }}
           />
         </label>
-        {!!dates.length && (
+        {dates.length ? (
           <button
             type="button"
             ref={trigger}
@@ -88,6 +102,8 @@ function EffectiveDate({
             <History aria-hidden />
             {open ? 'Hide history' : 'View history'}
           </button>
+        ) : (
+          resetButton
         )}
       </div>
       {!!dates.length && (
@@ -115,24 +131,21 @@ function EffectiveDate({
           )}
         </div>
       )}
-      <div className="spread">
-        <small aria-live="polite">
-          {!validDate(date) ? (
-            'Choose a date from 1970 onward.'
-          ) : (
-            <>
-              Applies starting {format(date)}.
-              {reset && dates.includes(date) && ' Saving replaces this date’s settings.'}
-              {next && ' Next change on ' + format(next) + '.'}
-            </>
-          )}
-        </small>
-        {reset && (
-          <button className="tlink" type="button" onClick={reset}>
-            Reset edits
-          </button>
-        )}
-      </div>
+      {(context || !validDate(date)) && (
+        <div className="spread">
+          <small aria-live="polite">
+            {!validDate(date) ? (
+              'Choose a date from 1970 onward.'
+            ) : (
+              <>
+                {context}
+                {reset && dates.includes(date) && '. Saving replaces this date’s settings.'}
+              </>
+            )}
+          </small>
+          {!!dates.length && resetButton}
+        </div>
+      )}
     </div>
   );
 }
@@ -627,19 +640,20 @@ function projectValue(date: string, draft: ProjectDraft, saved: BillingTerms, hi
 export function BillingFields({
   ui,
   project,
-  initial,
+  section,
+  setSection,
   children,
   onChange,
 }: {
   ui: UI;
-  initial: ProjectSection;
+  section: ProjectSection;
+  setSection: (section: ProjectSection) => void;
   children: ReactNode;
   project?: Project;
   onChange: (change: BillingChange | null | undefined) => void;
 }) {
   const data = ui.state.billing;
   const hidden = data?.hideAmounts ?? false;
-  const [section, setSection] = useState(initial);
   const rateError = useId();
   const [date, setDate] = useState(() => dateKey(ui.now));
   const [draft, setDraft] = useState<ProjectDraft>();
@@ -692,7 +706,7 @@ export function BillingFields({
             type="button"
             aria-pressed={section === key}
             className={section === key ? 'picked' : ''}
-            data-initial={(key === initial && key !== 'details') || undefined}
+            data-initial={(key === section && key !== 'details') || undefined}
             aria-label={title}
             onClick={() => setSection(key)}
           >

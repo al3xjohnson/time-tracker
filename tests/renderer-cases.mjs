@@ -398,7 +398,7 @@ try {
   const adjacent = {
     ...entries[0],
     id: 20,
-    start: entries[0].start - 1000,
+    start: entries[0].start - 2648,
     end: entries[0].start,
     note: 'Adjacent',
   };
@@ -428,6 +428,12 @@ try {
   await see('Time entry deleted');
   assert.equal(await page.locator('.undo-notice').count(), 0);
   await go('List');
+  await page.getByText('Adjacent', { exact: true }).click();
+  assert.match(await dialog.locator('.time-preview').innerText(), /\b2[.,]648s recorded/);
+  await go('Cancel');
+  await page.getByText('Instant', { exact: true }).click();
+  assert.match(await dialog.locator('.time-preview').innerText(), /\b0s recorded/);
+  await go('Cancel');
   await page.getByText('Session 4').click();
   assert.equal(await dialog.locator('option').count(), 3);
   await hours.fill('3.5');

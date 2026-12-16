@@ -820,9 +820,6 @@
           color: var(--good);
         }
       }
-      .inspecting {
-        color: var(--brand);
-      }
       details[open] > .trend-summary > svg {
         transform: rotate(90deg);
         color: var(--brand);
@@ -1000,6 +997,8 @@
         order: 1;
         flex-basis: 100%;
       }
+    }
+    @container report (width < 740px) {
       .with-trend {
         grid-template-columns: minmax(0, 1fr);
         gap: 12px;

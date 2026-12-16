@@ -137,11 +137,13 @@ export function MeterBar({
   meter,
   now,
   name,
+  showBasis,
   detail = false,
 }: {
   meter: LiveMeter;
   now: number;
   name: string;
+  showBasis: boolean;
   detail?: boolean;
 }) {
   const { limit, used, alertRemaining: remaining, percent, attention } = usage(meter, now);
@@ -153,6 +155,7 @@ export function MeterBar({
         : budgetTime(remaining) + ' left';
   const period = meter.startPeriod ? 'Start date' : cadence[meter.budget.period];
   const basis = meter.budget.basis;
+  const showUsage = detail || meter.active?.rounding || meter.startPeriod;
   const explanation =
     (meter.startPeriod ? 'Billed on start date · ' : '') +
     periodName(meter) +
@@ -170,7 +173,9 @@ export function MeterBar({
     <span className={'meter' + (remaining < 0 ? ' over' : attention ? ' near' : '')} title={explanation}>
       <span className="spread">
         <small>
-          {period} · {budgetTime(limit)}
+          {period} · {showBasis && !showUsage && <span className="meter-used">{budgetTime(used)} of </span>}
+          {budgetTime(limit)}
+          {showBasis && !showUsage && ' ' + basis}
         </small>
         <strong>{label}</strong>
       </span>
@@ -180,7 +185,7 @@ export function MeterBar({
         value={Math.min(used, limit)}
         max={limit}
       />
-      {(detail || meter.active?.rounding || meter.startPeriod) && (
+      {showUsage && (
         <small>
           {budgetTime(used)} {basis}
           {meter.active?.rounding ? ' if stopped now' : ' · ' + percent + '%'}
@@ -234,7 +239,14 @@ export function ProjectBudget({ p, ui }: { p: Project; ui: UI }) {
       onClick={() => ui.open({ kind: 'project', project: p, section: 'budget' })}
     >
       {meters.map((meter) => (
-        <MeterBar key={meter.from} meter={meter} now={ui.now} name={p.name} detail={manage} />
+        <MeterBar
+          key={meter.from}
+          meter={meter}
+          now={ui.now}
+          name={p.name}
+          showBasis={ui.billingEnabled}
+          detail={manage}
+        />
       ))}
       {!meters.length && (
         <small>
@@ -323,11 +335,8 @@ export function EntryCharge({
 }) {
   if (daily) {
     const { charge, primary, name, detailId, open, toggle } = daily;
-    const label = !primary
-      ? 'Included in daily total'
-      : charge.groupSize === 1
-        ? 'By day'
-        : charge.groupSize + ' entries';
+    const { groupSize = 1 } = charge;
+    const label = !primary ? 'Included in daily total' : groupSize === 1 ? 'By day' : groupSize + ' entries';
     return (
       <button
         type="button"
@@ -336,7 +345,13 @@ export function EntryCharge({
         aria-expanded={open}
         aria-controls={open ? detailId : undefined}
       >
-        {primary && <span>{span(billableHoursMs(charge))}</span>}
+        {primary && (
+          <span>
+            {groupSize > 1
+              ? budgetTime(billableHoursMs(charge)) + ' day total'
+              : span(billableHoursMs(charge))}
+          </span>
+        )}
         <span className="by-day">
           {label} <ChevronDown aria-hidden="true" />
         </span>

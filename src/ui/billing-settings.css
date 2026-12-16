@@ -21,8 +21,14 @@
   &:has(.project-editor) {
     grid-template-rows: auto minmax(0, 1fr);
     overflow: hidden;
+    .heading {
+      flex-wrap: nowrap;
+    }
+    .heading h2 {
+      overflow-wrap: anywhere;
+    }
     .project-editor {
-      grid-template-rows: auto auto minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
       min-height: 0;
       gap: 14px;
     }

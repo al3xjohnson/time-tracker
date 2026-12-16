@@ -1,7 +1,13 @@
 import { useRef } from 'react';
 import { Check } from 'lucide-react';
 import { moneyValue } from './Billing';
-import type { GraphStyle, Measure, Series, Visibility } from '../report-graphs';
+import {
+  defaultSeriesCount,
+  type GraphStyle,
+  type Measure,
+  type Series,
+  type Visibility,
+} from '../report-graphs';
 import type { PlotPoint } from './TrendPlot';
 import type { Project } from '../model';
 import type { Money } from '../billing';
@@ -12,7 +18,6 @@ export type ProjectTrend = {
   metric: Measure;
   graph: GraphStyle;
   points: PlotPoint[];
-  preview?: PlotPoint;
   currency?: string;
   lines: Map<number, Series>;
   choose: (selection: Visibility) => void;
@@ -23,10 +28,14 @@ export type ProjectTrend = {
 export function SeriesLegend({ trend }: { trend: ProjectTrend }) {
   const { lines, choose } = trend;
   const toggle = useRef<HTMLButtonElement>(null);
-  const count = Array.from(lines.values()).filter((s) => s.visible).length;
-  const showAll = () => {
+  const ranked = Array.from(lines.values());
+  const count = ranked.filter((s) => s.visible).length;
+  const offerTop =
+    ranked.length > defaultSeriesCount &&
+    (count !== defaultSeriesCount || ranked.slice(0, defaultSeriesCount).some((s) => !s.visible));
+  const select = (selection: Visibility) => {
     toggle.current?.focus();
-    choose({ all: true });
+    choose(selection);
   };
   return (
     <div className="spread series-heading">
@@ -41,12 +50,17 @@ export function SeriesLegend({ trend }: { trend: ProjectTrend }) {
       </div>
       {lines.size > 0 && (
         <div className="row">
+          {offerTop && (
+            <button className="tlink" onClick={() => select({})}>
+              Top {defaultSeriesCount}
+            </button>
+          )}
           {count > 0 && count < lines.size && (
-            <button className="tlink" onClick={showAll}>
+            <button className="tlink" onClick={() => select({ all: true })}>
               Show all
             </button>
           )}
-          <button className="tlink" ref={toggle} onClick={count ? () => choose({ all: false }) : showAll}>
+          <button className="tlink" ref={toggle} onClick={() => select({ all: !count })}>
             {count ? 'Total only' : 'Show all'}
           </button>
         </div>
@@ -100,22 +114,21 @@ export function SeriesToggle({ trend, project: p }: { trend: ProjectTrend; proje
 }
 
 type Amounts = { tracked: number; billable?: number; earnings?: Money };
-export function TrendAmount({ trend, id, totals }: { trend: ProjectTrend; id: number; totals?: Amounts }) {
-  const { metric, currency, preview } = trend;
-  const value = preview ? preview.byProject[id] : totals;
+export function TrendAmount({ trend, totals }: { trend: ProjectTrend; totals: Amounts }) {
+  const { metric, currency } = trend;
   const hours = (n?: number) => (n === undefined ? '—' : <span title={duration(n)}>{span(n)}</span>);
-  const priced = currency ? value?.earnings?.[currency] : undefined;
+  const priced = currency ? totals.earnings?.[currency] : undefined;
   return (
-    <span className={'trend-amount' + (preview ? ' inspecting' : '')}>
+    <span className="trend-amount">
       {metric === 'compare' ? (
         <>
           <strong>
             <span className="sr-only">Tracked </span>
-            {hours(value?.tracked)}
+            {hours(totals.tracked)}
           </strong>
           <strong>
             <span className="sr-only">Billable </span>
-            {hours(value?.billable)}
+            {hours(totals.billable)}
           </strong>
         </>
       ) : (
@@ -124,7 +137,7 @@ export function TrendAmount({ trend, id, totals }: { trend: ProjectTrend; id: nu
             ? priced === undefined
               ? '—'
               : moneyValue(priced, currency)
-            : hours(value?.[metric === 'billable' ? 'billable' : 'tracked'])}
+            : hours(metric === 'billable' ? totals.billable : totals.tracked)}
         </strong>
       )}
     </span>
@@ -176,7 +189,7 @@ export function OtherMonths({
               title={'Open ' + last.description + ' for ' + p.name}
             >
               <strong>{p.name}</strong>
-              {trend.preview ? <TrendAmount trend={trend} id={p.id} /> : <span>View {last.label}</span>}
+              <span>View {last.label}</span>
             </button>
           </div>
         );

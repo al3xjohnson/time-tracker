@@ -232,19 +232,27 @@ function ProjectEditor({
   close,
   error,
   project: p,
-  section = 'details',
+  section: initial = 'details',
 }: Props & Extract<Editor, { kind: 'project' }>) {
+  const [section, setSection] = useState(initial);
+  const [name, setName] = useState(p?.name ?? '');
+  const nameInput = useRef<HTMLInputElement>(null);
   const [billing, setBilling] = useState<BillingChange | null>();
   const [color, setColor] = useState(p?.color ?? ui.state.projects.length % colors.length);
   const [icon, setIcon] = useState(p?.icon ?? ui.state.projects.length % symbols.length);
   function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (billing === null) return;
+    if (!name.trim()) {
+      setSection('details');
+      requestAnimationFrame(() => nameInput.current?.reportValidity());
+      return;
+    }
     const data = new FormData(e.currentTarget);
     const details = {
       color,
       icon,
-      name: String(data.get('name')).trim(),
+      name: name.trim(),
       pinned: data.has('pinned'),
       ...(billing && { billing }),
     };
@@ -253,22 +261,28 @@ function ProjectEditor({
     );
   }
   return (
-    <Dialog title={p ? 'Edit project' : 'New project'} close={close}>
+    <Dialog
+      title={section !== 'details' && name.trim() ? name.trim() : p ? 'Edit project' : 'New project'}
+      close={close}
+    >
       <form className="project-editor" onSubmit={save}>
-        <label>
-          Project name
-          <input
-            data-initial={section === 'details' || undefined}
-            name="name"
-            defaultValue={p?.name}
-            required
-            pattern=".*\S.*"
-            maxLength={64}
-            autoComplete="off"
-            placeholder="e.g. Website redesign"
-          />
-        </label>
-        <BillingFields ui={ui} project={p} initial={section} onChange={setBilling}>
+        <BillingFields ui={ui} project={p} section={section} setSection={setSection} onChange={setBilling}>
+          <label>
+            Project name
+            <input
+              ref={nameInput}
+              data-initial={section === 'details' || undefined}
+              disabled={section !== 'details'}
+              name="name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
+              pattern=".*\S.*"
+              maxLength={64}
+              autoComplete="off"
+              placeholder="e.g. Website redesign"
+            />
+          </label>
           {!p && (
             <label className="check">
               <input type="checkbox" name="start" />
@@ -702,8 +716,12 @@ function SessionEditor({
   const maximum = plan?.maximum ?? 0;
   const unavailable = !!ui.historyStatus || checking || !!retry;
   const initialExact = live ? { start: e.start, end: openedAt } : fixed;
+  const short = validRange && validRange.end - validRange.start < minute;
+  // Timer endpoints can include fractions of a second. Preserve them when
+  // the hour and minute fields are both zero.
+  const shortDuration = short && ((validRange.end - validRange.start) / 1000).toLocaleString() + 's';
   const displayTime = (t: number) =>
-    (dayStart(t) === date ? '' : dateLabel(t, true) + ' ') + clock(t, edited && t % minute !== 0);
+    (dayStart(t) === date ? '' : dateLabel(t, true) + ' ') + clock(t, short || (edited && t % minute !== 0));
   const preview = validRange
     ? (dayStart(validRange.start) === date ? dateLabel(date, true) + ' · ' : '') +
       displayTime(validRange.start) +
@@ -905,7 +923,13 @@ function SessionEditor({
             <div className="spread time-preview">
               <small aria-live="polite">
                 {preview}
-                {validRange && validRange.end - validRange.start < minute ? ' · < 1 min' : ''}
+                {short && (
+                  <>
+                    <br />
+                    {shortDuration}
+                    {validRange.start === e.start && validRange.end === e.end && ' recorded'}
+                  </>
+                )}
                 {validRange && plan?.blockedBy && (
                   <>
                     <br />

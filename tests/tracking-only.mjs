@@ -173,6 +173,11 @@ try {
   const weeklyStudio = plainRows.filter({ hasText: 'Studio' });
   assert.equal(await weeklyStudio.locator('.trend-amount').innerText(), '1h 45m');
   assert.equal(await weeklyStudio.locator('.trend-amount [title]').getAttribute('title'), '01:45:00');
+  assert.equal(await button('Top 5').count(), 0);
+  const weeklyList = p.locator('.chart-directory');
+  const beforeFocus = await weeklyList.innerText();
+  await p.locator('.trend-plot button:enabled').first().focus();
+  assert.equal(await weeklyList.innerText(), beforeFocus);
   await studioSwitch.press('Space');
   assert.equal(await p.locator('.project-trace').count(), 1);
   assert.equal(await p.locator('.time-project[open]').count(), 0);
@@ -228,7 +233,7 @@ try {
   await go('6-month trend');
   await go('Projects');
   await p.getByTitle('Edit budget for Studio').press('Enter');
-  await dialog.getByLabel('Effective from').fill(day);
+  await dialog.getByLabel('Apply changes from').fill(day);
   await dialog.getByLabel('Hour budget').check();
   assert.equal(await dialog.getByLabel('Count toward limit').count(), 0);
   await dialog.getByLabel('Budget hours').fill('1');
@@ -285,7 +290,7 @@ try {
   const edit = () => p.getByTitle('Edit Studio', { exact: true }).last().click();
   await edit();
   await go('Billing');
-  await dialog.getByLabel('Effective from').fill(day);
+  await dialog.getByLabel('Apply changes from').fill(day);
   await dialog.getByLabel('Billable project').press('Space');
   await dialog.getByLabel('Hourly rate').fill('120');
   await go('Save');
