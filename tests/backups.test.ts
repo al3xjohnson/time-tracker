@@ -99,6 +99,37 @@ test('backup checksums match format 1 across empty, exact and partial batches', 
   }
 });
 
+test('a CSV instant stop can share the start of a timer in either insertion order', (t) => {
+  const { store, b, project, clock, advance, state } = fixture(t);
+  project('Studio');
+  const start = new Date(clock()).toISOString();
+  function instant(note: string) {
+    const csv = 'Project,Start,End,Note,Running\nStudio,' + start + ',' + start + ',' + note + ',0';
+    const plan = planImport(
+      csv,
+      { projects: store.projects(), entries: store.importEntries.bind(store) },
+      clock(),
+    );
+    assert.equal(plan.entries.length, 1);
+    store.append(plan);
+  }
+  instant('Before');
+  store.commit({ kind: 'start', id: 1 });
+  instant('After');
+  for (const running of [true, false]) {
+    advance(hour);
+    if (!running) store.commit({ kind: 'stop', id: 1 });
+    const before = store.snapshot().entries;
+    assert.equal(before.length, 3);
+    const saved = b.create('manual');
+    assert.deepEqual(readBackup(join(b.folder, saved.file)).data.entries, before);
+    const preview = b.select(saved.file, state());
+    assert.deepEqual(preview.running, running ? ['Studio'] : []);
+    b.restore(preview.token, true, state());
+    assert.deepEqual(store.snapshot().entries, before);
+  }
+});
+
 test('post-write verification rejects a valid SQLite file whose rows changed after hashing', (t) => {
   const { b, project, store } = fixture(t);
   project('Original');
@@ -664,6 +695,11 @@ test('Header integrity, schema and row invariants are independently enforced', a
     'ALTER TABLE sessions ADD COLUMN extra TEXT',
     "UPDATE sessions SET note=printf('%0501d',1)",
     'INSERT INTO sessions(projectId,start,end) SELECT projectId,start-60000,start+1 FROM sessions',
+    'INSERT INTO sessions(projectId,start,end) SELECT projectId,start,start+1 FROM sessions',
+    `UPDATE sessions SET end=start+10;
+     INSERT INTO sessions(projectId,start,end) SELECT projectId,start,start+1 FROM sessions`,
+    `UPDATE sessions SET end=start+10;
+     INSERT INTO sessions(projectId,start,end) SELECT projectId,start+5,start+5 FROM sessions`,
     'PRAGMA ignore_check_constraints=ON;UPDATE sessions SET end=start-1',
   ]) {
     const backup = b.create('manual');

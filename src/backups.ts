@@ -116,7 +116,9 @@ function hashRows(
 
 function validator(data: Omit<Data, 'entries'>) {
   if (!content.safeParse(data).success) throw Error(invalid);
-  const projects = new Map(data.projects.map((p) => [p.id, p]));
+  const projects = new Map(
+    data.projects.map(({ id, archived }) => [id, { archived, start: Infinity, limit: Infinity }]),
+  );
   // A file can replace tables and remove primary and foreign key constraints.
   // Check uniqueness and references independently before offering a restore.
   if (projects.size !== data.projects.length) throw Error(invalid);
@@ -131,7 +133,6 @@ function validator(data: Omit<Data, 'entries'>) {
     )
       throw Error(invalid);
   }
-  const earliest = new Map<number, number>();
   // Validate in place so a full scan never allocates a parsed copy of each row.
   return (e: Entry) => {
     if (
@@ -147,14 +148,19 @@ function validator(data: Omit<Data, 'entries'>) {
     const p = projects.get(e.projectId);
     if (
       !p ||
+      e.start > p.start ||
       (e.end === null && (p.archived || e.billableMinutes !== undefined)) ||
       (e.end !== null && e.start > e.end)
     )
       throw Error(invalid);
-    // The query returns newest first. A session must end by the next start in this project.
-    const next = earliest.get(e.projectId);
-    if (next !== undefined && (e.end === null || e.end > next)) throw Error(invalid);
-    earliest.set(e.projectId, e.start);
+    // Newest first. At a shared start, instant stops can occur on either
+    // side of one timed session in ID order. Only that session fills the gap.
+    if (e.start < p.start) {
+      p.limit = p.start;
+      p.start = e.start;
+    }
+    if ((e.end ?? Infinity) > p.limit) throw Error(invalid);
+    if (e.end !== e.start) p.limit = e.start;
   };
 }
 
