@@ -8,14 +8,17 @@ type Session = Pick<Entry, 'start' | 'note'> & { project: string; end: number };
 export type ImportPlan = { projects: NewProject[]; entries: Session[]; skipped: number };
 const fields = ['Project', 'Start', 'End', 'Note', 'Color', 'Icon', 'Pinned', 'Archived', 'Running'];
 const dangerous = /^(?:['\t\r\n]|\s*[=+@-])/;
-const safeCell = (text: string) => (dangerous.test(text) ? "'" + text : text);
 const readCell = (text: string) =>
   text.startsWith("'") && dangerous.test(text.slice(1)) ? text.slice(1) : text;
 // Match SQLite NOCASE for existing project names.
 const key = projectKey;
 // This format quotes every string, including empty ones. Escape formulas
 // before doubling embedded quotes, as in the original spreadsheet export.
-export const quotedCell = (text: string) => '"' + safeCell(text).replaceAll('"', '""') + '"';
+export function quotedCell(text: string) {
+  if (!text) return '""';
+  const escaped = text.includes('"') ? text.replaceAll('"', '""') : text;
+  return '"' + (dangerous.test(text) ? "'" : '') + escaped + '"';
+}
 export function exportCSV(data: Data, now: number) {
   const blocks: string[] = [];
   writeCSV(data, now, (block) => blocks.push(block));
@@ -39,11 +42,17 @@ export function writeCSV(
   );
   write('\uFEFF' + fields.map(quotedCell).join(',') + '\r\n');
   const lines: string[] = [];
+  // Each entry has two timestamps. Reuse the formatter's Date in this export only.
+  const timestamp = new Date(0);
+  function iso(ms: number) {
+    timestamp.setTime(ms);
+    return timestamp.toISOString();
+  }
   const row = (id: number, e?: Entry) => {
     const p = projects.get(id)!;
     p.seen = true;
-    const start = e ? new Date(e.start).toISOString() : '';
-    const end = e ? new Date(e.end ?? Math.max(now, e.start)).toISOString() : '';
+    const start = e ? iso(e.start) : '';
+    const end = e ? iso(e.end ?? Math.max(now, e.start)) : '';
     lines.push(
       `${p.name},"${start}","${end}",${quotedCell(e?.note ?? '')},${p.settings},${+(e?.end === null)}\r\n`,
     );
