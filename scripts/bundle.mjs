@@ -1,4 +1,5 @@
 import { flipFuses, FuseV1Options as F, FuseVersion } from '@electron/fuses';
+import headers from 'node-api-headers';
 import { packager } from '@electron/packager';
 import { mkdir, readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -54,7 +55,8 @@ export async function bundleApp(platform, arch, out) {
       'Foundation',
       '-framework',
       'UserNotifications',
-      '-Inode_modules/node-api-headers/include',
+      '-I',
+      headers.include_dir,
       'scripts/notification-permission.m',
       '-o',
       resolve(dir, 'Clockstitch.app/Contents/Resources/notification-permission.node'),
