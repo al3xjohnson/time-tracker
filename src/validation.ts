@@ -14,7 +14,7 @@ export const projectFields = {
     .trim()
     .min(1)
     .max(64)
-    .refine((n) => !/\p{Cc}/u.test(n)),
+    .refine((n) => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(n)),
   color: z
     .number()
     .int()
@@ -75,7 +75,7 @@ export const schema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('answer'),
     request: z.string(),
-    decision: z.enum(['deny', 'allow', 'parallel', 'switch']),
+    decision: z.enum(['deny', 'disconnect', 'allow', 'parallel', 'switch']),
   }),
 ]);
 export type Action = z.infer<typeof schema>;

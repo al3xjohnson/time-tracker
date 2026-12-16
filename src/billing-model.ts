@@ -60,9 +60,9 @@ const reviewSchema = z.strictObject({
 });
 export const overrideSchema = z.number().int().min(0).max(60_000_000);
 export const billingSchema = z.strictObject({
-  defaults: z.array(defaultSchema),
-  policies: z.array(billingChangeSchema.extend({ projectId: id })),
-  reviews: z.array(reviewSchema),
+  defaults: z.array(defaultSchema).max(5_000),
+  policies: z.array(billingChangeSchema.extend({ projectId: id })).max(20_000),
+  reviews: z.array(reviewSchema).max(50_000),
   hideAmounts: z.boolean(),
 });
 export type BillingData = z.infer<typeof billingSchema>;

@@ -86,12 +86,14 @@ export function ConfirmStart({
   source,
   choose,
   cancel,
+  disconnect,
 }: {
   ui: UI;
   name: string;
   source?: string;
   choose: (choice: Choice) => void;
   cancel: () => void;
+  disconnect?: () => void;
 }) {
   const active = running(ui.state);
   const names = useMemo(() => new Map(ui.state.projects.map((p) => [p.id, p.name])), [ui.state.projects]);
@@ -103,7 +105,7 @@ export function ConfirmStart({
           {active.map((e) => (
             <div key={e.id} className="spread">
               <b className="cut" title={names.get(e.projectId)}>
-                {names.get(e.projectId)}
+                <bdi>{names.get(e.projectId)}</bdi>
               </b>
               <small>
                 Since {e.start < dayStart(ui.now) ? dateLabel(e.start, true) + ' · ' : ''}
@@ -115,7 +117,9 @@ export function ConfirmStart({
       </div>
       <p className="dialogcopy">
         {source ? source + ' wants to start ' : 'Start '}
-        <b>{name}</b>
+        <b>
+          <bdi>{name}</bdi>
+        </b>
         {source ? '.' : '?'}{' '}
         {active.length > 1 ? 'Switching stops all running timers.' : 'Switching stops the current timer.'}
       </p>
@@ -131,6 +135,11 @@ export function ConfirmStart({
         <button className="ghost" data-initial onClick={cancel}>
           {source ? 'Deny' : 'Cancel'}
         </button>
+        {source && disconnect && (
+          <button className="ghost danger" onClick={disconnect}>
+            Deny &amp; disconnect
+          </button>
+        )}
       </div>
     </Dialog>
   );
@@ -139,10 +148,18 @@ export function RequestDialog({ ui }: { ui: UI }) {
   const r = ui.state.pending!;
   const name = 'projectId' in r ? ui.state.projects.find((x) => x.id === r.projectId)!.name : '';
   const time = (ms: number) => new Date(ms).toLocaleString();
-  const answer = (decision: Choice | 'allow' | 'deny') => ui.act({ kind: 'answer', request: r.id, decision });
+  const answer = (decision: Choice | 'allow' | 'deny' | 'disconnect') =>
+    ui.act({ kind: 'answer', request: r.id, decision });
   if (r.op === 'start' && running(ui.state).length)
     return (
-      <ConfirmStart ui={ui} name={name} source={r.source} choose={answer} cancel={() => answer('deny')} />
+      <ConfirmStart
+        ui={ui}
+        name={name}
+        source={r.source}
+        choose={answer}
+        cancel={() => answer('deny')}
+        disconnect={() => answer('disconnect')}
+      />
     );
   return (
     <Dialog
@@ -165,11 +182,19 @@ export function RequestDialog({ ui }: { ui: UI }) {
         {r.source} wants to {r.op}{' '}
         {r.op === 'create' ? (
           <>
-            the project <b>{r.name}</b>. Its timer will stay stopped.
+            the project{' '}
+            <b>
+              <bdi>{r.name}</bdi>
+            </b>
+            . Its timer will stay stopped.
           </>
         ) : r.op === 'add' || r.op === 'edit' || r.op === 'delete' ? (
           <>
-            a time entry for <b>{name}</b>.<br />
+            a time entry for{' '}
+            <b>
+              <bdi>{name}</bdi>
+            </b>
+            .<br />
             {time(r.start)} – {time(r.end)} ({span(r.end - r.start)}).
             {r.op === 'add' && r.overlap && (
               <>
@@ -192,7 +217,10 @@ export function RequestDialog({ ui }: { ui: UI }) {
           </>
         ) : name ? (
           <>
-            <b>{name}</b>.
+            <b>
+              <bdi>{name}</bdi>
+            </b>
+            .
           </>
         ) : (
           <>
@@ -207,6 +235,9 @@ export function RequestDialog({ ui }: { ui: UI }) {
       <div className="toolbar">
         <small>Expires in {Math.max(0, Math.ceil((r.expires - ui.now) / 1000))}s</small>
         <div className="right">
+          <button className="ghost danger" onClick={() => answer('disconnect')}>
+            Deny &amp; disconnect
+          </button>
           <button className="ghost" data-initial onClick={() => answer('deny')}>
             Deny
           </button>

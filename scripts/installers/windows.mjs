@@ -42,7 +42,7 @@ async function enumerate(dir, relative = '') {
     if (
       !/^[\w .@+-]+$/.test(entry.name) ||
       entry.name.startsWith('.') ||
-      /\.sqlite|\.pfx|\.pem|\.key/i.test(entry.name)
+      /\.sqlite|\.pfx|\.pem|\.key|\.cmd|\.bat/i.test(entry.name)
     )
       throw Error('Unexpected file in app bundle: ' + entry.name);
     const path = join(relative, entry.name);
@@ -89,12 +89,7 @@ try {
     await cp(join(out, 'Clockstitch-win32-' + arch), app, { recursive: true });
     const entries = await enumerate(app);
     for (const p of entries) paths.add(p);
-    for (const p of [
-      'Clockstitch.exe',
-      'resources/app.asar',
-      'resources/connector.cjs',
-      'resources/clockstitch.cmd',
-    ])
+    for (const p of ['Clockstitch.exe', 'resources/app.asar', 'resources/connector.cjs'])
       if (!entries.includes(p)) throw Error('Missing ' + arch + ' file ' + p);
     run(process.execPath, [signer, join(app, 'Clockstitch.exe')]);
   }

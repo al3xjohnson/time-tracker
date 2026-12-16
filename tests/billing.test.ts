@@ -1037,6 +1037,43 @@ test('monitor discards stale work, retries errors, stops on close and handles da
   assert.equal(loads, 4);
 });
 
+test('monitor backs off exponentially on repeated failures and ledger guards against huge spans', async () => {
+  const state: State = { ...fixture(calls), revision: 1, pending: null };
+  const delays: (number | undefined)[] = [];
+  let fail = true;
+  const monitor = new BudgetMonitor({
+    snapshot: () => state,
+    clock: () => now,
+    claim: (keys) => keys,
+    publish: () => {},
+    schedule: (ms) => delays.push(ms),
+    load: async () => (fail ? undefined : loadMeters(meterStore(state), now)),
+  });
+  await monitor.tick();
+  await monitor.tick();
+  await monitor.tick();
+  assert.deepEqual(delays, [5000, 10000, 20000]);
+  fail = false;
+  await monitor.tick();
+  assert.equal(delays.at(-1), 5000);
+  // Non-budgeted projects skip pre-chargeFrom history while huge multi-project spans trip maxPieces.
+  const huge = fixture(
+    Array.from({ length: 30 }, (_, i) => ({
+      id: i + 1,
+      projectId: i + 1,
+      start: 0,
+      end: now,
+      note: '',
+    })),
+    { budget: { ...allowance, period: 'lifetime' } },
+  );
+  huge.projects = Array.from({ length: 30 }, (_, i) => project(i + 1));
+  huge.billing!.policies = huge.projects.map((p) =>
+    policy({ ...terms, budget: { ...allowance, period: 'lifetime' } }, p.id),
+  );
+  assert.throws(() => ledger(huge, 0, now, now), /exceeds supported limit/);
+});
+
 test('Billing views follow active, effective policies without changing history', () => {
   const data = fixture([]);
   assert.equal(hasBillableProject({ projects: data.projects }, now), false);

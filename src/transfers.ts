@@ -91,23 +91,8 @@ function existingEntries(
   }
   return rows;
 }
+const maxImportRows = 250_000;
 export function planImport(text: string, data: ImportSource, now: number): ImportPlan {
-  let rows: string[][];
-  try {
-    rows = parse(text, { bom: true, skip_empty_lines: true, max_record_size: 8192 });
-  } catch {
-    throw Error('Malformed CSV. Check quotes and column counts.');
-  }
-  const headers = rows.shift()?.map((s) => s.trim().toLowerCase()) ?? [];
-  if (
-    !headers.includes('project') ||
-    new Set(headers).size !== headers.length ||
-    headers.some((h) => !fields.some((f) => f.toLowerCase() === h)) ||
-    headers.includes('start') !== headers.includes('end')
-  )
-    throw Error(
-      'Use a Project column and, for time entries, both Start and End. See the Clockstitch CSV format.',
-    );
   const plan: ImportPlan = { projects: [], entries: [], skipped: 0 };
   const names = new Map<string, string>();
   const defaults = projectDefaults(data.projects);
@@ -121,53 +106,94 @@ export function planImport(text: string, data: ImportSource, now: number): Impor
   // Exports often repeat the same project on thousands of rows. Reuse
   // only exact input strings that have already passed name validation.
   const keys = new Map<string, string>();
-  for (const [i, row] of rows.entries()) {
-    const cell = (name: string) => row[headers.indexOf(name)] ?? '';
-    const bad = () =>
-      Error('Invalid CSV record ' + (i + 1) + '. Check the project, dates, note and project settings.');
-    const raw = readCell(cell('project'));
-    let k = keys.get(raw);
-    if (k === undefined) {
-      const name = projectFields.name.safeParse(raw);
-      if (!name.success) throw bad();
-      k = key(name.data);
-      keys.set(raw, k);
-      if (!names.has(k)) {
-        const nextIndex = data.projects.length + plan.projects.length;
-        const fallback = defaults.next(nextIndex);
-        const colorRaw = cell('color'),
-          iconRaw = cell('icon');
-        const options = projectSchema.safeParse({
-          name: name.data,
-          color: colorRaw ? Number(colorRaw) : fallback.color,
-          icon: iconRaw ? Number(iconRaw) : fallback.icon,
-          pinned: cell('pinned') === '1',
-        });
-        if (!options.success || !/^[01]?$/.test(cell('pinned')) || !/^[01]?$/.test(cell('archived')))
-          throw bad();
-        const project = { ...options.data, archived: cell('archived') === '1' };
-        defaults.record(project);
-        plan.projects.push(project);
-        names.set(k, name.data);
-      }
-    }
-    const from = cell('start'),
-      to = cell('end'),
-      note = readCell(cell('note'));
-    if (!from && !to && !note) continue;
-    if (!timestamp.safeParse(from).success || !timestamp.safeParse(to).success || note.length > 500)
-      throw bad();
-    const start = Date.parse(from),
-      end = Date.parse(to);
-    // The exported Running flag distinguishes timer snapshots (which can be
-    // instantaneous) from hand-entered intervals requiring a positive duration.
-    const flag = cell('running');
-    if (!/^[01]?$/.test(flag) || !(start >= 0 && start <= end && end <= now) || (start === end && !flag))
-      throw bad();
-    const list = intervals.get(k) ?? [];
-    list.push({ start, end, note, imported: true, running: flag === '1' });
-    intervals.set(k, list);
+  let headers: string[] | undefined;
+  const col = new Map<string, number>();
+  let count = 0;
+  let failure: Error | undefined;
+  try {
+    parse(text, {
+      bom: true,
+      skip_empty_lines: true,
+      max_record_size: 8192,
+      on_record(row: string[]): undefined {
+        if (!headers) {
+          headers = row.map((s) => s.trim().toLowerCase());
+          if (
+            !headers.includes('project') ||
+            new Set(headers).size !== headers.length ||
+            headers.some((h) => !fields.some((f) => f.toLowerCase() === h)) ||
+            headers.includes('start') !== headers.includes('end')
+          )
+            throw (failure = Error(
+              'Use a Project column and, for time entries, both Start and End. See the Clockstitch CSV format.',
+            ));
+          headers.forEach((h, index) => col.set(h, index));
+          return undefined;
+        }
+        const i = count++;
+        if (count > maxImportRows)
+          throw (failure = Error(
+            'This CSV has too many records. Split imports into files of 250,000 rows or fewer.',
+          ));
+        const cell = (name: string) => {
+          const index = col.get(name);
+          return index === undefined ? '' : (row[index] ?? '');
+        };
+        const bad = () =>
+          Error('Invalid CSV record ' + (i + 1) + '. Check the project, dates, note and project settings.');
+        const raw = readCell(cell('project'));
+        let k = keys.get(raw);
+        if (k === undefined) {
+          const name = projectFields.name.safeParse(raw);
+          if (!name.success) throw (failure = bad());
+          k = key(name.data);
+          keys.set(raw, k);
+          if (!names.has(k)) {
+            const nextIndex = data.projects.length + plan.projects.length;
+            const fallback = defaults.next(nextIndex);
+            const colorRaw = cell('color'),
+              iconRaw = cell('icon');
+            const options = projectSchema.safeParse({
+              name: name.data,
+              color: colorRaw ? Number(colorRaw) : fallback.color,
+              icon: iconRaw ? Number(iconRaw) : fallback.icon,
+              pinned: cell('pinned') === '1',
+            });
+            if (!options.success || !/^[01]?$/.test(cell('pinned')) || !/^[01]?$/.test(cell('archived')))
+              throw (failure = bad());
+            const project = { ...options.data, archived: cell('archived') === '1' };
+            defaults.record(project);
+            plan.projects.push(project);
+            names.set(k, name.data);
+          }
+        }
+        const from = cell('start'),
+          to = cell('end'),
+          note = readCell(cell('note'));
+        if (!from && !to && !note) return undefined;
+        if (!timestamp.safeParse(from).success || !timestamp.safeParse(to).success || note.length > 500)
+          throw (failure = bad());
+        const start = Date.parse(from),
+          end = Date.parse(to);
+        // The exported Running flag distinguishes timer snapshots (which can be
+        // instantaneous) from hand-entered intervals requiring a positive duration.
+        const flag = cell('running');
+        if (!/^[01]?$/.test(flag) || !(start >= 0 && start <= end && end <= now) || (start === end && !flag))
+          throw (failure = bad());
+        const list = intervals.get(k) ?? [];
+        list.push({ start, end, note, imported: true, running: flag === '1' });
+        intervals.set(k, list);
+        return undefined;
+      },
+    });
+  } catch {
+    if (failure) throw failure;
+    throw Error('Malformed CSV. Check quotes and column counts.');
   }
+  if (!headers)
+    throw Error(
+      'Use a Project column and, for time entries, both Start and End. See the Clockstitch CSV format.',
+    );
   if (!intervals.size) return plan;
   const entries = existingEntries(data.entries, byId, intervals);
   const active = new Map<string, Entry>();

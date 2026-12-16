@@ -4,7 +4,7 @@ import { dateKey, currencyDigits, policyAt, rounded, type Money, type Period } f
 import type { BillingReport } from '../billing-report';
 import { usage, budgetTime, type BudgetUpdate, type LiveMeter } from '../budget';
 import { billableHoursMs, type Charge, type Meter } from '../ledger';
-import { dayStart, type Entry, type Project, type State } from '../model';
+import { dayStart, sanitizeLabel, type Entry, type Project, type State } from '../model';
 import { minute, type TimeRange } from '../duration';
 import { api, compact, clockFormat, monthLabel, running, span, type UI } from './shared';
 
@@ -134,7 +134,8 @@ export function useBudgets(state: State, now: number, notify: (message: string) 
       notify('Budget alerts for ' + projects.size + ' projects. See Projects for details.');
     } else {
       const alert = alerts[alerts.length - 1];
-      const name = state.projects.find((p) => p.id === alert.projectId)?.name ?? 'Project';
+      const name =
+        sanitizeLabel(state.projects.find((p) => p.id === alert.projectId)?.name ?? '') || 'Project';
       notify(name + ' · ' + alert.message);
     }
   }, [current]);

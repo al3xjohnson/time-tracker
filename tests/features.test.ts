@@ -634,6 +634,7 @@ test('update transport rejects HTTP errors, empty and oversized manifests and st
 
 test('a signed offer can advance, renew or expire without being downgraded by a stale check', async (t) => {
   const cache = mkdtempSync(join(tmpdir(), 'clockstitch-renewal-'));
+  const floorFile = join(cache, 'update-floor.json');
   t.after(() => rmSync(cache, { recursive: true, force: true }));
   const bytes = Buffer.from('signed update');
   const digest = createHash('sha256').update(bytes).digest('hex');
@@ -642,7 +643,8 @@ test('a signed offer can advance, renew or expire without being downgraded by a 
   let manifest = '';
   const updates = new Updates({
     current: '1.0.0',
-    cache,
+    cache: join(cache, 'Updates'),
+    floorFile,
     clock: () => now,
     windows: false,
     publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
@@ -665,9 +667,35 @@ test('a signed offer can advance, renew or expire without being downgraded by a 
   now += 500;
   assert.equal((await check('1.0.1')).latest, '1.1.0');
   now += 500;
-  // The newer offer has expired. A fresh, still newer-than-installed version can replace it.
-  assert.equal((await check('1.0.1')).latest, '1.0.1');
-  now += 1000;
+  // Once 1.1.0 has been verified, an older 1.0.1 offer cannot roll it back even after expiry.
+  const rolledBack = await updates.run('check');
+  assert.equal(rolledBack.stage, 'error');
+  assert.equal(rolledBack.manualDownload, true);
+  // A fresh manifest at or above the persisted verified version still succeeds.
+  assert.equal((await check('1.1.0')).latest, '1.1.0');
+  // Restarting the app preserves the verified version floor and blocks replaying 1.0.1.
+  const restarted = new Updates({
+    current: '1.0.0',
+    cache: join(cache, 'Updates'),
+    floorFile,
+    clock: () => now,
+    windows: false,
+    publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
+    change: () => {},
+    install: async () => assert.fail('Unexpected installation'),
+    download: async (url, _limit, consume) => consume(url.endsWith('.json') ? Buffer.from(manifest) : bytes),
+  });
+  const stalePayload = JSON.stringify({ version: '1.0.1', mac: digest, windows: 'b'.repeat(64) });
+  const staleSig = sign(null, Buffer.from(stalePayload), privateKey).toString('base64');
+  manifest = JSON.stringify({
+    payload: stalePayload,
+    signature: staleSig,
+    ...validity(stalePayload, privateKey, now, now + 1000),
+  });
+  const blocked = await restarted.run('check');
+  assert.equal(blocked.stage, 'error');
+  assert.equal(blocked.manualDownload, true);
+  now += 1500;
   manifest = 'offline';
   const failed = await updates.run('check');
   assert.equal(failed.stage, 'error');
@@ -814,6 +842,7 @@ test('CSV size, encoding, duplicate headers, formula prefixes and failed replace
   assert.throws(() => plan(''), /Project column/);
   assert.throws(() => plan('Project,Project\nx,y'), /Project column/);
   assert.throws(() => plan('Project\n' + 'a'.repeat(8200)), /Malformed/);
+  assert.throws(() => plan('Project\n' + 'A\n'.repeat(250_001)), /too many records/);
   assert.throws(
     () => plan('Project,Start,End,Note\nZ,2024-01-02T00:00:00Z,2024-01-02T01:00:00Z,' + 'x'.repeat(501)),
     /Invalid CSV/,

@@ -184,9 +184,9 @@ export class Tracker {
   importEntries(project: number, first: number, last: number) {
     return readEntries(
       this.stmt(
-        `SELECT * FROM sessions WHERE projectId=:project AND start BETWEEN :first AND :last
+        `SELECT id, projectId, start, end, note FROM sessions WHERE projectId=:project AND start BETWEEN :first AND :last
        UNION ALL
-       SELECT * FROM sessions WHERE id=(
+       SELECT id, projectId, start, end, note FROM sessions WHERE id=(
          SELECT id FROM sessions WHERE projectId=:project AND start<:first
          ORDER BY start DESC, end DESC NULLS FIRST LIMIT 1
        ) AND (end IS NULL OR end>=:first)`,
@@ -225,7 +225,7 @@ export class Tracker {
       const sql =
         'UPDATE sessions SET end=MAX(:t,start) WHERE end IS NULL' +
         (id === undefined ? '' : ' AND projectId=:id') +
-        ' RETURNING *';
+        ' RETURNING id, projectId, start, end, note';
       const rows = readEntries(this.stmt(sql), id === undefined ? { t } : { t, id });
       for (const row of rows) changed.push(row);
     };
@@ -239,10 +239,12 @@ export class Tracker {
       if (get('SELECT id FROM sessions WHERE projectId=? AND end>?', id, t))
         throw Error('Check the system clock before starting this timer.');
       changed.push(
-        readEntries(this.stmt('INSERT INTO sessions(projectId,start) VALUES(:id,:t) RETURNING *'), {
-          id,
-          t,
-        })[0],
+        readEntries(
+          this.stmt(
+            'INSERT INTO sessions(projectId,start) VALUES(:id,:t) RETURNING id, projectId, start, end, note',
+          ),
+          { id, t },
+        )[0],
       );
     };
     this.db.exec('BEGIN IMMEDIATE');

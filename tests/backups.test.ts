@@ -1087,6 +1087,51 @@ test('retention preserves damaged and mislabeled files even after they expire', 
   assert.equal(b.status().items.length, 13);
 });
 
+test('readBackup rejects WAL-mode files, sidecars, symlinks, expression indexes, generated columns and unsafe CHECKs', (t) => {
+  const { b, dir, project } = fixture(t);
+  project('Safe');
+  const makeCopy = (name: string) => {
+    const file = join(dir, name);
+    copyFileSync(join(b.folder, b.create('manual').file), file);
+    return file;
+  };
+  // WAL-mode SQLite file and sibling sidecars
+  const walFile = makeCopy('wal.sqlite');
+  const walDb = new DatabaseSync(walFile);
+  walDb.exec('PRAGMA journal_mode=WAL;');
+  walDb.close();
+  assert.throws(() => readBackup(walFile), /intact/);
+  const sidecarFile = makeCopy('sidecar.sqlite');
+  writeFileSync(sidecarFile + '-wal', 'fake');
+  assert.throws(() => readBackup(sidecarFile), /intact/);
+  rmSync(sidecarFile + '-wal');
+  assert.equal(readBackup(sidecarFile).data.projects[0].name, 'Safe');
+  assert.deepEqual(
+    readdirSync(dir).filter((f) => f.startsWith('sidecar.sqlite-')),
+    [],
+  );
+  // Symlink rejected
+  const link = join(dir, 'link.sqlite');
+  symlinkSync(sidecarFile, link);
+  assert.throws(() => readBackup(link), /intact/);
+  // Expression index, generated column, custom CHECK, double-space virtual table
+  for (const sql of [
+    'CREATE INDEX evil ON projects(lower(name))',
+    'CREATE  VIRTUAL TABLE fts USING fts5(x)',
+    'ALTER TABLE projects ADD COLUMN gen TEXT GENERATED ALWAYS AS (name) VIRTUAL',
+    'CREATE TABLE p2(id INTEGER PRIMARY KEY, name TEXT CHECK(length(name)>0), color INT, icon INT, pinned INT, archived INT); INSERT INTO p2 SELECT * FROM projects; DROP TABLE projects; ALTER TABLE p2 RENAME TO projects',
+  ]) {
+    const f = makeCopy('bad-' + Math.random().toString(16).slice(2) + '.sqlite');
+    const db = new DatabaseSync(f, { enableForeignKeyConstraints: false });
+    try {
+      db.exec(sql);
+    } finally {
+      db.close();
+    }
+    assert.throws(() => readBackup(f), /intact/, sql);
+  }
+});
+
 test('restore preserves every legacy color and icon pair and the expanded range', async (t) => {
   const { b, svc, state, act, project } = fixture(t);
   for (let color = 0; color < 7; color++)

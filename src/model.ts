@@ -229,6 +229,10 @@ export type Choice = 'parallel' | 'switch';
 export function projectKey(name: string) {
   return name.replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
+// Strip control, bidi/format and Unicode line-separator characters from plain-text labels.
+export function sanitizeLabel(text: string) {
+  return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim();
+}
 export function ordered(projects: Project[]) {
   return projects
     .filter((p) => !p.archived)

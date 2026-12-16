@@ -34,6 +34,7 @@ export class LocalBridge {
     const suffix = randomBytes(18).toString('hex');
     const address = bridgeAddress(this.platform, suffix);
     const server = createServer((socket) => this.accept(socket, token));
+    server.maxConnections = 32;
     this.server = server;
     const fail = (error: Error) => {
       if (this.server === server) {
@@ -60,7 +61,13 @@ export class LocalBridge {
   private accept(socket: Socket, token: string) {
     this.sockets.add(socket);
     const controller = new AbortController();
+    // Bound total pre-auth time even if an unauthenticated peer drips bytes slowly.
+    const preAuth = setTimeout(() => socket.destroy(), 5000);
+    preAuth.unref();
+    let linger: NodeJS.Timeout | undefined;
     socket.on('close', () => {
+      clearTimeout(preAuth);
+      if (linger) clearTimeout(linger);
       this.sockets.delete(socket);
       controller.abort();
     });
@@ -69,7 +76,11 @@ export class LocalBridge {
     socket.setEncoding('utf8');
     let buffer = '';
     const finish = (reply: unknown) => {
-      if (!socket.destroyed) socket.end(JSON.stringify(reply) + '\n');
+      clearTimeout(preAuth);
+      if (socket.destroyed) return;
+      linger = setTimeout(() => socket.destroy(), 1000);
+      linger.unref();
+      socket.end(JSON.stringify(reply) + '\n');
     };
     const receive = async (chunk: string) => {
       buffer += chunk;
@@ -80,14 +91,14 @@ export class LocalBridge {
       if (!buffer.includes('\n')) return;
       const line = buffer.slice(0, buffer.indexOf('\n'));
       socket.removeListener('data', receive);
-      socket.setTimeout(50000);
       try {
         if (buffer !== line + '\n') throw Error('Unexpected trailing data.');
         const msg = JSON.parse(line);
         if (!validToken(msg.token, token) || !['Local MCP', 'Desktop helper'].includes(msg.source))
           throw Error('Unauthorized.');
+        clearTimeout(preAuth);
         // After the 45-second request, the user may still be choosing a file in a native dialog.
-        if (msg.input?.op === 'import' || msg.input?.op === 'export') socket.setTimeout(181000);
+        socket.setTimeout(msg.input?.op === 'import' || msg.input?.op === 'export' ? 181000 : 50000);
         const result = await this.service.tool(msg.source, msg.input, controller.signal, msg.connection);
         finish({ result });
       } catch (e) {

@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { mkdir, writeFile, readFile, copyFile, readdir } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, copyFile, readdir, rm } from 'node:fs/promises';
 import { icons } from './icons.mjs';
 import { highlightDefines } from './highlights.mjs';
 await mkdir('build', { recursive: true });
@@ -78,16 +78,4 @@ ELECTRON_RUN_AS_NODE=1 exec "$binary" "$here/connector.cjs" "$@"
 `,
   { mode: 0o755 },
 );
-await writeFile(
-  'build/clockstitch.cmd',
-  [
-    '@echo off',
-    'setlocal',
-    'set "ELECTRON_RUN_AS_NODE=1"',
-    'set "binary=%~dp0..\\Clockstitch.exe"',
-    'if not exist "%binary%" set "binary=%~dp0..\\node_modules\\electron\\dist\\electron.exe"',
-    '"%binary%" "%~dp0connector.cjs" %*',
-    'exit /b %errorlevel%',
-    '',
-  ].join('\r\n'),
-);
+await rm('build/clockstitch.cmd', { force: true });
