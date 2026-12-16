@@ -4,7 +4,7 @@
 
 ### Added
 
-- Choose from 12 colors and 24 icons, preview your selection beside the project name and see it in the mini timer. New projects suggest a color unused by active projects when available.
+- Choose from 12 colors and 24 icons, preview your selection beside the project name and see it in the mini timer. New projects suggest a color unused by active projects when available. (#48)
 - See tracked hours, budgets and time exports without billing controls when no active project is billable. Enable billing in a project to reveal rates, earnings and billing exports.
 - Choose a rate, currency and rounding rule for each billable project. Set effective dates, preview billable time and override individual charges without changing your time entries.
 - Set an hour budget, see remaining time while a timer runs and choose whether to warn, flag extra hours for review or cap billable hours.

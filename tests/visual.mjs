@@ -188,6 +188,38 @@ try {
       const picker = page.locator('.iconpicker');
       assert.equal(await picker.locator('button').count(), 24);
       assert.equal(await page.locator('.swatch').count(), 12);
+      // Numeric IDs in older profiles must still render the original glyphs and colors.
+      const legacy = [
+        'layers',
+        'trophy',
+        'blocks',
+        'server',
+        'inbox',
+        'folder',
+        'code-xml',
+        'briefcase-business',
+      ];
+      for (const [index, glyph] of legacy.entries()) {
+        assert.equal(
+          await picker
+            .locator('button')
+            .nth(index)
+            .locator('.lucide-' + glyph)
+            .count(),
+          1,
+        );
+      }
+      assert.deepEqual(
+        await page
+          .locator('.swatch input')
+          .evaluateAll(
+            (inputs, theme) => inputs.slice(0, 7).map((input) => input.style.getPropertyValue('--' + theme)),
+            theme,
+          ),
+        theme === 'light'
+          ? ['#5852d9', '#d65e1c', '#008575', '#2673c2', '#b43e79', '#56841b', '#606c82']
+          : ['#afa9ff', '#ff9e68', '#5cdbc3', '#82beff', '#f5a5cd', '#afdd72', '#b2bfd3'],
+      );
       await page.getByRole('radio', { name: 'Orchid' }).check();
       await picker.getByRole('button', { name: 'Biomedical research' }).press('Space');
       await page.locator('.project-preview .lucide-microscope').waitFor();
