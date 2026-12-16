@@ -1,3 +1,4 @@
+import { projectFields } from './validation';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   constants,
@@ -16,9 +17,8 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { z } from 'zod';
+import * as z from 'zod';
 import {
-  projectFields,
   dayStart,
   type BackupItem,
   type BackupKind,
@@ -43,18 +43,16 @@ function backupVersion(data: Data) {
 const hour = 3600000;
 const id = z.number().int().positive();
 const instant = z.number().int().nonnegative().max(8640000000000000);
+const session = z.strictObject({
+  id,
+  projectId: id,
+  start: instant,
+  end: instant.nullable(),
+  note: z.string().max(500),
+  billableMinutes: overrideSchema.optional(),
+});
 const content = z.strictObject({
   projects: z.array(z.strictObject({ ...projectFields, id, archived: z.boolean() })),
-  entries: z.array(
-    z.strictObject({
-      id,
-      projectId: id,
-      start: instant,
-      end: instant.nullable(),
-      note: z.string().max(500),
-      billableMinutes: overrideSchema.optional(),
-    }),
-  ),
   billing: billingSchema.optional(),
   settings: z.strictObject({
     seconds: z.boolean(),
@@ -64,25 +62,27 @@ const content = z.strictObject({
 });
 const invalid = 'Choose an intact Clockstitch backup. This file is damaged or has an unsupported format.';
 function fingerprint(data: Data, created: number, kind: BackupKind) {
-  return createHash('sha256')
-    .update(
-      JSON.stringify([
-        backupVersion(data),
-        created,
-        kind,
-        data.projects,
-        data.entries,
-        data.settings.seconds,
-        data.settings.shortcuts,
-        data.settings.sundayStart,
-        ...(data.billing ? [data.billing] : []),
-      ]),
-    )
-    .digest('hex');
+  // Preserve the format-1 and format-2 JSON byte stream, including the order and brackets
+  // of its entries array, without allocating one string for the whole history.
+  const hash = createHash('sha256');
+  hash.update(JSON.stringify([backupVersion(data), created, kind, data.projects]).slice(0, -1));
+  hash.update(',[');
+  const batch = 1024;
+  for (let i = 0; i < data.entries.length; i += batch) {
+    if (i) hash.update(',');
+    hash.update(JSON.stringify(data.entries.slice(i, i + batch)).slice(1, -1));
+  }
+  const { seconds, shortcuts, sundayStart } = data.settings;
+  hash.update('],');
+  hash.update(
+    JSON.stringify([seconds, shortcuts, sundayStart, ...(data.billing ? [data.billing] : [])]).slice(1),
+  );
+  return hash.digest('hex');
 }
 
 function validateRows(data: Data) {
-  if (!content.safeParse(data).success) throw Error(invalid);
+  const { entries, ...metadata } = data;
+  if (!content.safeParse(metadata).success || !Array.isArray(entries)) throw Error(invalid);
   const projects = new Map(data.projects.map((p) => [p.id, p]));
   // A file can replace tables and remove primary and foreign key constraints.
   // Check uniqueness and references independently before offering a restore.
@@ -103,7 +103,9 @@ function validateRows(data: Data) {
       throw Error(invalid);
   }
   const earliest = new Map<number, number>();
-  for (const e of data.entries) {
+  // Parse one row at a time so validation never clones the entire history.
+  for (const e of entries) {
+    if (!session.safeParse(e).success) throw Error(invalid);
     const p = projects.get(e.projectId);
     if (
       !p ||

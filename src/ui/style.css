@@ -695,6 +695,16 @@
     padding: 11px 0;
     border-bottom: 1px solid var(--line);
   }
+  /* Contain timer updates without hiding offscreen controls from screen readers.
+     Only skip the contents of labeled buttons and decorative icons. */
+  :is(.timerow, .fastrow):nth-child(n + 16) {
+    contain: content;
+    overflow-clip-margin: 6px;
+  }
+  :is(.project.entry, .timeline-row:nth-child(n + 16)) :is(.action[aria-label], .iconbutton[title]),
+  .project.entry > .tile {
+    content-visibility: auto;
+  }
   .entry {
     display: flex;
     align-items: center;
@@ -1339,6 +1349,12 @@
     grid-template-columns: var(--label) minmax(0, 1fr) var(--side);
     position: relative;
     align-items: stretch;
+  }
+  .timeline-row {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: inherit;
+    min-height: 69px;
   }
   .axis,
   .lane,
@@ -2013,9 +2029,6 @@ select {
     width: 9px;
     height: 9px;
   }
-  .fastrow .tile svg {
-    display: none;
-  }
   .fastrow .row {
     gap: 8px;
   }
@@ -2292,6 +2305,13 @@ select {
   #root .td.list .update-banner span {
     display: block;
     font-size: 12px;
+  }
+}
+/* At high zoom the stacked controls need their natural height. */
+@container stage (width > 590px) {
+  #root .td :is(.project.entry, :is(.timerow, .timeline-row):nth-child(n + 16)) .name[aria-label] {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 40px;
   }
 }
 @container stage (max-width: 590px) {

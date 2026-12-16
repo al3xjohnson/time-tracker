@@ -156,7 +156,9 @@ export function ReportProject({
   trend,
   className,
   onExpand,
+  periodStart = 0,
 }: {
+  periodStart?: number;
   onExpand?: (active: boolean) => void;
   heading: ReactNode;
   children: ReactNode;
@@ -164,7 +166,10 @@ export function ReportProject({
   trend?: ProjectTrend;
   className: string;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  // Reuse the same project row while browsing dates. A disclosure belongs
+  // to the period it was opened in, including for native keyboard toggles.
+  const [openPeriod, setOpenPeriod] = useState<number>();
+  const expanded = openPeriod === periodStart;
   const row = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
     // At the bottom of the viewport the entire disclosure can open offscreen.
@@ -189,11 +194,12 @@ export function ReportProject({
       <details
         ref={row}
         name="report-projects"
+        open={expanded}
         className={'project ' + className}
         style={style(project.color)}
         onToggle={(event) => {
           if (event.target !== event.currentTarget) return;
-          setExpanded(event.currentTarget.open);
+          setOpenPeriod(event.currentTarget.open ? periodStart : undefined);
           onExpand?.(event.currentTarget.open);
         }}
       >

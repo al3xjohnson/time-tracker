@@ -151,6 +151,19 @@ test(
       assert.deepEqual(result.content, [{ type: 'text', text: JSON.stringify({ name }) }]);
       assert.deepEqual(requests.pop(), { token, connection, source: 'Local MCP', input });
     }
+    // Exercise a real multi-read JSON value, including escaped newlines and
+    // UTF-8 characters that can straddle the socket's decoding boundaries.
+    phase = 'a fragmented Unicode reply';
+    const long = 'Studio 🧵\n研究'.repeat(9000);
+    reply = JSON.stringify({ result: long }) + '\n';
+    assert.equal(await status(), long);
+    assert.deepEqual(requests.pop(), {
+      token,
+      connection,
+      source: 'Desktop helper',
+      input: { op: 'status' },
+    });
+
     // The delimiter counts towards the response size limit, even across socket reads.
     phase = 'the maximum response size';
     const limit = 4 * 1024 * 1024;
@@ -158,13 +171,13 @@ test(
     reply = frame.padStart(limit);
     const boundary = await client.callTool({ name: 'running_timers', arguments: {} });
     assert.deepEqual(boundary.content, [{ type: 'text', text: 'true' }]);
-    phase = 'invalid MCP replies';
     for (const [body, error] of [
       ['{"error":"Request denied"}\n', 'Request denied'],
       ['{invalid\n', 'Invalid response from Clockstitch.'],
       ['unfinished', 'Clockstitch closed the connection.'],
       [frame.padStart(limit + 1), 'Clockstitch closed the connection.'],
     ]) {
+      phase = 'invalid MCP reply (' + body.length + ' characters)';
       reply = body;
       const result = await client.callTool({ name: 'running_timers', arguments: {} });
       assert.equal(result.isError, true);

@@ -51,7 +51,7 @@ import { InstallError, ManualInstallError, Updates, releases } from './updates';
 import { macUpdate, windowsUpdate } from './install-update';
 import { publicKeys } from './update-key.json';
 import { isDamagedDatabase, recoverDatabase } from './recovery';
-import type { Entry, State, StateUpdate, Setup, BackupTask, BackupReply, TransferResult } from './model';
+import type { DataPatch, State, StateUpdate, Setup, BackupTask, BackupReply, TransferResult } from './model';
 
 const mac = process.platform === 'darwin';
 const override = process.env.CLOCKSTITCH_DATA_DIR;
@@ -403,7 +403,7 @@ function updateTray(count: number) {
   }, 100);
 }
 let lastProfiles: string | undefined;
-function broadcast(state: State, changed?: Entry[]) {
+function broadcast(state: State, patch?: DataPatch) {
   const ids = (state.clients ?? []).map((c) => c.id);
   const profiles = ids.join(',');
   if (profiles !== lastProfiles) {
@@ -418,8 +418,8 @@ function broadcast(state: State, changed?: Entry[]) {
       console.error('Could not clean up inactive helper profiles.');
     }
   }
-  const update: StateUpdate = changed
-    ? { revision: state.revision, pending: state.pending, activity: state.activity, changed }
+  const update: StateUpdate = patch
+    ? { revision: state.revision, pending: state.pending, activity: state.activity, ...patch }
     : state;
   for (const w of [main, mini]) if (w && !w.isDestroyed()) w.webContents.send('state', update);
   bridge.sync(ids.length > 0);
@@ -982,9 +982,10 @@ function boot() {
     }
     dialog.showErrorBox('Unable to enable local access', error.message);
   });
-  ipcMain.handle('snapshot', (e) => {
+  ipcMain.handle('snapshot', (e, knownRevision) => {
     trusted(e);
-    return service.snapshot();
+    const state = service.snapshot();
+    return state.revision === knownRevision ? undefined : state;
   });
   ipcMain.handle('history', (e, day, revision) => {
     trusted(e);

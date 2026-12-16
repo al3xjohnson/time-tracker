@@ -4,17 +4,29 @@ import { dateKey, currencyDigits, policyAt, rounded, type Money, type Period } f
 import type { BillingReport } from '../billing-report';
 import { usage, budgetTime, type BudgetUpdate, type LiveMeter } from '../budget';
 import { billableHoursMs, type Charge, type Meter } from '../ledger';
-import { dayStart, type Project, type State } from '../model';
+import { dayStart, type Entry, type Project, type State } from '../model';
 import { minute, type TimeRange } from '../duration';
-import { api, compact, live, span, type UI } from './shared';
+import { api, compact, clockFormat, monthLabel, running, span, type UI } from './shared';
 
+const amounts = new Map<string, Intl.NumberFormat>();
+let locale = clockFormat;
 export function moneyValue(amount: number, currency: string, rate = false) {
-  return new Intl.NumberFormat(undefined, {
-    style: 'currency',
-    currency,
-    currencyDisplay: 'narrowSymbol',
-    ...(rate && { maximumFractionDigits: 4 }),
-  }).format(rate ? amount : amount / 10 ** currencyDigits(currency));
+  if (locale !== clockFormat) {
+    amounts.clear();
+    locale = clockFormat;
+  }
+  const key = rate ? currency + ':rate' : currency;
+  let formatter = amounts.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency,
+      currencyDisplay: 'narrowSymbol',
+      ...(rate && { maximumFractionDigits: 4 }),
+    });
+    amounts.set(key, formatter);
+  }
+  return formatter.format(rate ? amount : amount / 10 ** currencyDigits(currency));
 }
 export function money(amount: number, currency: string, rate = false) {
   const value = moneyValue(amount, currency, rate);
@@ -29,20 +41,37 @@ export function moneyList(amounts: Money) {
       .join(' · ') || '—'
   );
 }
+// Each window owns a small set of completed reports. Replacing the loader
+// isolates in-flight work from a newer revision, local date or time zone.
+export function useReportLoader(state: State, today: number) {
+  const { revision } = state;
+  const live = running(state).length > 0;
+  return useMemo<UI['loadReport']>(() => {
+    const reports = new Map<string, BillingReport>();
+    return async (query) => {
+      const key = query.period + ':' + query.day;
+      const cached = reports.get(key);
+      // Each visit gets a fresh identity for the expanded project and chart.
+      if (cached) return { ...cached };
+      const report = await api.billingReport(query, revision);
+      if ((!live || report.until <= today) && dayStart(report.at) === today) {
+        reports.set(key, report);
+        if (reports.size > 5) reports.delete(reports.keys().next().value!);
+      }
+      return report;
+    };
+  }, [revision, today, live, clockFormat]);
+}
+
 export function useReport(ui: UI, period: Period, enabled = true) {
-  const {
-    date: day,
-    state: { revision },
-    now,
-  } = ui;
+  const { date: day, loadReport } = ui;
   const [attempt, retry] = useState(0);
-  const today = dayStart(now);
-  const request = useMemo(() => ({ day, period }), [day, period, revision, today, attempt, enabled]);
+  const request = useMemo(() => ({ day, period }), [day, period, loadReport, attempt, enabled]);
   const [reply, setReply] = useState<{ request: typeof request; report?: BillingReport }>();
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    void api.billingReport(request, revision).then(
+    void loadReport(request).then(
       (report) => {
         if (active) setReply({ request, report });
       },
@@ -122,7 +151,7 @@ export function periodName(m: Meter) {
     case 'quarter':
       return 'Q' + (Math.floor(new Date(m.from).getMonth() / 3) + 1) + ' ' + new Date(m.from).getFullYear();
     case 'month':
-      return new Date(m.from).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+      return monthLabel(m.from);
   }
 }
 export const cadence = {
@@ -201,9 +230,29 @@ function roundingLabel(rounding: ReturnType<typeof policyAt>['rounding']) {
   return mode + ' ' + rounding.increment + ' min per ' + rounding.scope;
 }
 
-export function ProjectRate({ p, ui }: { p: Project; ui: UI }) {
-  const { billable, rate, currency, rounding } = policyAt(ui.state.billing, p.id, dateKey(ui.now));
-  const rateLabel = ui.state.billing?.hideAmounts
+// Reuse one index for the whole list. Overnight timers can have two meters.
+export function useProjectMeters(update?: BudgetUpdate) {
+  return useMemo(() => {
+    const projects = new Map<number, LiveMeter[]>();
+    for (const meter of update?.meters ?? []) {
+      const meters = projects.get(meter.projectId) ?? [];
+      meters.push(meter);
+      projects.set(meter.projectId, meters);
+    }
+    return projects;
+  }, [update?.meters]);
+}
+type MeterProps = { p: Project; meters?: LiveMeter[]; now: number };
+type Policy = ReturnType<typeof policyAt>;
+
+export function ProjectRate({
+  p,
+  policy,
+  hidden,
+  open,
+}: Pick<UI, 'open'> & { p: Project; policy: Policy; hidden?: boolean }) {
+  const { billable, rate, currency, rounding } = policy;
+  const rateLabel = hidden
     ? 'Rate hidden'
     : rate === null
       ? 'Set hourly rate'
@@ -211,7 +260,7 @@ export function ProjectRate({ p, ui }: { p: Project; ui: UI }) {
   return (
     <button
       className="edit-terms project-rate"
-      onClick={() => ui.open({ kind: 'project', project: p, section: 'billing' })}
+      onClick={() => open({ kind: 'project', project: p, section: 'billing' })}
       title={'Edit billing for ' + p.name}
     >
       {billable ? (
@@ -226,26 +275,34 @@ export function ProjectRate({ p, ui }: { p: Project; ui: UI }) {
   );
 }
 
-export function ProjectBudget({ p, ui }: { p: Project; ui: UI }) {
-  const meters = ui.budgets?.meters.filter((x) => x.projectId === p.id) ?? [];
-  const manage = ui.page === 'projects';
+export function ProjectBudget({
+  p,
+  meters = [],
+  now,
+  open,
+  billingEnabled,
+  manage,
+}: MeterProps &
+  Pick<UI, 'open' | 'billingEnabled'> & {
+    manage?: { configured: Policy['budget']; loading: boolean; failed?: boolean };
+  }) {
   if (!meters.length && !manage) return null;
-  const configured = policyAt(ui.state.billing, p.id, dateKey(ui.now)).budget;
-  const budget = !ui.billingEnabled && configured?.basis === 'billable' ? null : configured;
+  const configured = manage?.configured;
+  const budget = !billingEnabled && configured?.basis === 'billable' ? null : configured;
   return (
     <button
       className="edit-terms project-budget"
       title={'Edit budget for ' + p.name}
-      onClick={() => ui.open({ kind: 'project', project: p, section: 'budget' })}
+      onClick={() => open({ kind: 'project', project: p, section: 'budget' })}
     >
       {meters.map((meter) => (
         <MeterBar
           key={meter.from}
           meter={meter}
-          now={ui.now}
+          now={now}
           name={p.name}
-          showBasis={ui.billingEnabled}
-          detail={manage}
+          showBasis={billingEnabled}
+          detail={!!manage}
         />
       ))}
       {!meters.length && (
@@ -254,9 +311,9 @@ export function ProjectBudget({ p, ui }: { p: Project; ui: UI }) {
             ? 'Set budget'
             : p.archived
               ? cadence[budget.period] + ' · ' + budgetTime(budget.minutes * minute)
-              : ui.budgets?.failed
+              : manage?.failed
                 ? 'Usage unavailable'
-                : !ui.budgets
+                : manage?.loading
                   ? 'Loading…'
                   : 'Outside budget dates'}
         </small>
@@ -265,11 +322,11 @@ export function ProjectBudget({ p, ui }: { p: Project; ui: UI }) {
   );
 }
 
-export function BudgetWarning({ p, ui }: { p: Project; ui: UI }) {
+export function BudgetWarning({ meters, now, current }: Omit<MeterProps, 'p'> & { current: Entry }) {
   const [dismissed, dismiss] = useState('');
-  const m = ui.budgets?.meters.find((x) => x.projectId === p.id && x.active && usage(x, ui.now).attention);
-  if (!m?.active || m.active.id !== live(ui.state, p)?.id) return null;
-  const progress = usage(m, ui.now);
+  const m = meters?.find((x) => x.active && usage(x, now).attention);
+  if (!m?.active || m.active.id !== current.id) return null;
+  const progress = usage(m, now);
   const remaining = progress.alertRemaining;
   const active = m.active;
   const id = [
@@ -300,8 +357,8 @@ export function BudgetWarning({ p, ui }: { p: Project; ui: UI }) {
     </div>
   );
 }
-export function MiniWarning({ ui, p }: { ui: UI; p: Project }) {
-  const meter = ui.budgets?.meters.find((m) => m.projectId === p.id && usage(m, ui.now).attention);
+export function MiniWarning({ meters, now, p }: MeterProps) {
+  const meter = meters?.find((m) => usage(m, now).attention);
   if (!meter) return null;
   return (
     <span

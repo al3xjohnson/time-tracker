@@ -23,7 +23,7 @@ import {
   type Client,
   type ClientAccess,
 } from '../model';
-import { Heading, api, span, type UI } from './shared';
+import { dateFormatter, Heading, api, span, type UI } from './shared';
 import { Dialog } from './Dialogs';
 
 function CopyButton({
@@ -229,13 +229,12 @@ const verbs = {
   delete: 'Deleted time',
 };
 const icons = { start: Play, stop: Square, create: FolderPlus, add: Clock3, edit: Pencil, delete: Trash2 };
-const stamp = (ms: number) =>
-  new Date(ms).toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+const stamp = dateFormatter({
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
 function Changes({ ui, activity }: { ui: UI; activity: Activity[] }) {
   const [selection, setSelection] = useState<{ id: number; revision: number }>();
   const timer =

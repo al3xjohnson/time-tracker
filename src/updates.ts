@@ -2,7 +2,7 @@ import { createHash, verify } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { z } from 'zod';
+import * as z from 'zod';
 import type { UpdateStatus } from './model';
 
 export const releases = 'https://github.com/clockstitch/clockstitch/releases';

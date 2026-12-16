@@ -101,6 +101,35 @@ test('The unpriced week uses local dates, splits overnight time and counts concu
   assert.deepEqual(points[1].earnings, {});
 });
 
+test('week buckets match individual local days across clock changes and partial sessions', () => {
+  for (const [month, date] of [
+    [2, 8],
+    [10, 1],
+    [8, 6],
+    [9, 4],
+    [3, 5],
+  ]) {
+    const from = new Date(2026, month, date - 1).getTime();
+    const until = addDays(from, 7);
+    const now = until + hour;
+    const entries = [
+      { id: 1, projectId: 1, start: from - hour, end: until + hour, note: '' },
+      { id: 2, projectId: 2, start: addDays(from, 1) - minute, end: null, note: '' },
+      { id: 3, projectId: 3, start: until, end: until + hour, note: '' },
+      { id: 4, projectId: 3, start: from, end: from, note: '' },
+      { id: 5, projectId: 2, start: from, end: from + minute, note: '' },
+    ];
+    for (const point of trackedWeek(entries, from, now)) {
+      const expected = summary(entries, point.day, addDays(point.day, 1), now);
+      assert.equal(point.tracked, expected.total);
+      assert.deepEqual(
+        point.byProject,
+        Object.fromEntries([...expected.totals].map(([id, tracked]) => [id, { tracked, earnings: {} }])),
+      );
+    }
+  }
+});
+
 test('Live ticks add only tracked time and leave the original report reusable', () => {
   const snapshot = point({ 1: { tracked: hour, billable: hour, earnings: { USD: 7000 } } });
   const running = [1, 2].map((id) => ({ id, projectId: id, start: hour, end: null, note: '' }));

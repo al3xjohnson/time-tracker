@@ -1,7 +1,8 @@
+import { memo, useMemo } from 'react';
 import { Pencil, ArrowUpRight, Maximize2, ChevronDown, Plus, Timer, PictureInPicture2 } from 'lucide-react';
-import { dayStart, ordered, summary } from '../model';
-import { Fragment } from 'react';
-import { BudgetWarning, MiniWarning, ProjectBudget } from './Billing';
+import { dayStart, ordered, summary, type Entry, type Project } from '../model';
+import { BudgetWarning, MiniWarning, ProjectBudget, useProjectMeters } from './Billing';
+import type { LiveMeter } from '../budget';
 import {
   type UI,
   api,
@@ -19,17 +20,104 @@ import {
   lastStop,
   style,
   span,
-  clock,
+  clockFormat,
   dateLabel,
   duration,
   pages,
   destinations,
 } from './shared';
+const TimerRow = memo(function TimerRow({
+  p,
+  meters,
+  withBudgets,
+  billingEnabled,
+  now,
+  current,
+  last,
+  format,
+  start,
+  total,
+  seconds,
+  open,
+  toggle,
+}: {
+  p: Project;
+  meters?: LiveMeter[];
+  withBudgets: boolean;
+  billingEnabled: boolean;
+  now: number;
+  current?: Entry;
+  last?: number | null;
+  format: (t: number) => string;
+  start: number;
+  total: number;
+  seconds: boolean;
+  open: UI['open'];
+  toggle: UI['toggle'];
+}) {
+  const sub = compact
+    ? undefined
+    : current
+      ? 'Running since ' +
+        (current.start < start ? dateLabel(current.start, true) + ' · ' : '') +
+        format(current.start)
+      : last && last > start
+        ? 'Stopped at ' + format(last)
+        : undefined;
+  return (
+    <>
+      <div
+        className={'project ' + (compact ? 'fastrow' : withBudgets ? 'timerow timed' : 'timerow')}
+        style={style(p.color)}
+      >
+        <Name
+          p={p}
+          sub={sub}
+          active={!!current}
+          onClick={() => (compact ? api.show('edit:' + p.id) : open({ kind: 'project', project: p }))}
+        />
+        {withBudgets && (
+          <ProjectBudget p={p} meters={meters} now={now} open={open} billingEnabled={billingEnabled} />
+        )}
+        <div className="row">
+          {compact && <MiniWarning p={p} meters={meters} now={now} />}
+          {current && !compact && (
+            <button
+              className="iconbutton edit-live"
+              title={'Edit ' + p.name + ' time entry'}
+              onClick={() => open({ kind: 'session', entry: current, date: start })}
+            >
+              <Pencil />
+            </button>
+          )}
+          {current && (
+            <span className="wave" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+              <i />
+            </span>
+          )}
+          <span
+            className={
+              (compact ? 'mono' : 'clock') + (!current ? ' off muted' : '') + (!total ? ' empty' : '')
+            }
+          >
+            {duration(total, seconds)}
+          </span>
+        </div>
+        <TimerButton p={p} active={!!current} toggle={toggle} />
+      </div>
+      {!compact && current && <BudgetWarning current={current} meters={meters} now={now} />}
+    </>
+  );
+});
 export function Timers({ ui }: { ui: UI }) {
   const { state, now, open } = ui;
   const start = dayStart(now),
     data = summary(state.entries, start, now, now),
-    projects = ordered(state.projects);
+    projects = useMemo(() => ordered(state.projects), [state.projects]);
+  const meters = useProjectMeters(ui.budgets);
   // Keep columns stable between a timer action and the worker's next usage update.
   const withBudgets =
     !compact &&
@@ -37,58 +125,23 @@ export function Timers({ ui }: { ui: UI }) {
   const rows = projects.map((p) => {
     const current = live(state, p),
       last = lastStop(state, p.id);
-    const sub = current ? (
-      <span className="on">
-        Running since {current.start < start ? dateLabel(current.start, true) + ' · ' : ''}
-        {clock(current.start)}
-      </span>
-    ) : last && last > start ? (
-      'Stopped at ' + clock(last)
-    ) : undefined;
-    const total = data.totals.get(p.id) ?? 0;
     return (
-      <Fragment key={p.id}>
-        <div
-          className={'project ' + (compact ? 'fastrow' : withBudgets ? 'timerow timed' : 'timerow')}
-          style={style(p.color)}
-        >
-          <Name
-            p={p}
-            sub={compact ? undefined : sub}
-            onClick={() => (compact ? api.show('edit:' + p.id) : open({ kind: 'project', project: p }))}
-          />
-          {withBudgets && <ProjectBudget p={p} ui={ui} />}
-          <div className="row">
-            {compact && <MiniWarning ui={ui} p={p} />}
-            {current && !compact && (
-              <button
-                className="iconbutton edit-live"
-                title={'Edit ' + p.name + ' time entry'}
-                onClick={() => open({ kind: 'session', entry: current, date: start })}
-              >
-                <Pencil />
-              </button>
-            )}
-            {current && (
-              <span className="wave" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-                <i />
-              </span>
-            )}
-            <span
-              className={
-                (compact ? 'mono' : 'clock') + (!current ? ' off muted' : '') + (!total ? ' empty' : '')
-              }
-            >
-              {duration(total, state.settings.seconds)}
-            </span>
-          </div>
-          <TimerButton p={p} ui={ui} />
-        </div>
-        {!compact && current && <BudgetWarning p={p} ui={ui} />}
-      </Fragment>
+      <TimerRow
+        key={p.id}
+        p={p}
+        meters={meters.get(p.id)}
+        withBudgets={withBudgets}
+        billingEnabled={ui.billingEnabled}
+        now={current ? now : start}
+        current={current}
+        last={last}
+        format={clockFormat.format}
+        start={start}
+        total={data.totals.get(p.id) ?? 0}
+        seconds={state.settings.seconds}
+        open={open}
+        toggle={ui.toggle}
+      />
     );
   });
   if (compact)

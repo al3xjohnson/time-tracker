@@ -7,17 +7,16 @@ import { moneyValue } from './Billing';
 import { SeriesLegend, type ProjectTrend } from './SeriesLegend';
 import { TrendPlot, type PlotPoint } from './TrendPlot';
 import { projectSeries, type GraphStyle, type Measure, type Metric, type Visibility } from '../report-graphs';
-import { dateLabel, span, style, type UI } from './shared';
+import { dateLabel, dateFormatter, clockFormat, monthLabel, span, style, type UI } from './shared';
 
 export type ReportRow = ProjectSummary & { project: Project; extra: number };
 type RankRow = Pick<ReportRow, 'project' | 'tracked' | 'billable' | 'earnings'>;
 type View = 'trend' | 'mix';
 
+const shortMonth = dateFormatter({ month: 'short' });
+const weekday = dateFormatter({ weekday: 'short' });
 export function monthName(t: number, short = false) {
-  return new Date(t).toLocaleDateString(
-    undefined,
-    short ? { month: 'short' } : { year: 'numeric', month: 'long' },
-  );
+  return (short ? shortMonth : monthLabel)(t);
 }
 
 export function rankProjects<T extends RankRow>(
@@ -106,10 +105,11 @@ export function projectMix(rows: ReportRow[], metric: Metric, currency: string) 
   const amount = (row: ReportRow) => (metric === 'earnings' ? row.earnings[currency] : row[metric]);
   const total = rows.reduce((sum, row) => sum + (amount(row) ?? 0), 0);
   const share = (row: ReportRow) => (total ? (100 * (amount(row) ?? 0)) / total : 0);
+  const decimal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
   const percent = (row: ReportRow) => {
     if (amount(row) === undefined || !total) return '—';
     const n = share(row);
-    return n > 0 && n < 0.1 ? '<0.1%' : n.toLocaleString(undefined, { maximumFractionDigits: 1 }) + '%';
+    return n > 0 && n < 0.1 ? '<0.1%' : decimal.format(n) + '%';
   };
   return { metric, currency, total, share, amount, percent };
 }
@@ -339,12 +339,11 @@ function plotDates(props: Props): PlotPoint[] {
   const now = props.ui.now;
   if ('days' in props) {
     const today = dayStart(now);
-    const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
     return props.days.map((p) => ({
       ...p,
       date: p.day,
-      label: weekday.format(p.day) + ' ' + new Date(p.day).getDate(),
-      weekday: weekday.format(p.day),
+      label: weekday(p.day) + ' ' + new Date(p.day).getDate(),
+      weekday: weekday(p.day),
       description: dateLabel(p.day, true),
       disabled: p.day > today || p.day < 0,
       current: p.day === today,
@@ -379,7 +378,9 @@ export function ReportCharts(props: Props) {
     setHighlight(undefined);
     charts.remember(period, { hidden });
   };
-  const points = plotDates(props);
+  // Pointer and keyboard previews only change local chart state. Keep the
+  // plotted data and the project directory intact until their inputs change.
+  const points = useMemo(() => plotDates(props), [props]);
   const codes =
     !billable || state.billing?.hideAmounts
       ? []
@@ -400,40 +401,48 @@ export function ReportCharts(props: Props) {
   const selected = weekly ? -1 : points.findIndex((p) => p.date === props.report.from);
   const index = preview ?? (weekly ? undefined : selected);
   const inspected = index === undefined ? undefined : points[index];
-  const range = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+  const range = useMemo(
+    () => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }),
+    [clockFormat],
+  );
   const caption = inspected
     ? !weekly && inspected.current
       ? range.formatRange(inspected.date, ui.now)
       : inspected.label
     : range.formatRange(points[0].date, Math.min(points.at(-1)!.date, ui.now));
-  const series =
-    !hidden && view === 'trend' && !compare
-      ? projectSeries(points, projects, active, currency, options.visibility)
-      : [];
+  const series = useMemo(
+    () =>
+      !hidden && view === 'trend' && !compare
+        ? projectSeries(points, projects, active, currency, options.visibility)
+        : [],
+    [points, projects, active, currency, options.visibility, hidden, view, compare],
+  );
   const partial = series.some((s) => s.visible) && series.some((s) => !s.visible);
-  // A hover or focus previews the chart caption only. The entire project
-  // directory, including budgets, stays on the selected report until activation.
-  const trend: ProjectTrend | undefined =
-    !hidden && view === 'trend'
-      ? {
-          metric: active,
-          graph,
-          points,
-          currency: code,
-          select,
-          lines: new Map(series.map((line) => [line.project.id, line])),
-          highlight: setHighlight,
-          choose: (selection) =>
-            change({
-              visibility: selection.projects
-                ? {
-                    ...options.visibility,
-                    projects: { ...options.visibility?.projects, ...selection.projects },
-                  }
-                : selection,
-            }),
-        }
-      : undefined;
+  const trend = useMemo<ProjectTrend | undefined>(
+    () =>
+      !hidden && view === 'trend'
+        ? {
+            metric: active,
+            graph,
+            points,
+            currency: code,
+            select,
+            lines: new Map(series.map((line) => [line.project.id, line])),
+            highlight: setHighlight,
+            choose: (selection) =>
+              change({
+                visibility: selection.projects
+                  ? {
+                      ...options.visibility,
+                      projects: { ...options.visibility?.projects, ...selection.projects },
+                    }
+                  : selection,
+              }),
+          }
+        : undefined,
+    [hidden, view, active, graph, points, code, select, series, change, options.visibility],
+  );
+  const directory = useMemo(() => children(trend), [children, trend]);
   // Sum the full week, including projects hidden on the chart. An absent
   // price for an individual day or month is distinct from a zero charge.
   const totalFor = (metric: Metric) => {
@@ -560,7 +569,7 @@ export function ReportCharts(props: Props) {
         </div>
         <div className="chart-directory">
           {trend && <SeriesLegend trend={trend} />}
-          {children(trend)}
+          {directory}
         </div>
       </div>
     </section>

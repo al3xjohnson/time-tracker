@@ -118,6 +118,13 @@ for (const platform of ['darwin', 'win32']) {
   });
 }
 
+test('window subscriptions transfer a second snapshot only if its revision changed', async (t) => {
+  const { act, invoke } = await desktop(t);
+  const { revision } = invoke('snapshot');
+  assert.equal(invoke('snapshot', revision), undefined);
+  act(connect);
+  assert.deepEqual(invoke('snapshot', revision), invoke('snapshot'));
+});
 test('late local bridge errors revoke access once and preserve disabled state', async (t) => {
   const { calls, act, invoke } = await desktop(t);
   act(connect);

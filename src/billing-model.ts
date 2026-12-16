@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 const id = z.number().int().positive();
 export const billingQuerySchema = z.strictObject({

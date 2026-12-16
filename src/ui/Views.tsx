@@ -1,13 +1,5 @@
 import { flushSync } from 'react-dom';
-import {
-  Fragment,
-  useLayoutEffect,
-  useRef,
-  useMemo,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from 'react';
+import { memo, useLayoutEffect, useRef, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   ArrowUpRight,
   Pin,
@@ -22,6 +14,10 @@ import {
   Plug,
   Sparkles,
 } from 'lucide-react';
+import type { LiveMeter } from '../budget';
+import type { Charge } from '../ledger';
+import type { State } from '../model';
+import { indexPolicies, dateKey } from '../billing';
 import {
   type UI,
   pages,
@@ -32,6 +28,9 @@ import {
   Picker,
   AddTime,
   TimerButton,
+  live,
+  dateFormatter,
+  useRowAction,
   Stats,
   Strip,
   Heading,
@@ -40,11 +39,13 @@ import {
   entryTime,
   duration,
   clock,
+  clockFormat,
+  preciseClock,
   dateLabel,
   Tile,
   api,
 } from './shared';
-import { addDays, ordered, dayStart, summary, weekStart } from '../model';
+import { addDays, ordered, dayStart, summary, weekStart, type Project, type Entry } from '../model';
 import { Dialog } from './Dialogs';
 import { BackupSettings, BackupDestination } from './Backups';
 import { BillingSettings } from './BillingSettings';
@@ -59,7 +60,14 @@ import {
 import { trackedWeek } from '../report-graphs';
 import { ReportCharts, useReportCharts } from './ReportCharts';
 import { TrendAmount, type ProjectTrend } from './SeriesLegend';
-import { ProjectBudget, ProjectRate, EntryCharge, DailyDetails, useReport } from './Billing';
+import {
+  ProjectBudget,
+  ProjectRate,
+  EntryCharge,
+  DailyDetails,
+  useReport,
+  useProjectMeters,
+} from './Billing';
 
 function Empty({ children }: { children: ReactNode }) {
   return (
@@ -95,12 +103,106 @@ function Segment({
     </div>
   );
 }
+const ProjectRow = memo(function ProjectRow({
+  p,
+  open,
+  toggle,
+  act,
+  setArchived,
+  time,
+  active,
+  policies,
+  hidden,
+  billingEnabled,
+  meters,
+  loading,
+  failed,
+  now,
+  columns,
+}: Pick<UI, 'open' | 'toggle' | 'act' | 'billingEnabled'> & {
+  p: Project;
+  setArchived: (value: boolean) => void;
+  time: string;
+  active: boolean;
+  policies: ReturnType<typeof indexPolicies>;
+  hidden?: boolean;
+  meters?: LiveMeter[];
+  loading: boolean;
+  failed?: boolean;
+  now: number;
+  columns: string;
+}) {
+  const { archived } = p;
+  const policy = policies.at(p.id, dateKey(now));
+  const edit = () => open({ kind: 'project', project: p });
+  return (
+    <div className={'project entry ' + columns} style={style(p.color)}>
+      <div className="project-identity">
+        <Name p={p} onClick={edit} />
+        <small>{archived ? 'Archived' : time + ' today'}</small>
+      </div>
+      {billingEnabled && <ProjectRate p={p} policy={policy} hidden={hidden} open={open} />}
+      <ProjectBudget
+        p={p}
+        open={open}
+        now={now}
+        meters={meters}
+        billingEnabled={billingEnabled}
+        manage={{ configured: policy.budget, loading, failed }}
+      />
+      <div className="row project-actions">
+        {!archived && (
+          <button
+            className="iconbutton"
+            title={(p.pinned ? 'Unpin ' : 'Pin ') + p.name}
+            onClick={() =>
+              act({
+                kind: 'update',
+                id: p.id,
+                name: p.name,
+                color: p.color,
+                icon: p.icon,
+                pinned: !p.pinned,
+              })
+            }
+          >
+            {p.pinned ? <PinOff /> : <Pin />}
+          </button>
+        )}
+        <button className="iconbutton" onClick={edit} title={'Edit ' + p.name}>
+          <Pencil />
+        </button>
+        {archived ? (
+          <button
+            className="outline project-restore"
+            onClick={async () => {
+              if (await act({ kind: 'archive', id: p.id, archived: false })) setArchived(false);
+            }}
+          >
+            Restore
+          </button>
+        ) : (
+          <TimerButton active={active} toggle={toggle} p={p} />
+        )}
+      </div>
+    </div>
+  );
+});
 export function Projects({ ui }: { ui: UI }) {
-  const { state, now, open, act, billingEnabled } = ui;
+  const { state, now, open, billingEnabled } = ui;
+  const act = useRowAction(ui.act);
+  const [archived, setArchived] = useState(
+    () => !!state.projects.length && state.projects.every((p) => p.archived),
+  );
+  const projects = useMemo(
+    () => (archived ? state.projects.filter((p) => p.archived) : ordered(state.projects)),
+    [archived, state.projects],
+  );
   const columns = 'project-columns' + (billingEnabled ? '' : ' tracking-only');
-  const [archived, setArchived] = useState(() => !!state.projects.length && !ordered(state.projects).length);
-  const projects = archived ? state.projects.filter((p) => p.archived) : ordered(state.projects);
-  const data = summary(state.entries, dayStart(now), now, now);
+  const meters = useProjectMeters(ui.budgets);
+  const today = dayStart(now);
+  const policies = useMemo(() => indexPolicies(state.billing), [state.billing]);
+  const data = summary(state.entries, today, now, now);
   return (
     <>
       <Heading title={pages.projects[0]}>
@@ -117,54 +219,26 @@ export function Projects({ ui }: { ui: UI }) {
         {billingEnabled && <span className="billing-heading">Billing</span>}
         <span>Hour budget</span>
       </div>
-      {projects.map((p) => {
-        const edit = () => open({ kind: 'project', project: p });
-        return (
-          <div className={'project entry ' + columns} key={p.id} style={style(p.color)}>
-            <div className="project-identity">
-              <Name p={p} onClick={edit} />
-              <small>{archived ? 'Archived' : span(data.totals.get(p.id) ?? 0) + ' today'}</small>
-            </div>
-            {billingEnabled && <ProjectRate p={p} ui={ui} />}
-            <ProjectBudget p={p} ui={ui} />
-            <div className="row project-actions">
-              {!archived && (
-                <button
-                  className="iconbutton"
-                  title={(p.pinned ? 'Unpin ' : 'Pin ') + p.name}
-                  onClick={() =>
-                    act({
-                      kind: 'update',
-                      id: p.id,
-                      name: p.name,
-                      color: p.color,
-                      icon: p.icon,
-                      pinned: !p.pinned,
-                    })
-                  }
-                >
-                  {p.pinned ? <PinOff /> : <Pin />}
-                </button>
-              )}
-              <button className="iconbutton" onClick={edit} title={'Edit ' + p.name}>
-                <Pencil />
-              </button>
-              {archived ? (
-                <button
-                  className="outline project-restore"
-                  onClick={async () => {
-                    if (await act({ kind: 'archive', id: p.id, archived: false })) setArchived(false);
-                  }}
-                >
-                  Restore
-                </button>
-              ) : (
-                <TimerButton ui={ui} p={p} />
-              )}
-            </div>
-          </div>
-        );
-      })}
+      {projects.map((p) => (
+        <ProjectRow
+          key={p.id}
+          p={p}
+          open={open}
+          toggle={ui.toggle}
+          act={act}
+          setArchived={setArchived}
+          time={span(data.totals.get(p.id) ?? 0)}
+          columns={columns}
+          policies={policies}
+          hidden={state.billing?.hideAmounts}
+          billingEnabled={billingEnabled}
+          meters={meters.get(p.id)}
+          now={live(state, p) ? now : today}
+          loading={!ui.budgets}
+          failed={ui.budgets?.failed}
+          active={!!live(state, p)}
+        />
+      ))}
       {!projects.length && <Empty>{archived ? 'No archived projects' : 'No active projects'}</Empty>}
     </>
   );
@@ -229,10 +303,96 @@ function EntriesHeader({ ui }: { ui: UI }) {
     </>
   );
 }
+// Entry objects are replaced on edit. Reuse their localized labels across
+// List and Timeline until the system clock format changes.
+const times = new WeakMap<Entry, { format: (ms: number) => string; start: string; end: string }>();
+function entryTimes(e: Entry, format: (ms: number) => string) {
+  let labels = times.get(e);
+  if (labels?.format !== format) {
+    labels = { format, start: format(e.start), end: e.end === null ? 'Now' : format(e.end) };
+    times.set(e, labels);
+  }
+  return labels;
+}
+const EntryRow = memo(function EntryRow({
+  e,
+  p,
+  date,
+  until,
+  end,
+  seconds,
+  open,
+  format,
+  billing,
+  row,
+  daily,
+  loading,
+  expanded,
+  setExpanded,
+}: Pick<UI, 'open'> & {
+  e: Entry;
+  p: Project;
+  date: number;
+  until: number;
+  end: number;
+  seconds: boolean;
+  format: (ms: number) => string;
+  billing: boolean;
+  row?: Charge;
+  daily?: Charge;
+  loading: boolean;
+  expanded?: State;
+  setExpanded: (id?: string) => void;
+}) {
+  const detailId = 'rounding-' + date + '-' + e.id;
+  const length = Math.min(until, end) - Math.max(e.start, date);
+  const edit = () => open({ kind: 'session', date, entry: e });
+  const labels = entryTimes(e, format);
+  return (
+    <div className={'project entry' + (billing ? ' ledger-row' : '')} style={style(p.color)}>
+      <Name p={p} sub={e.note || (billing ? undefined : 'Time entry')} onClick={edit} />
+      <span className="range">
+        {e.start < date ? 'Earlier' : labels.start} – {end >= until ? 'Next day' : labels.end}
+      </span>
+      <span className={'mono ' + (e.end === null ? 'on' : 'entry-time')} title={duration(length)}>
+        {e.end === null ? duration(length, seconds) : entryTime(length, seconds)}
+      </span>
+      {billing && (
+        <EntryCharge
+          row={row}
+          daily={
+            daily && {
+              charge: daily,
+              // Only the last contributing interval carries the shared amount.
+              primary: daily.end === Math.min(end, until),
+              name: p.name,
+              detailId,
+              open: !!expanded,
+              toggle: () => setExpanded(expanded ? undefined : detailId),
+            }
+          }
+          running={e.end === null}
+          loading={loading}
+        />
+      )}
+      <button className="iconbutton" onClick={edit} title={'Edit ' + p.name + ' time entry'}>
+        <Pencil />
+      </button>
+      {daily && expanded && <DailyDetails charge={daily} project={p} state={expanded} id={detailId} />}
+    </div>
+  );
+});
+function useDayEntries(entries: Entry[], date: number, until: number, now: number) {
+  const started = now > date;
+  return useMemo(
+    () => entries.filter((e) => e.start < until && (e.end === null ? started : e.end > date)),
+    [entries, date, until, started],
+  );
+}
 export function History({ ui }: { ui: UI }) {
   const { date, state, now } = ui,
     until = addDays(date, 1);
-  const es = state.entries.filter((e) => e.start < until && (e.end ?? now) > date);
+  const es = useDayEntries(state.entries, date, until, now);
   const total = summary(es, date, until, now);
   const billing = ui.billingEnabled;
   const ledgerClass = billing ? ' ledger-row' : '';
@@ -278,47 +438,26 @@ export function History({ ui }: { ui: UI }) {
         const p = byId.get(e.projectId)!;
         const row = report?.entries[e.id];
         const daily = !row && e.end !== null && e.end > e.start ? dailyCharges.get(e.projectId) : undefined;
-        const detailId = 'rounding-' + date + '-' + e.id;
         const length = Math.min(until, e.end ?? now) - Math.max(e.start, date);
         const short = e.end !== null && length < 60_000;
-        const edit = () => ui.open({ kind: 'session', date, entry: e });
         return (
-          <div key={e.id} className={'project entry' + ledgerClass} style={style(p.color)}>
-            <Name p={p} sub={e.note || (billing ? undefined : 'Time entry')} onClick={edit} />
-            <span className="range">
-              {e.start < date ? 'Earlier' : clock(e.start, short)} –{' '}
-              {(e.end ?? now) >= until ? 'Next day' : e.end === null ? 'Now' : clock(e.end, short)}
-            </span>
-            <span className={'mono ' + (e.end === null ? 'on' : 'entry-time')} title={duration(length)}>
-              {e.end === null
-                ? duration(length, state.settings.seconds)
-                : entryTime(length, state.settings.seconds)}
-            </span>
-            {billing && (
-              <EntryCharge
-                row={row}
-                daily={
-                  daily && {
-                    charge: daily,
-                    // Only the last contributing interval carries the shared amount.
-                    primary: daily.end === Math.min(e.end ?? now, until),
-                    name: p.name,
-                    detailId,
-                    open: expanded === detailId,
-                    toggle: () => setExpanded(expanded === detailId ? undefined : detailId),
-                  }
-                }
-                running={e.end === null}
-                loading={!report}
-              />
-            )}
-            <button className="iconbutton" onClick={edit} title={'Edit ' + p.name + ' time entry'}>
-              <Pencil />
-            </button>
-            {daily && expanded === detailId && (
-              <DailyDetails charge={daily} project={p} state={state} id={detailId} />
-            )}
-          </div>
+          <EntryRow
+            key={e.id}
+            e={e}
+            p={p}
+            date={date}
+            until={until}
+            end={e.end ?? now}
+            seconds={state.settings.seconds}
+            open={ui.open}
+            format={short ? preciseClock.format : clockFormat.format}
+            billing={billing}
+            row={row}
+            daily={daily}
+            loading={!report}
+            expanded={expanded === 'rounding-' + date + '-' + e.id ? state : undefined}
+            setExpanded={setExpanded}
+          />
         );
       })}
       {failed && (
@@ -339,19 +478,111 @@ export function History({ ui }: { ui: UI }) {
     </>
   );
 }
+type TimelineScale = {
+  date: number;
+  until: number;
+  today: boolean;
+  axisWidth: number;
+  position: (time: number) => number;
+  format: (time: number) => string;
+};
+const TimelineRow = memo(function TimelineRow({
+  p,
+  entries = [],
+  runningAt,
+  time,
+  scale,
+  open,
+  toggle,
+  selectEntries,
+}: Pick<UI, 'open' | 'toggle'> & {
+  p: Project;
+  entries?: Entry[];
+  runningAt?: number;
+  time: string;
+  scale: TimelineScale;
+  selectEntries: (ids: Set<number>) => void;
+}) {
+  const { date, until, today, axisWidth, position, format } = scale;
+  // Only running projects receive a new timestamp on every tick.
+  const end = (entry: Entry) => entry.end ?? runningAt!;
+  // Group hit targets only when they would collide. Entries and their
+  // timestamps stay separate and can still be opened individually.
+  const groups: { left: number; right: number; items: Entry[] }[] = [];
+  const min = Math.min(1, 26 / Math.max(1, axisWidth));
+  for (const entry of entries) {
+    const left = Math.min(position(entry.start), 1 - min);
+    const right = Math.max(position(end(entry)), left + min);
+    const previous = groups.at(-1);
+    if (previous && left + 1e-9 < previous.right) {
+      previous.items.push(entry);
+      previous.right = Math.max(previous.right, right);
+    } else groups.push({ left, right, items: [entry] });
+  }
+  return (
+    <div className="timeline-row">
+      <div className="project linetitle" style={style(p.color)}>
+        <Name p={p} simple onClick={() => open({ kind: 'project', project: p })} sub={time} />
+      </div>
+      <div className="project lane" style={style(p.color)}>
+        {groups.map(({ left, right, items }) => {
+          const e = items[0];
+          const multiple = items.length > 1;
+          const elapsed = span(Math.min(until, end(e)) - Math.max(date, e.start));
+          const labels = multiple ? null : entryTimes(e, format);
+          const title =
+            p.name + ' · ' + (labels ? labels.start + ' – ' + labels.end : items.length + ' time entries');
+          return (
+            <button
+              key={e.id}
+              title={title}
+              aria-label={multiple ? title : title + ' · ' + elapsed}
+              className={
+                'block ' + (items.some((e) => e.end === null) ? 'current ' : '') + (multiple ? 'grouped' : '')
+              }
+              style={{ left: left * 100 + '%', width: (right - left) * 100 + '%' }}
+              onClick={() =>
+                multiple
+                  ? selectEntries(new Set(items.map((e) => e.id)))
+                  : open({ kind: 'session', date, entry: e })
+              }
+            >
+              {multiple ? <b>{items.length}</b> : <span>{elapsed}</span>}
+            </button>
+          );
+        })}
+      </div>
+      <div className="linebutton">
+        {!p.archived &&
+          (today ? (
+            <TimerButton active={runningAt !== undefined} toggle={toggle} p={p} />
+          ) : (
+            <button
+              className="iconbutton"
+              title={'Add time for ' + p.name}
+              onClick={() => open({ kind: 'add', date, projectId: p.id })}
+            >
+              <Plus />
+            </button>
+          ))}
+      </div>
+    </div>
+  );
+});
+const hourLabel = dateFormatter({ hour: 'numeric' });
 export function Day({ ui }: { ui: UI }) {
   const { date, now, state } = ui,
     today = date === dayStart(now),
     until = addDays(date, 1),
     hour = 3600000;
-  const es = state.entries.filter((e) => e.start < until && (e.end ?? now) > date);
+  const es = useDayEntries(state.entries, date, until, now);
   const data = summary(es, date, until, now);
   const { report } = useReport(ui, 'day', ui.billingEnabled);
   const projects = [
     ...ordered(state.projects),
     ...state.projects.filter((p) => p.archived && data.totals.has(p.id)),
   ];
-  const [selection, selectEntries] = useState<number[]>([]);
+  const [selection, selectEntries] = useState<Set<number>>();
   const axis = useRef<HTMLDivElement>(null);
   const [axisWidth, setAxisWidth] = useState(0);
   useLayoutEffect(() => {
@@ -365,35 +596,41 @@ export function Day({ ui }: { ui: UI }) {
     observer.observe(el);
     return () => observer.disconnect();
   }, [ui.historyStatus]);
-  if (ui.historyStatus === 'loading' || ui.historyStatus === 'error') return <EntriesHeader ui={ui} />;
   const ref = today ? now : date + 12 * hour;
   const first = es.reduce((t, e) => Math.min(t, e.start), ref - 3 * hour),
     last = es.reduce((t, e) => Math.max(t, e.end ?? now), ref + hour);
   const from = Math.max(date, date + Math.floor((first - date) / hour) * hour);
   const to = Math.min(until, Math.max(from + 6 * hour, date + Math.ceil((last - date) / hour) * hour));
-  const position = (t: number) => Math.max(0, Math.min(1, (t - from) / (to - from)));
+  const format = clockFormat.format;
+  const scale = useMemo(
+    () => ({
+      date,
+      until,
+      today,
+      axisWidth,
+      format,
+      position: (t: number) => Math.max(0, Math.min(1, (t - from) / (to - from))),
+    }),
+    [date, until, today, axisWidth, format, from, to],
+  );
+  const { position } = scale;
+  const lanes = useMemo(() => {
+    const byProject = new Map<number, Entry[]>();
+    for (const entry of es.toReversed()) {
+      const entries = byProject.get(entry.projectId) ?? [];
+      entries.push(entry);
+      byProject.set(entry.projectId, entries);
+    }
+    return byProject;
+  }, [es]);
+  if (ui.historyStatus === 'loading' || ui.historyStatus === 'error') return <EntriesHeader ui={ui} />;
   const count = Math.max(1, Math.min(8, Math.floor(axisWidth / 64)));
   const step = Math.ceil((to - from) / hour / count) * hour;
-  // Group hit targets only when they would collide. Entries and their
-  // timestamps stay separate and can still be opened individually.
-  const lanes = new Map<number, { left: number; right: number; items: typeof es }[]>();
-  const min = Math.min(1, 26 / Math.max(1, axisWidth));
-  for (const entry of [...es].reverse()) {
-    const left = Math.min(position(entry.start), 1 - min);
-    const right = Math.max(position(entry.end ?? now), left + min);
-    const groups = lanes.get(entry.projectId) ?? [];
-    const previous = groups.at(-1);
-    if (previous && left + 1e-9 < previous.right) {
-      previous.items.push(entry);
-      previous.right = Math.max(previous.right, right);
-    } else groups.push({ left, right, items: [entry] });
-    lanes.set(entry.projectId, groups);
-  }
-  const choices = selection.length ? es.filter((e) => selection.includes(e.id)) : [];
+  const choices = selection ? es.filter((e) => selection.has(e.id)) : [];
   const ticks = [];
   for (let t = from; t < to; t += step) {
     if (today && Math.abs(position(t) - position(now)) * axisWidth < 62) continue;
-    const tick = new Date(t).toLocaleTimeString(undefined, { hour: 'numeric' });
+    const tick = hourLabel(t);
     ticks.push(
       <span key={t} style={{ left: position(t) * 100 + '%' }}>
         {tick}
@@ -404,13 +641,13 @@ export function Day({ ui }: { ui: UI }) {
     <>
       <EntriesHeader ui={ui} />
       {choices.length > 0 && (
-        <Dialog title="Choose a time entry" close={() => selectEntries([])}>
+        <Dialog title="Choose a time entry" close={() => selectEntries(undefined)}>
           {choices.map((e) => (
             <button
               className="outline entry-choice"
               key={e.id}
               onClick={() => {
-                selectEntries([]);
+                selectEntries(undefined);
                 ui.open({ kind: 'session', date, entry: e });
               }}
             >
@@ -424,76 +661,29 @@ export function Day({ ui }: { ui: UI }) {
         </Dialog>
       )}
       <div className="day">
-        <div
-          className="gantt"
-          style={{ '--unit': (100 * step) / (to - from) + '%', '--at': position(now) } as CSSProperties}
-        >
+        <div className="gantt" style={{ '--unit': (100 * step) / (to - from) + '%' } as CSSProperties}>
           <div className="nowhead">Projects</div>
           <div className="axis" ref={axis}>
             {ticks}
           </div>
           <div />
-          {projects.map((p) => (
-            <Fragment key={p.id}>
-              <div className="project linetitle" style={style(p.color)}>
-                <Name
-                  p={p}
-                  simple
-                  onClick={() => ui.open({ kind: 'project', project: p })}
-                  sub={span(data.totals.get(p.id) ?? 0)}
-                />
-              </div>
-              <div className="project lane" style={style(p.color)}>
-                {lanes.get(p.id)?.map(({ left, right, items }) => {
-                  const e = items[0];
-                  const multiple = items.length > 1;
-                  const elapsed = span(Math.min(until, e.end ?? now) - Math.max(date, e.start));
-                  const title =
-                    p.name +
-                    ' · ' +
-                    (multiple
-                      ? items.length + ' time entries'
-                      : clock(e.start) + ' – ' + (e.end === null ? 'Now' : clock(e.end)));
-                  return (
-                    <button
-                      key={e.id}
-                      title={title}
-                      aria-label={multiple ? title : title + ' · ' + elapsed}
-                      className={
-                        'block ' +
-                        (items.some((e) => e.end === null) ? 'current ' : '') +
-                        (multiple ? 'grouped' : '')
-                      }
-                      style={{ left: left * 100 + '%', width: (right - left) * 100 + '%' }}
-                      onClick={() =>
-                        multiple
-                          ? selectEntries(items.map((e) => e.id))
-                          : ui.open({ kind: 'session', date, entry: e })
-                      }
-                    >
-                      {multiple ? <b>{items.length}</b> : <span>{elapsed}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="linebutton">
-                {!p.archived &&
-                  (today ? (
-                    <TimerButton ui={ui} p={p} />
-                  ) : (
-                    <button
-                      className="iconbutton"
-                      title={'Add time for ' + p.name}
-                      onClick={() => ui.open({ kind: 'add', date, projectId: p.id })}
-                    >
-                      <Plus />
-                    </button>
-                  ))}
-              </div>
-            </Fragment>
-          ))}
+          {/* Measure the axis in the layout effect before building the rows. */}
+          {axisWidth > 0 &&
+            projects.map((p) => (
+              <TimelineRow
+                key={p.id}
+                p={p}
+                entries={lanes.get(p.id)}
+                runningAt={live(state, p) ? now : undefined}
+                time={span(data.totals.get(p.id) ?? 0)}
+                scale={scale}
+                open={ui.open}
+                toggle={ui.toggle}
+                selectEntries={selectEntries}
+              />
+            ))}
           {!!projects.length && today && (
-            <div className="needle">
+            <div className="needle" style={{ '--at': position(now) } as CSSProperties}>
               <span>{clock(now)}</span>
             </div>
           )}
@@ -513,17 +703,16 @@ export function Day({ ui }: { ui: UI }) {
     </>
   );
 }
-export function Reports({ ui }: { ui: UI }) {
-  const dayTab = useRef<HTMLButtonElement>(null);
-  const charts = useReportCharts();
-  function openDay(day: number) {
-    ui.setDate(day);
-    ui.setPeriod('day');
-    dayTab.current?.focus();
-  }
+function TimeReport({
+  ui,
+  charts,
+  openDay,
+}: {
+  ui: UI;
+  charts: ReturnType<typeof useReportCharts>;
+  openDay: (day: number) => void;
+}) {
   const week = ui.period === 'week';
-  const monthly = ui.period === 'month';
-  const hasBudgets = ui.state.billing?.policies.some((p) => p.terms.budget?.basis === 'tracked');
   const { now, state, date } = ui,
     from = week ? weekStart(date, state.settings.sundayStart) : date,
     until = addDays(from, week ? 7 : 1);
@@ -531,24 +720,7 @@ export function Reports({ ui }: { ui: UI }) {
   const projects = state.projects
     .filter((p) => d.totals.has(p.id))
     .sort((a, b) => d.totals.get(b.id)! - d.totals.get(a.id)!);
-  const periods = (
-    <div className="seg" role="group" aria-label="Report period">
-      {(['day', 'week', 'month'] as const).map((v) => (
-        <button
-          key={v}
-          ref={v === 'day' ? dayTab : undefined}
-          className={ui.period === v ? 'picked' : ''}
-          aria-pressed={ui.period === v}
-          onClick={() => ui.setPeriod(v)}
-        >
-          {v[0].toUpperCase() + v.slice(1)}
-        </button>
-      ))}
-    </div>
-  );
-  const picker = monthly ? <MonthPicker ui={ui} /> : <Picker ui={ui} weekly={week} />;
-  const detailed = monthly || ui.billingEnabled || hasBudgets;
-  const days = week && !detailed ? trackedWeek(state.entries, from, now) : [];
+  const days = week ? trackedWeek(state.entries, from, now) : [];
   const list = (trend?: ProjectTrend) => (
     <>
       <div className={trend ? 'trend-columns groupname' : 'groupname'}>
@@ -557,7 +729,8 @@ export function Reports({ ui }: { ui: UI }) {
       </div>
       {projects.map((p) => (
         <ReportProject
-          key={ui.period + ':' + from + ':' + p.id}
+          key={p.id}
+          periodStart={from}
           project={p}
           trend={trend}
           className="time-project"
@@ -603,34 +776,65 @@ export function Reports({ ui }: { ui: UI }) {
       {!projects.length && <Empty>No time tracked in this period</Empty>}
     </>
   );
+
+  return (
+    <>
+      <Stats data={d} report />
+      {week ? (
+        <ReportCharts ui={ui} days={days} charts={charts} select={openDay}>
+          {list}
+        </ReportCharts>
+      ) : (
+        <>
+          <Strip data={d} ui={ui} />
+          {list()}
+        </>
+      )}
+    </>
+  );
+}
+export function Reports({ ui }: { ui: UI }) {
+  const dayTab = useRef<HTMLButtonElement>(null);
+  const charts = useReportCharts();
+  function openDay(day: number) {
+    ui.setDate(day);
+    ui.setPeriod('day');
+    dayTab.current?.focus();
+  }
+  const week = ui.period === 'week';
+  const monthly = ui.period === 'month';
+  const hasBudgets = ui.state.billing?.policies.some((p) => p.terms.budget?.basis === 'tracked');
+  const periods = (
+    <div className="seg" role="group" aria-label="Report period">
+      {(['day', 'week', 'month'] as const).map((v) => (
+        <button
+          key={v}
+          ref={v === 'day' ? dayTab : undefined}
+          className={ui.period === v ? 'picked' : ''}
+          aria-pressed={ui.period === v}
+          onClick={() => ui.setPeriod(v)}
+        >
+          {v[0].toUpperCase() + v.slice(1)}
+        </button>
+      ))}
+    </div>
+  );
+  const picker = monthly ? <MonthPicker ui={ui} /> : <Picker ui={ui} weekly={week} />;
+  const detailed = monthly || ui.billingEnabled || hasBudgets;
   return (
     <>
       <div className="report-toolbar">
         <h1 tabIndex={-1}>{pages.reports[0]}</h1>
         {picker}
         {periods}
-        <ReportExport key={ui.period + ':' + date + ':' + ui.billingEnabled} ui={ui} />
+        <ReportExport key={ui.period + ':' + ui.date + ':' + ui.billingEnabled} ui={ui} />
       </div>
       <HistoryStatus ui={ui} />
       {detailed ? (
         <BillingReportView ui={ui} openDay={openDay} charts={charts} />
       ) : (
         ui.historyStatus !== 'loading' &&
-        ui.historyStatus !== 'error' && (
-          <>
-            <Stats data={d} report />
-            {week ? (
-              <ReportCharts ui={ui} days={days} charts={charts} select={openDay}>
-                {list}
-              </ReportCharts>
-            ) : (
-              <>
-                <Strip data={d} ui={ui} />
-                {list()}
-              </>
-            )}
-          </>
-        )
+        ui.historyStatus !== 'error' && <TimeReport ui={ui} charts={charts} openDay={openDay} />
       )}
     </>
   );

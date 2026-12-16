@@ -5,6 +5,7 @@ import { cp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { require as tsRequire } from 'tsx/cjs/api';
 import { highlightDefines } from '../scripts/highlights.mjs';
 import {
   launchElectron,
@@ -25,7 +26,8 @@ try {
   // Expose unmount only in this test build to verify subscription cleanup.
   const view = join(home, 'view');
   await cp('build', view, { recursive: true });
-  await build({
+  const { metafile } = await build({
+    metafile: true,
     stdin: {
       contents: "import { root } from './src/ui/App'; window.dispose = () => root.unmount();",
       resolveDir: process.cwd(),
@@ -37,6 +39,15 @@ try {
     outfile: join(view, 'ui.js'),
     define: { 'process.env.NODE_ENV': '"production"', ...highlightDefines() },
   });
+  // Billing forms validate drafts locally. The IPC schemas and Zod's
+  // complete translation catalog do not belong in either window.
+  assert.ok(!Object.keys(metafile.inputs).includes('src/validation.ts'));
+  const inputs = Object.values(metafile.outputs).flatMap((file) => Object.entries(file.inputs));
+  const locales = inputs.filter(([path, part]) => path.includes('zod/v4/locales/') && part.bytesInOutput);
+  assert.ok(
+    locales.every(([path]) => path.endsWith('/en.js')),
+    'Unused validation locales in renderer',
+  );
   app = await launchElectron({ args: [resolve('tests/visual-app.cjs')], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(5000);
@@ -54,6 +65,7 @@ try {
       web,
       updates: [],
       history: [],
+      reports: [],
       bounds: [],
       backups: [],
       actions: [],
@@ -69,6 +81,7 @@ try {
     for (const channel of ['act', 'snapshot', 'backup', 'setup', 'updates']) ipcMain.removeHandler(channel);
     ipcMain.handle('snapshot', () => f.state);
     ipcMain.handle('updates', (_, op) => defer(f.updates, op));
+    ipcMain.handle('billing-report', (_, query, revision) => defer(f.reports, { query, revision }));
     ipcMain.handle('history', (_, day, revision) => defer(f.history, { day, revision }));
     ipcMain.handle('edit-bounds', (_, ...args) => defer(f.bounds, args));
     ipcMain.handle('act', (_, revision, action) => defer(f.actions, { revision, action }));
@@ -327,6 +340,30 @@ try {
   assert.equal(await month.inputValue(), '2026-07');
   await page.keyboard.press('Escape');
   await go('Time entries');
+  // Travel without replacing the entry or advancing the clock. Both the
+  // list and its timeline must pick up the new clock format on focus.
+  const session = await page.context().newCDPSession(page);
+  const startUTC = Date.UTC(2026, 6, 15, 15);
+  await page.clock.setFixedTime(startUTC + 3600000);
+  await update({ since: undefined, entries: [{ ...entries[2], start: startUTC, end: startUTC + 1800000 }] });
+  try {
+    for (const timezoneId of ['UTC', 'America/Chicago', 'UTC']) {
+      await session.send('Emulation.setTimezoneOverride', { timezoneId });
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await nextFrame();
+      const range = timezoneId === 'UTC' ? '3:00 PM – 3:30 PM' : '10:00 AM – 10:30 AM';
+      assert.equal(await page.locator('.entry .range').innerText(), range);
+      await go('Timeline');
+      assert.equal(await page.locator('.block').getAttribute('title'), 'Planning · ' + range);
+      await go('List');
+    }
+  } finally {
+    await session.send('Emulation.setTimezoneOverride', { timezoneId: '' });
+    await session.detach();
+    await page.clock.setFixedTime(now);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await update({ entries, since });
+  }
   const date = page.getByLabel('Choose day');
   await date.fill('');
   assert.equal(await date.inputValue(), '2026-07-15');
@@ -355,6 +392,15 @@ try {
   const rows = page.locator('.project.entry');
   assert.equal(await rows.count(), 2);
   assert.match(await rows.first().innerText(), /Two/);
+  // Going back to an unchanged week reuses its committed rows.
+  await date.fill('2026-05-25');
+  await see('Loading entries…');
+  await reply('history', []);
+  await see('No entries this day');
+  await date.fill('2026-05-18');
+  await see('One');
+  await nextFrame();
+  assert.deepEqual(await pending('history'), []);
   // A refresh can finish after the user starts typing in an old week.
   // Keep the draft through loading, failure and a retry of the same entry.
   await page.getByText('One', { exact: true }).click();
@@ -636,6 +682,107 @@ try {
     await gone(dialog);
   }
   console.log('Assistant undo and entry request confirmations passed');
+
+  // Check Chromium's accessibility tree before scrolling or focusing a row.
+  // Keyboard focus alone can reveal content that a screen reader cannot find.
+  const many = Array.from({ length: 80 }, (_, i) => ({
+    ...projects[0],
+    id: i + 1,
+    name: 'Sample ' + (i + 1),
+  }));
+  await go('Timers');
+  await update({
+    projects: many,
+    entries: many.map(({ id }) => ({ id, projectId: id, start: now - 60000, end: now, note: 'Note ' + id })),
+  });
+  const accessibility = await page.context().newCDPSession(page);
+  try {
+    await accessibility.send('Accessibility.enable');
+    for (const screen of ['Timers', 'Time entries', 'Timeline', 'Projects', 'Reports']) {
+      if (screen !== 'Timers') await go(screen);
+      await nextFrame();
+      const { nodes } = await accessibility.send('Accessibility.getFullAXTree');
+      const role = screen === 'Reports' ? 'StaticText' : 'button';
+      const names = new Set(
+        nodes.filter((n) => !n.ignored && n.role.value === role).map((n) => n.name?.value),
+      );
+      const check = (label) =>
+        assert.ok(names.has(label), screen + ' is missing ' + label + ' from the accessibility tree');
+      for (const { id, name } of many) {
+        if (screen === 'Reports') check(name);
+        else if (screen === 'Time entries') {
+          check(name + ' Note ' + id);
+          check('Edit ' + name + ' time entry');
+        } else {
+          check('Start ' + name);
+          if (screen === 'Projects') {
+            check(name);
+            check('Unpin ' + name);
+            check('Edit ' + name);
+          }
+        }
+      }
+    }
+  } finally {
+    await accessibility.detach();
+  }
+  console.log('Offscreen controls and labels passed');
+
+  // Keep the same project visible in both weeks. Its disclosure must
+  // close even though its button and summary can be reused.
+  const prior = now - 7 * 86400000;
+  await update({
+    since: undefined,
+    entries: [state.entries[0], { ...state.entries[0], id: 81, start: prior - 120000, end: prior }],
+  });
+  await go('Week');
+  const weeklyProject = page.locator('.time-project > summary');
+  await weeklyProject.press('Enter');
+  await page.locator('.time-project[open] .report-day').waitFor();
+  await page.getByTitle('Previous week').click();
+  await gone(page.locator('.time-project[open]'));
+  assert.match(await weeklyProject.innerText(), /2m|2 min/);
+  await page.getByTitle('Next week').click();
+  assert.equal(await page.locator('.time-project[open]').count(), 0);
+
+  const { report } = tsRequire('../src/billing-report.ts', import.meta.url);
+  const calculated = page.locator('.reporthead');
+  async function completeReport(time = now) {
+    await see('Calculating report…');
+    await nextFrame();
+    const requests = await pending('reports');
+    assert.equal(requests.length, 1);
+    const [{ query, revision }] = requests;
+    assert.equal(revision, state.revision);
+    assert.equal(query.period, 'month');
+    await reply('reports', report(state, query, time));
+    await calculated.waitFor();
+  }
+  await go('Month');
+  await see('Calculating report…');
+  await nextFrame();
+  await reply('reports', Error('Unavailable'));
+  await go('Try again');
+  await completeReport();
+  await go('Day');
+  await go('Month');
+  await calculated.waitFor();
+  assert.deepEqual(await pending('reports'), []);
+  // Neither a new committed revision nor an active timer can use that copy.
+  await update({ entries: [{ ...state.entries[0], end: null }] });
+  await completeReport();
+  await go('Day');
+  await go('Month');
+  await completeReport();
+  await update({ entries: [] });
+  await completeReport();
+  await go('Day');
+  const tomorrow = now + 86400000;
+  await page.clock.setFixedTime(tomorrow);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await go('Month');
+  await completeReport(tomorrow);
+  console.log('Report retries, reuse, timer changes and date rollover passed');
 
   await page.evaluate(() => window.dispose());
   await gone(page.locator('.td'));

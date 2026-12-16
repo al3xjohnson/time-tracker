@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from 'csv-parse/sync';
-import { schema, dayStart, addDays, type Data, type Entry, type State, type Project } from '../src/model';
+import { schema } from '../src/validation';
+import { dayStart, addDays, type Data, type Entry, type State, type Project } from '../src/model';
 import { initialTerms, emptyBilling, exact, type BillingTerms, type Budget } from '../src/billing-model';
 import {
   hasBillableProject,
@@ -600,6 +601,45 @@ test('calendar periods reset on local boundaries, including midnight DST changes
     assert.equal(totals.billable, until - from);
     assert.equal(dayStart(until), until);
   }
+});
+
+test('periods shared by local day keep project-specific custom dates and dated rules separate', () => {
+  const data = fixture([]);
+  const projects = [1, 2, 3, 4];
+  data.projects = projects.map(project);
+  data.entries = projects.flatMap((id) => [entry(earlier, 20, id, id), entry(day, 5, id + 4, id)]);
+  data.billing!.policies = projects.map((id) =>
+    policy(
+      {
+        ...terms,
+        rounding: exact,
+        budget:
+          id > 2
+            ? allowance
+            : {
+                ...allowance,
+                period: 'custom',
+                start: dateKey(id === 1 ? earlier : day),
+                end: dateKey(day),
+              },
+      },
+      id,
+    ),
+  );
+  data.billing!.policies.push(policy({ ...terms, rounding: rule }, 4, dateKey(day)));
+  const charges = ledger(data, earlier, addDays(day, 1), now);
+  assert.deepEqual(
+    projects.map((id) => charges.meter(id, now)!.used / minute),
+    [25, 5, 25, 50],
+  );
+  assert.equal(charges.meter(2, earlier), undefined);
+  assert.equal(charges.meter(1, addDays(day, 1)), undefined);
+  assert.deepEqual(
+    loadMeters(meterStore(data), now).map((m) => m.used / minute),
+    [25, 5, 25, 50],
+  );
+  data.billing!.policies.pop();
+  assert.equal(ledger(data, earlier, addDays(day, 1), now).meter(4, now)!.used, 25 * minute);
 });
 
 test('local history outside the live state contributes to current usage and reports', () => {

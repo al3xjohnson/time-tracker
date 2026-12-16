@@ -1,8 +1,17 @@
-import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  fsyncSync,
+  openSync,
+  lstatSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { Tracker } from './store';
 import type { Backups } from './backups';
-import { exportCSV, planImport, type ImportPlan } from './transfers';
+import { writeCSV, planImport, type ImportPlan } from './transfers';
 
 function counts(plan: ImportPlan) {
   return { projects: plan.projects.length, sessions: plan.entries.length, skipped: plan.skipped };
@@ -16,14 +25,22 @@ export class TransferFiles {
   ) {}
   write(file: string) {
     const snapshot = this.store.snapshot();
-    this.writeCsv(file, exportCSV(snapshot, Date.now()));
+    this.writeCsv(file, (write) => writeCSV(snapshot, Date.now(), write));
     return { projects: snapshot.projects.length, sessions: snapshot.entries.length, skipped: 0 };
   }
-  writeCsv(file: string, csv: string) {
+  writeCsv(file: string, csv: string | ((write: (block: string) => void) => void)) {
     if (!/\.csv$/i.test(file)) throw Error('Choose a .csv file.');
     const tmp = file + '.' + randomUUID() + '.partial';
     try {
-      writeFileSync(tmp, csv, { flag: 'wx', mode: 0o600, flush: true });
+      const fd = openSync(tmp, 'wx', 0o600);
+      try {
+        const write = (block: string) => writeFileSync(fd, block);
+        if (typeof csv === 'string') write(csv);
+        else csv(write);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
       this.move(tmp, file);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code;
@@ -46,7 +63,14 @@ export class TransferFiles {
     } catch {
       throw Error('Save the CSV as UTF-8 and try again.');
     }
-    this.preview = planImport(text, this.store.snapshot(), Date.now());
+    this.preview = planImport(
+      text,
+      {
+        projects: this.store.projects(),
+        entries: (project, first, last) => this.store.importEntries(project, first, last),
+      },
+      Date.now(),
+    );
     return counts(this.preview);
   }
   cancel() {

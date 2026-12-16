@@ -1,4 +1,13 @@
-import { dateKey, credit, interval, monthStart, policyAt, price, type Money, type Period } from './billing';
+import {
+  dateKey,
+  credit,
+  interval,
+  monthStart,
+  indexPolicies,
+  price,
+  type Money,
+  type Period,
+} from './billing';
 import { ledger, historyStart, billableHoursMs, type Charge, type Meter } from './ledger';
 import { addDays, dayStart, summary, type Data } from './model';
 import { minute } from './duration';
@@ -91,13 +100,18 @@ function forecast(
   const earnings = { ...totals.earnings };
   let missingFutureRate = false;
   const elapsed = new Date(now).getDate();
+  const policies = indexPolicies(data.billing);
+  const archived = new Set(data.projects.filter((p) => p.archived).map((p) => p.id));
+  const remaining = [];
+  for (let day = addDays(dayStart(now), 1); day < until; day = addDays(day, 1))
+    remaining.push({ day, date: dateKey(day) });
   for (const { projectId, billable, capped } of projects) {
-    if ((!billable && !capped) || data.projects.find((p) => p.id === projectId)?.archived) continue;
+    if ((!billable && !capped) || archived.has(projectId)) continue;
     const pace = (billable + capped) / elapsed;
     const future: { day: number; work: number }[] = [];
     const rates = new Map<string, { rate: number; currency: string; ms: number }>();
-    for (let day = addDays(dayStart(now), 1); day < until; day = addDays(day, 1)) {
-      const { billable: enabled, rate, currency } = policyAt(data.billing, projectId, dateKey(day));
+    for (const { day, date } of remaining) {
+      const { billable: enabled, rate, currency } = policies.at(projectId, date);
       if (!enabled) continue;
       const allowance = meter(projectId, day);
       let ms = pace;

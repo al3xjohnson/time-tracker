@@ -17,7 +17,7 @@ const api: Bridge = {
   updates: (op) => ipcRenderer.invoke('updates', op),
   onUpdate: (fn) => subscribe<UpdateStatus>('update-status', fn),
   transfer: (op) => ipcRenderer.invoke('transfer', op),
-  get: () => ipcRenderer.invoke('snapshot'),
+  get: (knownRevision?: number) => ipcRenderer.invoke('snapshot', knownRevision),
   history: (day, revision) => ipcRenderer.invoke('history', day, revision),
   editBounds: (projectId, entryId, start, end, revision) =>
     ipcRenderer.invoke('edit-bounds', projectId, entryId, start, end, revision),
