@@ -9,11 +9,28 @@ import {
   useRef,
   useState,
 } from 'react';
+import { colors, type symbolNames } from '../project-style';
 import { budgetTime, type BudgetUpdate } from '../budget';
 import type { Period } from '../billing';
 import type { BillingQuery, BillingReport } from '../billing-report';
 import {
   type LucideIcon,
+  Cog,
+  CircuitBoard,
+  DraftingCompass,
+  GitBranch,
+  BrainCircuit,
+  Network,
+  Database,
+  Bot,
+  UserSearch,
+  Users,
+  Microscope,
+  HeartPulse,
+  Utensils,
+  Factory,
+  ShoppingBag,
+  Truck,
   Layers,
   Trophy,
   Blocks,
@@ -129,17 +146,32 @@ export type UI = {
   toggle: (p: Project) => void;
   act: (a: Action) => Promise<boolean>;
 };
-export const colors = [
-  ['Iris', '#5852d9', '#afa9ff'],
-  ['Tangerine', '#d65e1c', '#ff9e68'],
-  ['Lagoon', '#008575', '#5cdbc3'],
-  ['Sky', '#2673c2', '#82beff'],
-  ['Berry', '#b43e79', '#f5a5cd'],
-  ['Moss', '#56841b', '#afdd72'],
-  ['Slate', '#606c82', '#b2bfd3'],
-];
-export const symbols = [Layers, Trophy, Blocks, Server, Inbox, Folder, CodeXml, BriefcaseBusiness];
-export const symbolNames = ['Layers', 'Trophy', 'Blocks', 'Server', 'Inbox', 'Folder', 'Code', 'Briefcase'];
+export const symbols = [
+  Layers,
+  Trophy,
+  Blocks,
+  Server,
+  Inbox,
+  Folder,
+  CodeXml,
+  BriefcaseBusiness,
+  Cog,
+  CircuitBoard,
+  DraftingCompass,
+  GitBranch,
+  BrainCircuit,
+  Network,
+  Database,
+  Bot,
+  UserSearch,
+  Users,
+  Microscope,
+  HeartPulse,
+  Utensils,
+  Factory,
+  ShoppingBag,
+  Truck,
+] as const satisfies readonly (typeof Layers)[] & { length: typeof symbolNames.length };
 const palette = colors.map(([, light, dark]) => ({ '--light': light, '--dark': dark }) as CSSProperties);
 export const style = (color: number) => palette[color];
 import { duration, span, local } from '../time-format';
@@ -231,7 +263,7 @@ function createIcons() {
     return <svg aria-hidden className="row-icon" style={{ maskImage: 'url(#' + id + ')' }} />;
   }
   return {
-    tiles: symbols.map((Icon) => <span className="tile">{!compact && icon(Icon, 2)}</span>),
+    tiles: symbols.map((Icon) => <span className="tile">{icon(Icon, 2)}</span>),
     start: <Play />,
     stop: <Square />,
     add: icon(Plus),

@@ -568,11 +568,11 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const Screen = screens[page];
   return (
     <div data-revision={state.revision} className={'td ' + (compact ? 'tray' : 'list')}>
+      {icons.definitions}
       {compact ? (
         <Timers ui={ui} />
       ) : (
         <div className="page">
-          {icons.definitions}
           <Navigation
             page={page}
             go={go}

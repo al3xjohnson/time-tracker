@@ -880,11 +880,28 @@ test('CSV size, encoding, duplicate headers, formula prefixes and failed replace
   const list = plan('Project\nA\nB\nC\nD\nE\nF\nG\nH\nI\nabc\nABC\nÉ\né');
   assert.deepEqual(
     list.projects.map((p) => p.color),
-    [0, 1, 2, 3, 4, 5, 6, 0, 1, 2, 3, 4],
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
   );
   assert.deepEqual(
     list.projects.map((p) => p.icon),
-    [0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3],
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+  );
+  const mixed = plan('Project,Color,Icon,Archived\nA,0,23,1\nB,1,2,0\nC,1,3,0\nD,,,0\nE,,,0');
+  assert.deepEqual(
+    mixed.projects.map((p) => p.color),
+    [0, 1, 1, 0, 2],
+  );
+  for (const row of ['12,0', '0,24'])
+    assert.throws(() => plan('Project,Color,Icon\nA,' + row), /Invalid CSV/);
+  const many = plan('Project\n' + Array.from({ length: 25 }, (_, i) => 'Client ' + i).join('\n'));
+  assert.deepEqual(
+    many.projects.map((p) => [p.color, p.icon]),
+    Array.from({ length: 25 }, (_, i) => [i % 12, i % 24]),
+  );
+  assert.deepEqual(
+    plan(exportCSV({ ...data, projects: many.projects.map((p, id) => ({ ...p, id: id + 1 })) }, Date.now()))
+      .projects,
+    many.projects,
   );
   for (const prefix of ['=', '+', '-', '@', '\t', '\r', "'", '  =']) {
     const note = prefix + 'text, quoted "example"';
