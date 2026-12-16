@@ -105,14 +105,17 @@ test('indexed time queries agree with all rows at ties, gaps and week boundaries
   add(1, last - 1, last);
   add(1, last, last + 1);
   add(2, first - 10, first - 10);
+  add(2, first - 10, first - 10);
   add(2, first - 10, last + 100);
   add(2, since - 100, since);
+  add(3, first - 1, first - 1);
   add(3, first - 1, first - 1);
   add(3, first - 1, null);
   add(4, first - 100, since + 100);
   db.replace({ ...db.snapshot(), entries: rows }, now, true);
   const all = db.snapshot().entries;
   const edges = [
+    0,
     first - 11,
     first - 10,
     first - 1,

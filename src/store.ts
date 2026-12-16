@@ -227,22 +227,27 @@ export class Tracker {
     return new Map(rows.map((r) => [Number(r.projectId), Number(r.used)]));
   }
   editBounds(projectId: number, entryId: number, start: number, end: number) {
-    // The surrounding intervals never overlap on one project. Seek the last
-    // start before the fixed end and the first finish after the fixed start.
-    // Tied boundaries can include instant stops, plus a running timer.
+    // Check an open timer separately so by_time supplies the ordering
+    // of closed sessions, including instant stops at the same start.
+    // Only the last start before the lower bound can cross it. Include
+    // all ties there, then seek forward to the first matching session.
     const row = this.stmt(
       `
-      SELECT COALESCE((
-        SELECT COALESCE(end,:max) FROM sessions
+      SELECT CASE WHEN EXISTS(
+        SELECT 1 FROM sessions INDEXED BY one_running
+        WHERE projectId=:projectId AND id<>:entryId AND end IS NULL AND start<:end
+      ) THEN :max ELSE COALESCE((
+        SELECT end FROM sessions
         WHERE projectId=:projectId AND id<>:entryId AND start<:end
-        ORDER BY start DESC, end DESC NULLS FIRST LIMIT 1
-      ),0) AS earliest,
-      MIN(COALESCE((
-        SELECT start FROM sessions WHERE projectId=:projectId AND id<>:entryId AND end>:start
-        ORDER BY end,start LIMIT 1
-      ),:max), COALESCE((
-        SELECT start FROM sessions INDEXED BY one_running WHERE projectId=:projectId AND id<>:entryId AND end IS NULL
-      ),:max)) AS latest
+        ORDER BY start DESC, end DESC LIMIT 1
+      ),0) END AS earliest,
+      COALESCE((
+        SELECT start FROM sessions
+        WHERE projectId=:projectId AND id<>:entryId AND (end>:start OR end IS NULL)
+          AND start>=COALESCE((SELECT MAX(start) FROM sessions
+            WHERE projectId=:projectId AND start<:start),:start)
+        ORDER BY start LIMIT 1
+      ),:max) AS latest
     `,
     ).get({ projectId, entryId, start, end, max: 8640000000000000 })!;
     return { earliest: Number(row.earliest), latest: Number(row.latest) };
