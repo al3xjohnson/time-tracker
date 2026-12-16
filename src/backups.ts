@@ -145,6 +145,7 @@ function validateRows(data: Data) {
 }
 
 function checkBackupFile(file: string) {
+  if (!lstatSync(file).isFile()) throw Error(invalid);
   for (const suffix of ['-wal', '-shm', '-journal'])
     if (lstatSync(file + suffix, { throwIfNoEntry: false })) throw Error(invalid);
   const fd = openSync(file, constants.O_RDONLY | noFollow);

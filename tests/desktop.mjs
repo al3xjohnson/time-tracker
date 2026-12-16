@@ -611,7 +611,11 @@ try {
   await page.getByLabel('Permissions for Grok Bot').selectOption('routine');
   await click('Allow routine changes');
   await waitForState((s) => s.clients[0].access, 'routine');
-  const recorded = await localCommand('add ' + project.id + ' 2024-04-15 30 grokTest1');
+  const localDate = (daysAgo) => {
+    const d = new Date(Date.now() - daysAgo * 86400000);
+    return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+  };
+  const recorded = await localCommand('add ' + project.id + ' ' + localDate(2) + ' 30 grokTest1');
   assert.equal(Date.parse(recorded.end) - Date.parse(recorded.start), 30 * 60000);
   assert.equal((await data()).activity[0].source, 'Grok Bot');
   await click('Recent activity');
@@ -681,7 +685,7 @@ try {
       arguments: { projectId: 1, date: '2024-04-17', minutes: 90, requestId: 'meeting' },
     };
     assert.equal((await second.callTool(add)).isError, true);
-    const logged = await paired('add', '1', '2024-04-16', '120', 'session1');
+    const logged = await paired('add', '1', localDate(3), '120', 'session1');
     assert.ok(logged.entryId);
     assert.equal((await data()).pending, null);
     await click('Recent activity');
