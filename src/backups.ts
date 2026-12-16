@@ -30,7 +30,7 @@ import {
   type State,
 } from './model';
 import type { Tracker } from './store';
-import { selectEntries, snapshotRows } from './rows';
+import { snapshotRows } from './rows';
 import { billingSchema, overrideSchema } from './billing-model';
 import { billingTables, hasBillingTables } from './billing-store';
 
@@ -121,7 +121,6 @@ function validator(data: Omit<Data, 'entries'>) {
       (e.billableMinutes !== undefined && !overrideSchema.safeParse(e.billableMinutes).success)
     )
       throw Error(invalid);
-    for (const key in e) if (!entryFields.has(key)) throw Error(invalid);
     const p = projects.get(e.projectId);
     if (
       !p ||
@@ -139,23 +138,27 @@ function validator(data: Omit<Data, 'entries'>) {
 // Validate the exact rows being hashed. A preview only counts sessions and
 // running projects. Only a full read needs to keep the session list.
 function scanBackup(db: DatabaseSync, created: number, kind: BackupKind, visit?: (entry: Entry) => void) {
+  // Every row has the same SQLite columns. Check the stored fields once,
+  // before streaming any values or joining the optional billing override.
+  const fields = db.prepare('SELECT * FROM sessions').columns();
+  if (fields.some(({ name }) => !entryFields.has(name))) throw Error(invalid);
   const rows = snapshotRows(db);
   const { data, hasOverrides } = rows;
   const validate = validator(data);
-  // A replaced table may have no primary key. Check the exact joined IDs
-  // in SQLite, including duplicate overrides, without retaining a Set of
-  // all session IDs in the worker.
-  const select = hasOverrides ? selectEntries : 'SELECT id FROM sessions';
-  if (db.prepare(`SELECT 1 FROM (${select}) GROUP BY id HAVING COUNT(*) > 1 LIMIT 1`).get())
-    throw Error(invalid);
+  // A replaced table may have no primary key. The left join emits at least
+  // one row per session. Repeated IDs or duplicate overrides therefore make
+  // the stream longer than the number of distinct stored IDs.
+  const distinctIds = Number(db.prepare('SELECT COUNT(DISTINCT id) AS n FROM sessions NOT INDEXED').get()!.n);
+  let sessions = 0;
   let override = false;
   const { version, checksum } = hashRows(rows, created, kind, (entry) => {
+    if (++sessions > distinctIds) throw Error(invalid);
     validate(entry);
     if (entry.billableMinutes !== undefined) override = true;
     visit?.(entry);
   });
-  if (hasOverrides !== override) throw Error(invalid);
-  return { data, version, checksum };
+  if (sessions !== distinctIds || hasOverrides !== override) throw Error(invalid);
+  return { data, version, checksum, sessions };
 }
 
 function readBackupHeader(file: string) {
@@ -209,15 +212,13 @@ function readBackupHeader(file: string) {
 function openVerified(file: string, visit?: (entry: Entry) => void) {
   const { db, created, kind, checksum, version } = readBackupHeader(file);
   try {
-    let sessions = 0;
     const running = new Set<number>();
     const copy = scanBackup(db, created, kind, (entry) => {
-      sessions++;
       if (entry.end === null) running.add(entry.projectId);
       visit?.(entry);
     });
     if (version !== copy.version || checksum !== copy.checksum) throw Error(invalid);
-    return { db, source: { created, kind, data: copy.data, checksum, sessions, running } };
+    return { db, source: { created, kind, data: copy.data, checksum, sessions: copy.sessions, running } };
   } catch {
     db.close();
     throw Error(invalid);
@@ -232,9 +233,9 @@ function verifyBackup(file: string, visit?: (entry: Entry) => void) {
 
 export function readBackup(file: string) {
   const entries: Entry[] = [];
-  const { created, kind, checksum, data } = verifyBackup(file, (e) =>
-    entries.push(Object.setPrototypeOf(e, null)),
-  );
+  const { created, kind, checksum, data } = verifyBackup(file, (e) => entries.push(e));
+  // Keep the streamed rows in their original shape until hashing is complete.
+  for (const entry of entries) Object.setPrototypeOf(entry, null);
   return { created, kind, checksum, data: { ...data, entries } };
 }
 

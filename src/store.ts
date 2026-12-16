@@ -401,23 +401,29 @@ export class Tracker {
             throw Error('Use Start to open a timer.');
           if (this.overlaps(a.projectId, a.start, finish ?? Number.MAX_SAFE_INTEGER, a.id))
             throw Error('This project already has a time entry during that time.');
-          const saved = a.id
-            ? run(
-                'UPDATE sessions SET projectId=?,start=?,end=?,note=? WHERE id=?',
-                a.projectId,
-                a.start,
-                finish,
-                a.note,
-                a.id,
-              )
-            : run(
-                'INSERT INTO sessions(projectId,start,end,note) VALUES(?,?,?,?)',
-                a.projectId,
-                a.start,
-                finish,
-                a.note,
-              );
-          const id = a.id ?? Number(saved.lastInsertRowid);
+          let id = a.id;
+          if (id === undefined) {
+            const saved = run(
+              'INSERT INTO sessions(projectId,start,end,note) VALUES(?,?,?,?)',
+              a.projectId,
+              a.start,
+              finish,
+              a.note,
+            );
+            id = Number(saved.lastInsertRowid);
+          } else if (old?.projectId === a.projectId && old.start === a.start && old.end === finish) {
+            // Keep the time indexes untouched on note and billing edits.
+            run('UPDATE sessions SET note=? WHERE id=?', a.note, id);
+          } else {
+            run(
+              'UPDATE sessions SET projectId=?,start=?,end=?,note=? WHERE id=?',
+              a.projectId,
+              a.start,
+              finish,
+              a.note,
+              id,
+            );
+          }
           if (a.billableMinutes === null) run('DELETE FROM billing_overrides WHERE entryId=?', id);
           else if (a.billableMinutes !== undefined)
             run(

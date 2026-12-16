@@ -80,6 +80,7 @@ test('backup checksums match format 1 across empty, exact and partial batches', 
       settings.sundayStart,
     ]);
     assert.equal(saved.checksum, createHash('sha256').update(original).digest('hex'));
+    assert.deepEqual(readBackup(join(b.folder, saved.file)).data.entries, entries);
   };
   check();
   for (const count of [1024, 1025]) {

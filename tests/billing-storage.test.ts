@@ -102,6 +102,37 @@ test('billing histories replace only the selected effective date and retain each
   }
 });
 
+test('note and billing edits leave indexed times alone and still publish the saved values', (t) => {
+  const { store, path } = profile(t);
+  store.commit(create);
+  store.commit(entry);
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(`CREATE TABLE intervals (start INTEGER);
+      CREATE TRIGGER count_edits AFTER UPDATE OF projectId,start,end ON sessions
+      BEGIN INSERT INTO intervals VALUES (NEW.start); END`);
+    const edit = { ...entry, id: 1, note: 'Edited', billableMinutes: 0 };
+    assert.deepEqual(
+      { ...store.commit(edit)!.changed[0] },
+      {
+        id: 1,
+        projectId: 1,
+        start: entry.start,
+        end: now,
+        note: 'Edited',
+        billableMinutes: 0,
+      },
+    );
+    assert.equal(db.prepare('SELECT 1 FROM intervals').get(), undefined);
+    const start = entry.start - minute;
+    store.commit({ ...edit, start });
+    assert.equal(db.prepare('SELECT start FROM intervals').get()!.start, start);
+    assert.equal(store.entry(1)?.start, start);
+  } finally {
+    db.close();
+  }
+});
+
 test('a zero override survives historical reads and ordinary edits until explicitly cleared', (t) => {
   const { store } = profile(t);
   store.apply(create);
@@ -705,6 +736,14 @@ test('format 2 rejects damaged, orphaned, duplicate and invalid billing data eve
     const weaken = `CREATE TABLE temp_copy AS SELECT * FROM ${table}; DROP TABLE ${table};
       ALTER TABLE temp_copy RENAME TO ${table};`;
     tamper(weaken + ` INSERT INTO ${table} SELECT * FROM ${table}`, true);
+    if (table === 'billing_overrides') {
+      // Zero-length sessions can repeat without triggering the overlap check.
+      tamper(
+        weaken +
+          ' UPDATE sessions SET end=start WHERE id=1; INSERT INTO billing_overrides SELECT * FROM billing_overrides',
+        true,
+      );
+    }
     if (table !== 'billing_defaults') {
       const foreign = table === 'billing_overrides' ? 'entryId' : 'projectId';
       tamper(weaken + ` UPDATE ${table} SET ${foreign}=99`, true);
