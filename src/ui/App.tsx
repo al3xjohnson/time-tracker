@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { hasBillableProject, monthStart, type Period } from '../billing';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { CircleArrowUp, RotateCw, TriangleAlert } from 'lucide-react';
 import {
@@ -282,7 +283,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const loadReport = useReportLoader(state, today);
   const [undo, setUndo] = useState<{ entry: Entry; revision: number; count: number }>();
   const stopping = useRef<number | null>(null);
-  const submitting = useRef<number | null>(null);
+  const submitting = useRef<{ revision: number; kind: Action['kind'] } | null>(null);
   useEffect(() => {
     let current = initial;
     const update = (message: StateUpdate) => {
@@ -295,7 +296,16 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         // A full snapshot can replace the whole database, including the
         // meaning of existing project and entry IDs.
         if (!('changed' in message)) setHistory([]);
-        setState(next);
+        // Apply a timer click's committed revision immediately so the next
+        // click can see it even while the IPC acknowledgement is in flight.
+        const pending = submitting.current;
+        if (
+          'changed' in message &&
+          pending?.revision === next.revision - 1 &&
+          (pending.kind === 'start' || pending.kind === 'stop' || pending.kind === 'stopAll')
+        ) {
+          flushSync(() => setState(next));
+        } else setState(next);
       }
     };
     const off = api.subscribe(update);
@@ -398,8 +408,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   async function send(a: Action, revision = state.revision) {
     // The committed state can arrive before the previous IPC call returns.
     // Suppress duplicate clicks only while showing the same revision.
-    if (submitting.current === revision) return false;
-    submitting.current = revision;
+    if (submitting.current?.revision === revision) return false;
+    submitting.current = { revision, kind: a.kind };
     const stopId = a.kind === 'save' && a.end === 'now' ? a.id : undefined;
     if (stopId) stopping.current = stopId;
     setError('');
@@ -454,7 +464,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       notify('Could not save. Please reopen Clockstitch.');
       return false;
     } finally {
-      if (submitting.current === revision) submitting.current = null;
+      if (submitting.current?.revision === revision) submitting.current = null;
       if (stopId && stopping.current === stopId) stopping.current = null;
     }
   }

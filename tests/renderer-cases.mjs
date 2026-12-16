@@ -115,12 +115,15 @@ try {
     await nextFrame();
   }
   let state = initial;
-  async function update(changes, skip = false) {
+  async function update(changes, { skip = false, changed } = {}) {
     state = { ...state, ...changes, revision: state.revision + (skip ? 2 : 1) };
     await app.evaluate((_, state) => {
       globalThis.fixture.state = state;
     }, state);
-    await push('state', skip ? { revision: state.revision, pending: null, changed: [] } : state);
+    await push(
+      'state',
+      skip || changed ? { revision: state.revision, pending: null, changed: changed ?? [] } : state,
+    );
     await page.locator('[data-revision="' + state.revision + '"]').waitFor();
   }
   async function pending(queue) {
@@ -277,7 +280,7 @@ try {
 
   // Simulate losing a state event. The renderer must refresh the full snapshot.
   const since = Date.parse('2026-07-13T00:00');
-  await update({ projects: [], entries: [], since }, true);
+  await update({ projects: [], entries: [], since }, { skip: true });
   await page.getByText(/stays in your system tray/).waitFor();
   await update({ projects, entries });
   await go('Add time');
@@ -295,6 +298,8 @@ try {
   const archived = projects.map((p) => ({ ...p, archived: p.id === 1 }));
   await update({ projects: archived, entries: entries.slice(1) });
   await see('Choose an active project.');
+  assert.equal(await dialog.locator('select[name=project] option[value="1"]').count(), 0);
+  assert.equal(await hours.inputValue(), '1');
   await go('Cancel');
   await reply('history', []);
   await go('Stop all');
@@ -308,6 +313,14 @@ try {
   const editLive = page.getByTitle('Edit Studio time entry');
   await editLive.click();
   const original = await start.inputValue();
+  // A rename in the other window must refresh the choices without losing the draft.
+  const liveNote = dialog.locator('textarea');
+  await liveNote.fill('Review changes');
+  await update({ projects: projects.map((p) => (p.id === 2 ? { ...p, name: 'Field work' } : p)) });
+  assert.equal(await dialog.locator('select[name=project] option[value="2"]').textContent(), 'Field work');
+  assert.equal(await liveNote.inputValue(), 'Review changes');
+  assert.equal(await start.inputValue(), original);
+  await update({ projects });
   await start.fill('');
   await go('Save & stop');
   assert.equal(await start.evaluate((field) => field.validity.valueMissing), true);
@@ -322,16 +335,22 @@ try {
   assert.equal((await reply('actions', {})).action.end, 'now');
   await gone(dialog);
   await update({ entries });
-  await go('Stop Research');
-  await update({ entries: entries.map((e) => (e.id === 2 ? { ...e, end: now } : e)) });
-  await go('Stop Studio');
-  const first = await reply('actions', {});
-  await go('Stop Studio');
-  const second = await reply('actions', {});
-  assert.deepEqual([first.action.id, second.action.id], [2, 1]);
-  assert.equal(first.revision + 1, second.revision);
-  assert.deepEqual(await pending('actions'), []);
-  await update({ entries });
+  // Exercise both a full snapshot and a committed timer patch arriving
+  // before the first click's acknowledgement.
+  const stoppedResearch = entries.map((e) => (e.id === 2 ? { ...e, end: now } : e));
+  for (const changed of [undefined, [stoppedResearch[1]]]) {
+    await go('Stop Research');
+    await update({ entries: stoppedResearch }, { changed });
+    await page.getByRole('button', { name: 'Start Research', exact: true }).waitFor();
+    await go('Stop Studio');
+    const first = await reply('actions', {});
+    await go('Stop Studio');
+    const second = await reply('actions', {});
+    assert.deepEqual([first.action.id, second.action.id], [2, 1]);
+    assert.equal(first.revision + 1, second.revision);
+    assert.deepEqual(await pending('actions'), []);
+    await update({ entries });
+  }
   await go('Reports');
   await go('Week');
   await page.getByTitle('Choose week').click();

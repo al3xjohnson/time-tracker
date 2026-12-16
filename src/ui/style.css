@@ -192,9 +192,9 @@
   :is(input, textarea, code, pre, .note, .entry small, .setting p, .loc, .dialogcopy) {
     user-select: text;
   }
+  scrollbar-color: var(--edge) transparent;
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--edge) transparent;
   }
   .toggle:disabled {
     opacity: 0.4;
@@ -705,6 +705,7 @@
     contain: content;
     overflow-clip-margin: 6px;
   }
+  .fastrow:nth-child(n + 16) .action[aria-label],
   :is(.project.entry, .timeline-row:nth-child(n + 16)) .action[aria-label],
   :is(.project.entry:not(.tracking-only), .timeline-row:nth-child(n + 16)) .iconbutton[title],
   .project.entry > .tile {
@@ -1311,6 +1312,10 @@
   .fastrow .name {
     font-size: 14px;
     gap: 10px;
+  }
+  .fastrow:nth-child(n + 16) .name[aria-label] {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 26px;
   }
   .fastrow .tile {
     width: 26px;
