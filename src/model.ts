@@ -1,7 +1,7 @@
 import type { Action, ResumeOverlap } from './validation';
 export type { Action, Tool } from './validation';
 import type { BillingQuery, BillingReport } from './billing-report';
-import type { AlertDelivery, BudgetUpdate } from './budget';
+import type { AlertDelivery, AlertPermission, BudgetUpdate } from './budget';
 import type { BillingData } from './billing-model';
 
 export type Project = {
@@ -199,6 +199,8 @@ export type Bridge = {
   billingReport: (query: BillingQuery, revision: number) => Promise<BillingReport>;
   billingCsv: (query: BillingQuery & { trackingOnly: boolean }, revision: number) => Promise<TransferResult>;
   budgets: () => Promise<BudgetUpdate | undefined>;
+  checkAlertPermission: () => Promise<AlertPermission>;
+  openNotificationSettings: () => Promise<boolean>;
   testBudgetAlert: () => Promise<AlertDelivery>;
   onBudgets: (listener: (update: BudgetUpdate) => void) => () => void;
   updates: (op: 'status' | 'check' | 'install' | 'releases') => Promise<UpdateStatus>;

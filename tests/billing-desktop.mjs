@@ -207,7 +207,17 @@ try {
   await point(50).click();
   const sendDesktop = dialog.getByLabel('Send desktop alerts');
   assert.equal(await dialog.getByRole('button', { name: 'Test alert' }).count(), 0);
+  await app.evaluate(({ ipcMain, shell }) => {
+    ipcMain.removeHandler('check-alert-permission');
+    ipcMain.handle('check-alert-permission', () => 'disabled');
+    shell.openExternal = async () => {
+      throw Error('Settings unavailable');
+    };
+  });
   await sendDesktop.check();
+  await dialog.getByText(/Notifications are off for Clockstitch/).waitFor();
+  await go('Open notification settings');
+  await dialog.getByText(/Open Notifications in system settings/).waitFor();
   // Exercise the real button, preload and main handler. Keep desktop tests
   // quiet by replacing only the native platform delivery in this process.
   await app.evaluate(({ Notification }) => {
@@ -223,9 +233,19 @@ try {
   await go('Test alert');
   await dialog.getByText(/Desktop alert unavailable/).waitFor();
   await go('Test alert');
+  await dialog.getByText(/Delivery unconfirmed/).waitFor();
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('test-budget-alert');
+    const results = ['disabled', 'sent'];
+    ipcMain.handle('test-budget-alert', () => results.shift());
+  });
+  await go('Test alert');
+  await dialog.getByText(/Notifications are off for Clockstitch/).waitFor();
+  await go('Test alert');
   await dialog.getByText(/Test alert sent/).waitFor();
   assert.deepEqual(await getState(p), beforeTest);
   await sendDesktop.uncheck();
+  assert.equal(await dialog.getByText('Open notification settings').count(), 0);
   const custom = picker.getByLabel('Custom alert percentage');
   const customButton = picker.getByRole('button', { name: 'Custom', exact: true });
   const addAlert = picker.getByRole('button', { name: 'Add', exact: true });
