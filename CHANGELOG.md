@@ -8,7 +8,7 @@
 - Choose a rate, currency and rounding rule for each billable project. Set effective dates, preview billable time and override individual charges without changing your time entries.
 - Set an hour budget, see remaining time while a timer runs and choose whether to warn, flag extra hours for review or cap billable hours.
 - Switch between bars and lines in Week and Month. Each remembers its graph style and whether you hid the chart. Compare tracked and billable hours, explore earnings by project or select a day or month for details.
-- Expand a project in Day to see individual entries. In Week and Month, expand a project to see budget usage, alert thresholds and daily totals.
+- Expand a project in Day to see individual entries. In Week and Month, expand a project to see budget usage, alert thresholds and daily totals. (#45)
 - See six months of trends and check each project’s share. Export a billing CSV or hide financial amounts to share hours only.
 - Open **Settings → What’s new** to browse release history and go straight to assistant or backup setup. A small dot marks unread highlights. (#43)
 - Skip releases and keep your time entries. Clockstitch saves a verified **Before update** backup before upgrading the database and rolls back the changes if an upgrade fails. (#27)
