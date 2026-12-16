@@ -222,13 +222,41 @@ test('daily reports skip idle projects but longer reports include their budget p
     assert.deepEqual(exported.entries.map((e) => e.id).sort(), [1, 3]);
     assert.equal(reportCsv(exported, query, now, false), reportCsv(data, query, now, false));
     const tracked = loadPeriod(store, query, 'tracking');
-    assert.deepEqual(tracked.entries.map((e) => e.id), [3]);
+    assert.deepEqual(
+      tracked.entries.map((e) => e.id),
+      [3],
+    );
     assert.equal(reportCsv(tracked, query, now, false, true), reportCsv(data, query, now, false, true));
   }
   const empty = { day: now - 20 * 86400000, period: 'day' } as const;
   const partial = loadPeriod(store, empty);
   assert.deepEqual(partial.entries, []);
   assert.deepEqual(report(partial, empty, now), report(data, empty, now));
+});
+
+test('billable projects keep their allowances without loading unrelated lifetime tracking rows', (t) => {
+  const { store } = profile(t);
+  const old = new Date(2023, 0, 1).getTime();
+  const recent = new Date(2026, 11, 2).getTime();
+  const budget = { ...billing.terms.budget!, basis: 'tracked', period: 'lifetime', overage: 'warn' } as const;
+  store.commit({ ...create, billing: { effective: '2020-01-01', terms: { ...billing.terms, budget } } });
+  store.commit({ ...create, name: 'Billable', billing });
+  store.commit({ ...entry, start: old, end: old + 17 * minute, billableMinutes: 0 });
+  store.commit({ ...entry, projectId: 2, start: recent, end: recent + minute });
+  store.commit({ kind: 'start', id: 1 });
+  const read = t.mock.method(store, 'entriesBetween');
+  const totals = t.mock.method(store, 'trackedUsage');
+  const meters = loadMeters(store, now + minute);
+  const full = { current: () => store.snapshot(), entriesBetween: () => assert.fail('unexpected read') };
+  assert.deepEqual(meters, loadMeters(full, now + minute));
+  assert.deepEqual(
+    meters.map((meter) => meter.used),
+    [17 * minute, 30 * minute],
+  );
+  assert.equal(totals.mock.callCount(), 1);
+  assert.deepEqual([...totals.mock.calls[0].arguments[0].keys()], [1]);
+  assert.equal(read.mock.callCount(), 1);
+  assert.deepEqual(read.mock.calls[0].result!.map((e) => e.id).sort(), [2, 3]);
 });
 
 test('tracked totals clip both boundaries and exclude running time regardless of overrides', (t) => {

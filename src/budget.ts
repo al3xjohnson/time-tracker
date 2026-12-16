@@ -41,6 +41,7 @@ export function loadMeters(
   const running = new Map(data.entries.filter((e) => e.end === null).map((e) => [e.projectId, e]));
   const billingEnabled = [...running.values()].some((e) => e.start < day) && hasBillableProject(data, day);
   const starts = new Map<number, number>();
+  const tracked = new Map<number, number>();
   let first = day;
   function include(id: number, from: number) {
     const since = dayStart(from);
@@ -68,33 +69,29 @@ export function loadMeters(
     if (!period) continue;
     active.set(p.id, { projectId: p.id, budget, ...period, used: 0 });
     if (entry && entry.start < day && budget.basis === 'billable') carried.add(p.id);
-    include(p.id, period.from);
+    // Tracked allowances need only elapsed time. Keep short periods in the
+    // live window and preserve both periods for overnight billable timers.
+    if (
+      budget.basis === 'tracked' &&
+      store.trackedUsage &&
+      data.since !== undefined &&
+      period.from < data.since &&
+      !overnight.has(p.id)
+    ) {
+      // The Unix epoch can fall partway through a local calendar day.
+      // Match the ledger's first local day on or after the period boundary.
+      const midnight = dayStart(period.from);
+      tracked.set(p.id, midnight < period.from ? addDays(midnight, 1) : period.from);
+    } else include(p.id, period.from);
   }
   if (!active.size && !overnight.size) return meters;
-  // When all meters count tracked time, no rate, override or rounding
-  // decision affects their totals. Keep short windows in memory.
-  let totals: Map<number, number> | undefined;
-  if (
-    store.trackedUsage &&
-    data.since !== undefined &&
-    first < data.since &&
-    !overnight.size &&
-    [...active.values()].every((m) => m.budget.basis === 'tracked')
-  ) {
-    const ranges = new Map<number, number>();
-    for (const { projectId, from } of active.values()) {
-      // Match the ledger's first local day on or after the period boundary.
-      // A lifetime period starts at the Unix epoch, not local midnight.
-      const midnight = dayStart(from);
-      ranges.set(projectId, midnight < from ? addDays(midnight, 1) : from);
-    }
-    totals = store.trackedUsage(ranges, until);
-  }
-  const entries = totals
-    ? []
-    : historyEntries(store, data, { first, visible: day, until, starts }).filter(
-        (e) => active.has(e.projectId) || overnight.has(e.projectId),
-      );
+  const totals = tracked.size ? store.trackedUsage!(tracked, until) : undefined;
+  const entries =
+    tracked.size === active.size && !overnight.size
+      ? []
+      : historyEntries(store, data, { first, visible: day, until, starts }).filter(
+          (e) => (active.has(e.projectId) && !tracked.has(e.projectId)) || overnight.has(e.projectId),
+        );
   const closed = ledger({ ...data, entries }, first, until, now, Infinity);
   // For an overnight daily timer, include its earlier days' increments
   // in this period. They may share a rounding group with other sessions.
@@ -113,7 +110,7 @@ export function loadMeters(
       )
     : closed;
   for (const [id, meter] of active) {
-    meter.used = totals ? totals.get(id)! : closed.meter(id, day)!.used;
+    meter.used = totals?.get(id) ?? closed.meter(id, day)!.used;
     meters.push(meter);
     const entry = running.get(id);
     if (!entry) continue;
