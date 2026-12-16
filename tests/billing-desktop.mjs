@@ -213,10 +213,15 @@ try {
       const root = process.env.SystemRoot;
       if (!root) return 'Missing SystemRoot';
       const results = [];
+      const init =
+        "$ErrorActionPreference='Stop'; [Windows.UI.Notifications.NotificationSetting, Windows.UI.Notifications, ContentType=WindowsRuntime] > $null; $n=[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier('app.clockstitch.timetracker'); ";
       for (const command of [
-        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier('app.clockstitch.timetracker').Setting.ToString()",
-        "$ErrorActionPreference='Stop'; $n=[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier('app.clockstitch.timetracker'); $n.GetType().FullName; $n.Setting; [int]$n.Setting",
-        "$ErrorActionPreference='Stop'; $n=[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier('Microsoft.WindowsStore_8wekyb3d8bbwe!App'); $n.Setting",
+        init + '$n | Get-Member | Out-String; $n.Setting; $n.get_Setting()',
+        init + '$n.GetType().GetProperties() | ForEach-Object { $_.Name; $_.GetValue($n) }',
+        init + '$n.get_Setting().ToString()',
+        init + '$n.Setting.ToString()',
+        init +
+          '$n.GetType().GetMethods() | ForEach-Object { $_.Name }; $n.GetType().GetInterfaces() | ForEach-Object { $_.FullName }',
       ]) {
         try {
           const r = await promisify(execFile)(
@@ -226,7 +231,7 @@ try {
           );
           results.push([typeof r, r.stdout, r.stderr]);
         } catch (e) {
-          results.push([e.code, e.message.slice(0, 800)]);
+          results.push([e.code, e.stdout, e.message.slice(0, 900)]);
         }
       }
       return results;
