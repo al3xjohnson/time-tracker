@@ -1,4 +1,8 @@
 {
+  "0.10.0": [
+    "project-report-details",
+    "release-highlights"
+  ],
   "0.9.0": [
     "chat-timers",
     "upgrade-copy"
