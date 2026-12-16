@@ -351,6 +351,42 @@ try {
     assert.deepEqual(await pending('actions'), []);
     await update({ entries });
   }
+  // Showing Stop all must not move Start or Stop away from the pointer.
+  const firstTimer = page.locator('.timerow .action').first();
+  const timerTop = () => firstTimer.evaluate((el) => el.getBoundingClientRect().top);
+  const runningTop = await timerTop();
+  const finished = entries.map((e) => (e.end === null ? { ...e, end: now } : e));
+  await go('Stop all');
+  await dialog.getByRole('button', { name: 'Stop all', exact: true }).click();
+  await update({ entries: finished }, { changed: finished.filter((_, i) => entries[i].end === null) });
+  await gone(dialog);
+  assert.equal(await timerTop(), runningTop);
+
+  // An acknowledgement for an earlier dialog must not close its replacement.
+  await go('New project');
+  const pendingName = dialog.getByLabel('Project name');
+  await pendingName.fill('New draft');
+  assert.equal((await reply('actions', {})).action.kind, 'stopAll');
+  assert.equal(await pendingName.count(), 1, 'Late Stop all acknowledgement dismissed the new project');
+  assert.equal(await pendingName.inputValue(), 'New draft');
+  await page.keyboard.press('Escape');
+  await gone(dialog);
+  await update({ entries });
+  assert.equal(await timerTop(), runningTop);
+
+  // A timer can commit before its acknowledgement. A later draft belongs
+  // to a different action and must survive that reply.
+  await go('Stop Research');
+  await update({ entries: stoppedResearch }, { changed: [stoppedResearch[1]] });
+  await editLive.click();
+  await liveNote.fill('Draft after stopping Research');
+  assert.equal((await reply('actions', {})).action.id, 2);
+  assert.equal(await liveNote.count(), 1, 'Late timer acknowledgement dismissed the editor');
+  assert.equal(await liveNote.inputValue(), 'Draft after stopping Research');
+  await page.keyboard.press('Escape');
+  await gone(dialog);
+  await update({ entries });
+
   await go('Reports');
   await go('Week');
   await page.getByTitle('Choose week').click();

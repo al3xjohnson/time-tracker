@@ -490,11 +490,13 @@
     min-height: var(--high);
     background: var(--paper);
   }
-  .project {
+  .project[style],
+  .tile {
     --tone: light-dark(var(--light), var(--dark));
     --wash: color-mix(in srgb, var(--tone) 12%, var(--paper));
   }
   .name {
+    transition-property: transform;
     gap: 13px;
     flex: 1;
     justify-content: flex-start;
@@ -582,10 +584,15 @@
   .runinfo.idle {
     color: var(--dim);
   }
+  /* Reserve space for Stop all so the timer buttons stay under the pointer. */
+  .toc .row,
+  .quick > .spread,
+  .allstop {
+    min-height: 28px;
+  }
   .allstop {
     color: var(--dim);
     font-size: 12px;
-    min-height: 28px;
     padding: 0 7px;
     gap: 6px;
   }
@@ -701,7 +708,8 @@
   }
   /* Contain timer updates without hiding offscreen controls from screen readers.
      Only skip the contents of labeled buttons and decorative icons. */
-  :is(.timerow, .fastrow):nth-child(n + 16) {
+  .timerow,
+  .fastrow {
     contain: content;
     overflow-clip-margin: 6px;
   }
@@ -746,6 +754,7 @@
     white-space: nowrap;
   }
   .entry .iconbutton {
+    transition-property: background-color, transform;
     height: 32px;
     width: 32px;
   }

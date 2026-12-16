@@ -64,7 +64,7 @@ const TimerRow = memo(function TimerRow({
     <>
       <div
         className={'project ' + (compact ? 'fastrow' : withBudgets ? 'timerow timed' : 'timerow')}
-        style={style(p.color)}
+        style={withBudgets ? style(p.color) : undefined}
       >
         <Name
           p={p}
@@ -266,7 +266,7 @@ export function Timers({ ui }: { ui: UI }) {
         {withBudgets && <small className="budget-heading">Hour budget</small>}
         <small className="total-label">Time today</small>
       </div>
-      {rows}
+      <div>{rows}</div>
       <div className="daily">
         <div className="sumbar">
           <Stats data={data} />

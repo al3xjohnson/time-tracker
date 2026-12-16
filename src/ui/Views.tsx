@@ -337,7 +337,7 @@ const EntryRow = memo(function EntryRow({
   const edit = () => open({ kind: 'session', date, entry: e });
   const labels = entryTimes(e, format);
   return (
-    <div className={'project entry' + (billing ? ' ledger-row' : '')} style={style(p.color)}>
+    <div className={'project entry' + (billing ? ' ledger-row' : '')}>
       <Name p={p} sub={e.note || (billing ? undefined : 'Time entry')} onClick={edit} />
       <span className="range">
         {(e.start < date ? 'Earlier' : labels.start) + ' – ' + (end >= until ? 'Next day' : labels.end)}

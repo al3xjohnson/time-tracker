@@ -263,7 +263,14 @@ function createIcons() {
     return <svg aria-hidden className="row-icon" style={{ maskImage: 'url(#' + id + ')' }} />;
   }
   return {
-    tiles: symbols.map((Icon) => <span className="tile">{icon(Icon, 2)}</span>),
+    tiles: symbols.map((Icon) => {
+      const shape = icon(Icon, 2);
+      return palette.map((color) => (
+        <span className="tile" style={color}>
+          {shape}
+        </span>
+      ));
+    }),
     start: <Play />,
     stop: <Square />,
     add: icon(Plus),
@@ -318,7 +325,7 @@ export function Brand() {
   );
 }
 export function Tile({ p }: { p: Project }) {
-  return icons.tiles[p.icon];
+  return icons.tiles[p.icon][p.color];
 }
 export function Name({
   p,
@@ -333,6 +340,7 @@ export function Name({
   onClick: () => void;
   simple?: boolean;
 }) {
+  const label = <span className="cut">{p.name}</span>;
   return (
     <button
       title={'Edit ' + p.name}
@@ -341,11 +349,13 @@ export function Name({
       onClick={onClick}
     >
       {simple ? <span className="dot" /> : <Tile p={p} />}
-      <span className="stack">
-        <span className="cut">{p.name}</span>
-        {sub && ' '}
-        {sub && <small className={active ? 'cut on' : 'cut'}>{sub}</small>}
-      </span>
+      {sub ? (
+        <span className="stack">
+          {label} <small className={active ? 'cut on' : 'cut'}>{sub}</small>
+        </span>
+      ) : (
+        label
+      )}
     </button>
   );
 }

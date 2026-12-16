@@ -420,7 +420,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         else notify(r.error);
         return false;
       }
-      if (a.kind !== 'answer') close();
+      // The committed revision may already have let the user open a new editor.
+      if (editor && a.kind !== 'answer') setEditor((current) => (current === editor ? null : current));
       if (a.kind === 'create') {
         go('timers');
         notify(a.start ? 'Project created and timer started' : 'Project created');
