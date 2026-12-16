@@ -103,10 +103,10 @@ test('local check returns calendar context and access without project data', asy
   const { act, call, svc, state } = fixture(t);
   act({ kind: 'connect', name: 'My timer', assistant: 'grok' });
   const code = svc.connectionCode(1);
-  const check = parseCommand(['check']);
+  const check = await parseCommand(['check']);
   assert.notEqual(check, 'mcp');
   if (check === 'mcp') throw Error();
-  assert.throws(() => parseCommand(['check', 'extra']));
+  await assert.rejects(parseCommand(['check', 'extra']));
   const result = {
     connected: true,
     today: '2026-12-14',
@@ -127,10 +127,10 @@ test('local check returns calendar context and access without project data', asy
   act({ kind: 'disconnect', id: 1 });
   await assert.rejects(call(code, check), /revoked/);
 });
-test('helper syntax checks dates, whole minutes, request IDs and completed entry IDs', () => {
-  assert.deepEqual(parseCommand(['add', '1', add.date, '120', 'retro-1']), add);
-  assert.deepEqual(parseCommand(['edit', '21', '30']), { op: 'edit', entryId: 21, minutes: 30 });
-  assert.deepEqual(parseCommand(['delete', '21']), { op: 'delete', entryId: 21 });
+test('helper syntax checks dates, whole minutes, request IDs and completed entry IDs', async () => {
+  assert.deepEqual(await parseCommand(['add', '1', add.date, '120', 'retro-1']), add);
+  assert.deepEqual(await parseCommand(['edit', '21', '30']), { op: 'edit', entryId: 21, minutes: 30 });
+  assert.deepEqual(await parseCommand(['delete', '21']), { op: 'delete', entryId: 21 });
   for (const args of [
     ['add', '1', '2025-02-29', '30', 'x'],
     ['add', '1', add.date, '-1', 'x'],
@@ -140,7 +140,7 @@ test('helper syntax checks dates, whole minutes, request IDs and completed entry
     ['delete', '1', 'now'],
     ['delete', '01'],
   ])
-    assert.throws(() => parseCommand(args));
+    await assert.rejects(parseCommand(args));
 });
 test('no implicit trust, per-client verification, read-only, request, automatic and single revocation', async (t) => {
   const { svc, call, connect, routine, state, act, answer } = fixture(t);
