@@ -8,10 +8,19 @@ import {
   type Money,
   type Period,
 } from './billing';
-import { ledger, historyEntries, historyStart, billableHoursMs, type Charge, type Meter } from './ledger';
+import {
+  ledger,
+  historyEntries,
+  historyStart,
+  billableHoursMs,
+  type Charge,
+  type HistoryStore,
+  type HistoryRanges,
+  type LedgerData,
+  type Meter,
+} from './ledger';
 import { addDays, dayStart, summary, type Data } from './model';
 import { minute } from './duration';
-import type { Tracker } from './store';
 
 export type BillingQuery = { day: number; period: Period };
 function blank() {
@@ -137,10 +146,10 @@ function forecast(
 
 type Purpose = 'report' | 'export' | 'tracking';
 export function reportWindow(
-  data: Pick<Data, 'settings' | 'billing'>,
+  data: Pick<Data, 'settings' | 'billing' | 'since'>,
   { day, period }: BillingQuery,
   purpose: Purpose = 'report',
-  starts?: Map<number, number>,
+  ranges?: HistoryRanges,
 ) {
   const { from, until } = interval(day, period, data.settings.sundayStart);
   // Only the on-screen monthly trend needs the preceding five months.
@@ -149,15 +158,15 @@ export function reportWindow(
     from,
     until,
     chargeFrom,
-    first: purpose === 'tracking' ? from : historyStart(data, chargeFrom, until, starts),
+    first: purpose === 'tracking' ? from : historyStart(data, chargeFrom, until, ranges),
   };
 }
-export function reportRows(data: Data, query: BillingQuery, now: number, purpose: Purpose = 'report') {
+export function reportRows(data: LedgerData, query: BillingQuery, now: number, purpose: Purpose = 'report') {
   const { from, until, first, chargeFrom } = reportWindow(data, query, purpose);
   const { rows, meter, usageByDay } = ledger(data, first, until, now, chargeFrom);
   return { from, until, rows, meter, usageByDay };
 }
-export function report(data: Data, query: BillingQuery, now: number): BillingReport {
+export function report(data: LedgerData, query: BillingQuery, now: number): BillingReport {
   const { from, until, rows, meter, usageByDay } = reportRows(data, query, now);
   const { counts, elapsed } = summary(data.entries, from, until, now);
   const totals = blank();
@@ -260,21 +269,37 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
   };
 }
 export function loadPeriod(
-  store: Pick<Tracker, 'current' | 'entriesBetween'>,
+  store: HistoryStore,
   query: BillingQuery,
   purpose: Purpose = 'report',
-) {
+): LedgerData {
   const data = store.current();
   const starts = new Map<number, number>();
-  const { first, until, chargeFrom } = reportWindow(data, query, purpose, starts);
-  return {
-    ...data,
-    entries: historyEntries(store, data, {
-      first,
-      visible: chargeFrom,
-      until,
-      starts,
-      visibleOnly: query.period === 'day' || purpose === 'export',
-    }),
-  };
+  const tracked = query.period === 'day' && store.trackedUsage ? new Map<number, number>() : undefined;
+  const { first, until, chargeFrom } = reportWindow(data, query, purpose, { starts, tracked });
+  let entries = historyEntries(store, data, {
+    first,
+    visible: chargeFrom,
+    until,
+    starts,
+    visibleOnly: query.period === 'day' || purpose === 'export',
+  });
+  // Day reports never plot earlier days. Bring forward only the elapsed
+  // time of projects visible today. Week and month charts need daily detail.
+  if (tracked?.size && store.trackedUsage) {
+    if (entries === data.entries)
+      entries = entries.filter((e) => e.start < until && (e.end === null || e.end > first));
+    const ranges = new Map<number, number>();
+    for (const e of entries) {
+      const since = tracked.get(e.projectId);
+      if (since !== undefined && (e.end === null || e.end > chargeFrom)) ranges.set(e.projectId, since);
+    }
+    if (ranges.size)
+      return {
+        ...data,
+        entries,
+        opening: { day: chargeFrom, tracked: store.trackedUsage(ranges, chargeFrom) },
+      };
+  }
+  return { ...data, entries };
 }

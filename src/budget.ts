@@ -1,10 +1,9 @@
 import { hour, dateKey, indexPolicies, rounded, budgetPeriod, hasBillableProject } from './billing';
 import type { BillingChange, Rounding } from './billing-model';
-import { type Meter, ledger, historyEntries } from './ledger';
+import { type Meter, type HistoryStore, ledger, historyEntries, trackedStart } from './ledger';
 import { addDays, dayStart } from './model';
 import { minute } from './duration';
 import { span } from './time-format';
-import type { Tracker } from './store';
 
 export type LiveMeter = Meter & {
   startPeriod?: boolean;
@@ -25,10 +24,7 @@ export type BudgetUpdate = {
 // The worker computes completed usage once after a write or a date change.
 // Both windows and the notification scheduler can then advance the open
 // portion of the timer without another database read.
-export function loadMeters(
-  store: Pick<Tracker, 'current' | 'entriesBetween'> & Partial<Pick<Tracker, 'trackedUsage'>>,
-  now: number,
-) {
+export function loadMeters(store: HistoryStore, now: number) {
   const data = store.current();
   const policies = indexPolicies(data.billing);
   const day = dayStart(now),
@@ -78,10 +74,7 @@ export function loadMeters(
       period.from < data.since &&
       !overnight.has(p.id)
     ) {
-      // The Unix epoch can fall partway through a local calendar day.
-      // Match the ledger's first local day on or after the period boundary.
-      const midnight = dayStart(period.from);
-      tracked.set(p.id, midnight < period.from ? addDays(midnight, 1) : period.from);
+      tracked.set(p.id, trackedStart(period.from));
     } else include(p.id, period.from);
   }
   if (!active.size && !overnight.size) return meters;

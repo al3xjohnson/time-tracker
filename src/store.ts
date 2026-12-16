@@ -63,9 +63,9 @@ export class Tracker {
   snapshot(): Data {
     return Tracker.readData(this.db);
   }
-  // A concurrent connection may continue editing the WAL. Keep metadata
-  // and the entire row stream on the same revision until the consumer returns.
-  private readTransaction<T>(read: () => T) {
+  // A concurrent connection may continue editing the WAL. Read metadata,
+  // session rows and any opening balances at a single revision.
+  readTransaction<T>(read: () => T) {
     this.db.exec('BEGIN');
     try {
       const result = read();

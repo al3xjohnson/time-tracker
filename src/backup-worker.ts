@@ -37,11 +37,15 @@ function check() {
 function execute(job: BackupJob): WorkerReply {
   switch (job.kind) {
     case 'meters':
-      return { meters: loadMeters(reports, job.now) };
-    case 'billing-report':
-      return { report: report(loadPeriod(reports, job.query), job.query, Date.now()) };
+      return { meters: store.readTransaction(() => loadMeters(reports, job.now)) };
+    case 'billing-report': {
+      const data = store.readTransaction(() => loadPeriod(reports, job.query));
+      return { report: report(data, job.query, Date.now()) };
+    }
     case 'billing-csv': {
-      const data = loadPeriod(reports, job.query, job.trackingOnly ? 'tracking' : 'export');
+      const data = store.readTransaction(() =>
+        loadPeriod(reports, job.query, job.trackingOnly ? 'tracking' : 'export'),
+      );
       transfers.writeCsv(
         job.file,
         reportCsvBlocks(data, job.query, Date.now(), job.hidden, job.trackingOnly),

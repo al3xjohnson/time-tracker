@@ -259,6 +259,78 @@ test('billable projects keep their allowances without loading unrelated lifetime
   assert.deepEqual(read.mock.calls[0].result!.map((e) => e.id).sort(), [2, 3]);
 });
 
+test('daily reports carry forward tracked usage once across midnight and skip idle allowances', (t) => {
+  const { store } = profile(t);
+  const day = new Date(2026, 11, 14).getTime();
+  const old = new Date(2023, 0, 1).getTime();
+  const budget = {
+    ...billing.terms.budget!,
+    basis: 'tracked',
+    period: 'lifetime',
+    minutes: 20,
+    overage: 'review',
+  } as const;
+  const tracked = { effective: '2020-01-01', terms: { ...billing.terms, budget } };
+  store.commit({ ...create, billing: tracked });
+  store.commit({ ...create, name: 'Idle', billing: tracked });
+  store.commit({ ...create, name: 'Billable', billing });
+  store.commit({ ...entry, start: old, end: old + 17 * minute, billableMinutes: 0 });
+  store.commit({ ...entry, projectId: 2, start: old, end: old + minute });
+  store.commit({
+    ...entry,
+    projectId: 3,
+    start: new Date(2026, 11, 2).getTime(),
+    end: new Date(2026, 11, 2, 0, 1).getTime(),
+  });
+  store.commit({ ...entry, start: day - 2 * minute, end: day + 3 * minute });
+  store.commit({ ...entry, projectId: 3, start: day, end: day + minute, billableMinutes: 0 });
+  store.commit({ ...entry, start: day + 5 * minute, end: day + 6 * minute });
+  store.commit({ kind: 'start', id: 1 });
+  const data = store.snapshot();
+  const query = { day, period: 'day' } as const;
+  const totals = t.mock.method(store, 'trackedUsage');
+  const partial = loadPeriod(store, query);
+  assert.deepEqual(partial.entries.map((e) => e.id).sort(), [3, 4, 5, 6, 7]);
+  assert.equal(totals.mock.callCount(), 1);
+  assert.deepEqual([...totals.mock.calls[0].arguments[0].keys()], [1]);
+  assert.equal(totals.mock.calls[0].arguments[1], day);
+  const actual = report(partial, query, now + minute);
+  assert.deepEqual(actual, report(data, query, now + minute));
+  assert.equal(actual.projects.find((p) => p.projectId === 1)?.meter?.used, 23 * minute);
+  assert.equal(actual.projects.find((p) => p.projectId === 3)?.meter?.used, 30 * minute);
+  const exported = loadPeriod(store, query, 'export');
+  assert.equal(reportCsv(exported, query, now + minute, false), reportCsv(data, query, now + minute, false));
+});
+
+test('a concurrent edit cannot change the opening balance partway through a daily read', (t) => {
+  const { store, open } = profile(t);
+  const start = new Date(2023, 0, 1).getTime();
+  const budget = { ...billing.terms.budget!, period: 'lifetime', basis: 'tracked', overage: 'warn' } as const;
+  store.commit({ ...create, billing: { effective: '2020-01-01', terms: { ...billing.terms, budget } } });
+  store.commit({ ...entry, start, end: start + minute });
+  store.commit(entry);
+  const data = store.snapshot();
+  const query = { day: now, period: 'day' } as const;
+  const writer = open();
+  try {
+    const source = {
+      current: () => {
+        const window = store.current();
+        writer.commit({ ...entry, id: 1, start, end: start + 12 * minute });
+        return window;
+      },
+      entriesBetween: store.entriesBetween.bind(store),
+      trackedUsage: store.trackedUsage.bind(store),
+    };
+    const partial = store.readTransaction(() => loadPeriod(source, query));
+    assert.deepEqual(report(partial, query, now), report(data, query, now));
+    const next = report(loadPeriod(store, query), query, now);
+    assert.equal(next.projects[0].meter?.used, 27 * minute);
+  } finally {
+    writer.close();
+  }
+});
+
 test('tracked totals clip both boundaries and exclude running time regardless of overrides', (t) => {
   const { store } = profile(t);
   const month = new Date(2026, 11, 1).getTime();
