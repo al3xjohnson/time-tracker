@@ -4,11 +4,23 @@
 
 ### Added
 
+- See tracked hours, budgets and time exports without billing controls when no active project is billable. Enable billing in a project to reveal rates, earnings and billing exports.
+- Choose a rate, currency and rounding rule for each billable project. Set effective dates, preview billable time and override individual charges without changing your time entries.
+- Set an hour budget, see remaining time while a timer runs and choose whether to warn, flag extra hours for review or cap billable hours.
+- Switch between bars and lines in Week and Month. Each remembers its graph style and whether you hid the chart. Compare tracked and billable hours, explore earnings by project or select a day or month for details.
+- Expand a project in Day to see individual entries. In Week and Month, expand a project to see budget usage, alert thresholds and daily totals. (#45)
+- See six months of trends and check each project’s share. Export a billing CSV or hide financial amounts to share hours only.
 - Open **Settings → What’s new** to browse release history and go straight to assistant or backup setup. A small dot marks unread highlights. (#43)
 - Skip releases and keep your time entries. Clockstitch saves a verified **Before update** backup before upgrading the database and rolls back the changes if an upgrade fails. (#27)
 
 ### Changed
 
+- See one tracked total in Timers, Timeline and Reports. A note explains any overlapping time. **View today’s report** opens Day directly.
+- Use one project list in **Week** and **6-month trend**. Preview a date on the chart while keeping the list on the selected report. Choose **Top 5** to restore the default chart selection.
+- Select a slice in **Project mix** to expand that project in the list. The list now shows percentages alongside the hours and budgets.
+- Choose **Apply changes from** to date billing or budget edits. **View history** shows past, current and scheduled settings.
+- See recorded seconds when editing short entries. Time entries label shared billable hours as a day total and show how many entries contributed.
+- When a longer duration would end in the future or overlap another entry on that project, the editor previews an earlier start or offers the longest duration that fits.
 - Choose an assistant and its permissions before enabling access. Older setups without a named connection need fresh instructions from **Settings → Integrations**. (#26)
 - Clockstitch downloads updates in the background. Choose **Restart to update** when you’re ready. Timers keep counting. (#25)
 

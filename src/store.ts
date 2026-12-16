@@ -1,18 +1,19 @@
 import { schema } from './validation';
 import { migrate } from './migrations';
-import { projectRow, readData, readEntries, readProjects } from './rows';
+import { projectRow, readData, readEntries, readProjects, selectEntries, selectTimes } from './rows';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { Connections, type Change } from './connections';
+import { Connections, requestDigest, type Change } from './connections';
+import { restoreBilling, saveDefault, savePolicy, updatePolicy, saveReview } from './billing-store';
 import type { ImportPlan } from './transfers';
 import { type Action, type Choice, type Data, type DataPatch, type Entry, addDays, weekStart } from './model';
 
 // A project cannot overlap itself. Of the entries starting before the
 // cutoff only its last can extend past it. Prefer a positive duration to
 // an instant stop at the same start. The by_time index supports this seek.
-const crossing = `SELECT s.* FROM projects p JOIN sessions s ON s.id=(
-  SELECT id FROM sessions WHERE projectId=p.id AND start<:until
-  ORDER BY start DESC, end DESC LIMIT 1
-) WHERE s.end>:until`;
+const crossing = `WHERE id IN (
+  SELECT (SELECT id FROM sessions WHERE projectId=p.id AND start<:until
+    ORDER BY start DESC, end DESC LIMIT 1) FROM projects p
+) AND end>:until`;
 
 export class Tracker {
   private db: DatabaseSync;
@@ -67,9 +68,9 @@ export class Tracker {
       until = addDays(first, 7);
     return readEntries(
       this.stmt(
-        `SELECT * FROM sessions WHERE end>=:first AND end<=:until AND end<:since AND start<:until
+        `${selectEntries} WHERE end>=:first AND end<=:until AND end<:since AND start<:until
        UNION ALL
-       ${crossing} AND end<:since
+       ${selectEntries} ${crossing} AND end<:since
        ORDER BY start DESC,id DESC`,
       ),
       { first, until, since },
@@ -115,6 +116,7 @@ export class Tracker {
       pref.run('seconds', +data.settings.seconds);
       pref.run('shortcuts', +data.settings.shortcuts);
       pref.run('sundayStart', +data.settings.sundayStart);
+      restoreBilling(this.db, data);
       const restored = this.snapshot();
       this.db.exec('COMMIT');
       return restored;
@@ -128,19 +130,54 @@ export class Tracker {
     return this.snapshot();
   }
   entry(id: number) {
-    return readEntries(this.stmt('SELECT * FROM sessions WHERE id=:id'), { id }).at(0);
+    return readEntries(this.stmt(selectEntries + ' WHERE id=:id'), { id }).at(0);
   }
-  entriesBetween(from: number, until: number) {
+  entriesBetween(from: number, until: number, options?: { omitNotes: boolean }) {
+    const select = options?.omitNotes ? selectTimes : selectEntries;
     return readEntries(
       this.stmt(
-        `SELECT * FROM sessions WHERE end IS NULL AND start<:until
+        `${select} WHERE end IS NULL AND start<:until
        UNION ALL
-       SELECT * FROM sessions WHERE end>:from AND end<=:until AND start<:until
+       ${select} WHERE end>:from AND end<=:until AND start<:until
        UNION ALL
-       ${crossing}`,
+       ${select} ${crossing}`,
       ),
       { from, until },
     );
+  }
+  editBounds(projectId: number, entryId: number, start: number, end: number) {
+    // The surrounding intervals never overlap on one project. Seek the last
+    // start before the fixed end and the first finish after the fixed start.
+    // Tied boundaries can include instant stops, plus a running timer.
+    const row = this.stmt(
+      `
+      SELECT COALESCE((
+        SELECT COALESCE(end,:max) FROM sessions
+        WHERE projectId=:projectId AND id<>:entryId AND start<:end
+        ORDER BY start DESC, end DESC NULLS FIRST LIMIT 1
+      ),0) AS earliest,
+      MIN(COALESCE((
+        SELECT start FROM sessions WHERE projectId=:projectId AND id<>:entryId AND end>:start
+        ORDER BY end,start LIMIT 1
+      ),:max), COALESCE((
+        SELECT start FROM sessions WHERE projectId=:projectId AND id<>:entryId AND end IS NULL
+      ),:max)) AS latest
+    `,
+    ).get({ projectId, entryId, start, end, max: 8640000000000000 })!;
+    return { earliest: Number(row.earliest), latest: Number(row.latest) };
+  }
+  claimBudgetAlerts(keys: string[]): string[] {
+    if (!keys.length) return [];
+    const claim = this.stmt('INSERT OR IGNORE INTO budget_alerts(digest) VALUES(?)');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const fresh = keys.filter((key) => claim.run(requestDigest(key)).changes);
+      this.db.exec('COMMIT');
+      return fresh;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
   // Unlike report windows this range includes both endpoints, so reimporting
   // an instant stop still finds it. Only the predecessor can cross its start.
@@ -221,6 +258,7 @@ export class Tracker {
             +a.pinned,
           );
           projectId = Number(row.lastInsertRowid);
+          if (a.billing) savePolicy(this.db, projectId, a.billing);
           if (a.start) start(projectId, a.mode);
           break;
         }
@@ -235,6 +273,7 @@ export class Tracker {
             +a.pinned,
             a.id,
           );
+          if (a.billing) updatePolicy(this.db, a.id, a.billing, t);
           break;
         case 'archive':
           project(a.id);
@@ -266,6 +305,8 @@ export class Tracker {
           if (a.end === 'now' && (old?.end !== null || old.projectId !== a.projectId))
             throw Error('This timer is no longer running.');
           const finish = a.end === 'now' ? t : a.end;
+          if (finish === null && a.billableMinutes != null)
+            throw Error('Stop the timer before setting billable time.');
           if (project(a.projectId).archived && old?.projectId !== a.projectId)
             throw Error('Restore that project first.');
           if (a.start > t || (finish !== null && finish > t)) throw Error('Times cannot be in the future.');
@@ -279,20 +320,33 @@ export class Tracker {
             throw Error('Use Start to open a timer.');
           if (this.overlaps(a.projectId, a.start, finish ?? Number.MAX_SAFE_INTEGER, a.id))
             throw Error('This project already has a time entry during that time.');
-          const args = { project: a.projectId, start: a.start, end: finish, note: a.note };
-          entry = a.id
-            ? readEntries(
-                this.stmt(
-                  'UPDATE sessions SET projectId=:project,start=:start,end=:end,note=:note WHERE id=:id RETURNING *',
-                ),
-                { ...args, id: a.id },
-              )[0]
-            : readEntries(
-                this.stmt(
-                  'INSERT INTO sessions(projectId,start,end,note) VALUES(:project,:start,:end,:note) RETURNING *',
-                ),
-                args,
-              )[0];
+          const saved = a.id
+            ? run(
+                'UPDATE sessions SET projectId=?,start=?,end=?,note=? WHERE id=?',
+                a.projectId,
+                a.start,
+                finish,
+                a.note,
+                a.id,
+              )
+            : run(
+                'INSERT INTO sessions(projectId,start,end,note) VALUES(?,?,?,?)',
+                a.projectId,
+                a.start,
+                finish,
+                a.note,
+              );
+          const id = a.id ?? Number(saved.lastInsertRowid);
+          if (a.billableMinutes === null) run('DELETE FROM billing_overrides WHERE entryId=?', id);
+          else if (a.billableMinutes !== undefined)
+            run(
+              'INSERT OR REPLACE INTO billing_overrides(entryId,minutes) VALUES(?,?)',
+              id,
+              a.billableMinutes,
+            );
+          // Read after changing the override so both windows receive the
+          // effective value, including zero or a value retained on a note edit.
+          entry = this.entry(id)!;
           changed.push(entry);
           break;
         }
@@ -310,12 +364,25 @@ export class Tracker {
         case 'settings':
           run('INSERT OR REPLACE INTO preferences(key,value) VALUES(?,?)', a.key, +a.value);
           break;
+        case 'rounding':
+          saveDefault(this.db, a);
+          break;
+        case 'hideAmounts':
+          if (a.value) run("INSERT OR REPLACE INTO preferences(key,value) VALUES('hideAmounts',1)");
+          else run("DELETE FROM preferences WHERE key='hideAmounts'");
+          break;
+        case 'reviewBilling':
+          project(a.projectId);
+          if (a.decision === null)
+            run('DELETE FROM billing_reviews WHERE projectId=? AND key=?', a.projectId, a.key);
+          else saveReview(this.db, { ...a, decision: a.decision });
+          break;
         case 'answer':
           throw Error('There is no active request.');
       }
       // Only publish rows read inside the committing transaction. Undo,
-      // restores and client changes still require a full snapshot.
-      if (a.kind === 'create' || a.kind === 'update' || a.kind === 'archive')
+      // restores, billing policy changes and client changes require a snapshot.
+      if (a.kind === 'archive' || ((a.kind === 'create' || a.kind === 'update') && !a.billing))
         patch = { changed, project: projectRow(project(a.kind === 'create' ? projectId! : a.id)) };
       else if (a.kind === 'settings') patch = { changed, setting: a };
       else if (a.kind === 'delete') patch = { changed, removed: a.id };

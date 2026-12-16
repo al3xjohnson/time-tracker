@@ -30,6 +30,8 @@ export async function checkHistoricalEdits(page) {
   await dialog.getByText(/Since /).waitFor();
   await go('Cancel');
   for (const [start, end, note] of [
+    // Outside Monday's history response but still limits a backward edit.
+    ['14T23:00', '14T23:30', 'Prior week'],
     ['14T23:59', '15T00:01', 'Overnight'],
     ['15T00:01', '15T00:02', 'Adjacent'],
     ['15T23:00', '16T01:00', 'Late'],
@@ -61,16 +63,26 @@ export async function checkHistoricalEdits(page) {
   await dialog.getByText(/Overnight/).click();
   const hours = page.getByLabel('Hours', { exact: true });
   const minutes = page.getByLabel('Minutes', { exact: true });
+  await minutes.fill('15');
+  await dialog.getByText(/Moved the start earlier.*to avoid another entry/).waitFor();
+  await go('Adjust times');
+  assert.match(await dialog.locator('input[name=start]').inputValue(), /^2024-01-14T23:46(:00)?$/);
+  assert.match(await dialog.locator('input[name=end]').inputValue(), /^2024-01-15T00:01(:00)?$/);
+  await go('Use hours and minutes');
   await hours.fill('1.5');
   assert.equal(await minutes.inputValue(), '');
-  await go('Save');
   await dialog
     .getByRole('alert')
     .filter({ hasText: /overlaps another entry/ })
     .waitFor();
-  await dialog.locator('select').selectOption({ label: 'Other' });
+  const saveEdit = dialog.getByRole('button', { name: 'Save', exact: true });
+  assert.ok(await saveEdit.isDisabled());
+  await hours.press('Enter');
+  await dialog.getByRole('button', { name: 'Use 31 min (maximum)' }).waitFor();
+  await dialog.locator('select[name=project]').selectOption({ label: 'Other' });
   await minutes.fill('5');
-  await go('Save');
+  assert.ok(await saveEdit.isDisabled());
+  await minutes.press('Enter');
   await dialog
     .getByRole('alert')
     .filter({ hasText: /Use decimal hours/ })

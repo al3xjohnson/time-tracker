@@ -1,6 +1,6 @@
 import { projectFields } from './validation';
 import { parse } from 'csv-parse/sync';
-import { z } from 'zod';
+import * as z from 'zod';
 import { projectKey, type Data, type Project, type Entry } from './model';
 
 type NewProject = Omit<Project, 'id'>;
@@ -8,7 +8,7 @@ type Session = Pick<Entry, 'start' | 'note'> & { project: string; end: number };
 export type ImportPlan = { projects: NewProject[]; entries: Session[]; skipped: number };
 const fields = ['Project', 'Start', 'End', 'Note', 'Color', 'Icon', 'Pinned', 'Archived', 'Running'];
 const dangerous = /^(?:['\t\r\n]|\s*[=+@-])/;
-const safeCell = (text: string) => (dangerous.test(text) ? "'" + text : text);
+export const safeCell = (text: string) => (dangerous.test(text) ? "'" + text : text);
 const readCell = (text: string) =>
   text.startsWith("'") && dangerous.test(text.slice(1)) ? text.slice(1) : text;
 // Match SQLite NOCASE for existing project names.

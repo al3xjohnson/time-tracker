@@ -72,6 +72,23 @@ export class Service {
     if (revision !== this.revision) throw Error('History changed');
     return this.store.history(day, this.data.since!, this.data.settings.sundayStart);
   }
+  claimBudgetAlerts(keys: string[]) {
+    if (this.restoring) throw Error('Restore in progress.');
+    return this.store.claimBudgetAlerts(keys);
+  }
+  editBounds(projectId: number, entryId: number, start: number, end: number, revision: number) {
+    if (revision !== this.revision) throw Error('History changed');
+    if (
+      ![projectId, entryId, start, end].every(Number.isSafeInteger) ||
+      projectId < 1 ||
+      entryId < 1 ||
+      start < 0 ||
+      end < start ||
+      end > 8640000000000000
+    )
+      throw Error('Invalid time entry.');
+    return this.store.editBounds(projectId, entryId, start, end);
+  }
   private restoring = false;
   async restoreWith(job: (revision: number) => Promise<void>) {
     if (this.restoring || this.pending)

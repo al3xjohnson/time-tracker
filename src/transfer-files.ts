@@ -24,13 +24,19 @@ export class TransferFiles {
     private move = renameSync,
   ) {}
   write(file: string) {
-    if (!/\.csv$/i.test(file)) throw Error('Choose a .csv file.');
     const snapshot = this.store.snapshot();
+    this.writeCsv(file, (write) => writeCSV(snapshot, Date.now(), write));
+    return { projects: snapshot.projects.length, sessions: snapshot.entries.length, skipped: 0 };
+  }
+  writeCsv(file: string, csv: string | ((write: (block: string) => void) => void)) {
+    if (!/\.csv$/i.test(file)) throw Error('Choose a .csv file.');
     const tmp = file + '.' + randomUUID() + '.partial';
     try {
       const fd = openSync(tmp, 'wx', 0o600);
       try {
-        writeCSV(snapshot, Date.now(), (block) => writeFileSync(fd, block));
+        const write = (block: string) => writeFileSync(fd, block);
+        if (typeof csv === 'string') write(csv);
+        else csv(write);
         fsyncSync(fd);
       } finally {
         closeSync(fd);
@@ -46,7 +52,6 @@ export class TransferFiles {
     } finally {
       rmSync(tmp, { force: true });
     }
-    return { projects: snapshot.projects.length, sessions: snapshot.entries.length, skipped: 0 };
   }
   prepare(file: string) {
     this.cancel();

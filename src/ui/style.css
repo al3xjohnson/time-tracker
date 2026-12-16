@@ -1,3 +1,7 @@
+@import './billing-settings.css';
+@import './billing.css';
+@import './report-charts.css';
+
 #root .td .assistants {
   container: connections / inline-size;
   button {
@@ -711,13 +715,6 @@
     font-size: 13px;
     min-width: 0;
   }
-  /* Keep the time label above the totals, before edit and timer controls. */
-  .project-heading {
-    padding-inline-end: calc(91px + 2 * 32px + 3 * 15px);
-  }
-  .project-heading.archived {
-    padding-inline-end: calc(91px + 32px + 2 * 15px);
-  }
   .project-restore {
     width: 91px;
   }
@@ -768,21 +765,23 @@
   .blank h2 {
     color: var(--ink);
   }
-  .reporthead {
-    padding: 18px 0 22px;
+  .time-totals {
+    min-width: 0;
+    .row {
+      flex-wrap: wrap;
+    }
   }
-  .reporthead .row {
-    gap: 44px;
+  .overlap-note {
+    display: block;
+    margin-top: 5px;
+    color: var(--dim);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.45;
+    font-size: 12px;
   }
-  .reporthead .stat {
-    flex-direction: column-reverse;
-    gap: 5px;
-  }
-  .reporthead strong {
-    font-size: 32px;
-  }
-  .reporthead small {
-    font-size: 13px;
+  .mono.entry-time {
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
   }
   .note {
     padding: 13px 15px;
@@ -791,9 +790,6 @@
     color: var(--dim);
     font-size: 13px;
     line-height: 1.55;
-  }
-  .reporthead + .note {
-    margin-bottom: 16px;
   }
   .split {
     display: flex;
@@ -1189,13 +1185,9 @@
     width: 1px;
     background: var(--edge);
   }
-  .toc .loc {
-    font-weight: 680;
-    color: var(--dim);
-  }
   .toc .total-label {
     margin-left: auto;
-    margin-right: calc(clamp(16px, 3cqw, 36px) + 11px);
+    margin-right: calc(clamp(16px, 3cqw, 36px) + 91px);
     font-weight: 700;
   }
   .timerow {
@@ -1707,41 +1699,15 @@ select {
     width: 31px;
     height: 31px;
   }
-  .picker.weekly {
-    gap: 3px;
-    flex-wrap: wrap;
-  }
-  .weekly > .iconbutton {
-    height: 36px;
-    width: 34px;
-    color: var(--ink);
-  }
-  .weekly .ghost {
-    margin-left: 9px;
-    color: var(--brand);
-  }
   .weekrange {
-    padding: 0 10px;
-    min-height: 38px;
-    gap: 10px;
-    border-radius: 9px;
-    border: 1px solid var(--edge);
-    font-weight: 750;
     anchor-name: --week-button;
-  }
-  .weekrange svg:first-child {
-    color: var(--brand);
-  }
-  .weekrange svg:last-child {
-    color: var(--dim);
-    width: 15px;
   }
   .weekmenu {
     position: fixed;
     position-anchor: --week-button;
     inset: auto;
     top: anchor(bottom);
-    left: anchor(left);
+    left: min(anchor(left), 100vw - 312px);
     margin: 6px 0 0;
     padding: 10px;
     border-radius: 14px;
@@ -1788,7 +1754,8 @@ select {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
-  .datelabel {
+  .datelabel,
+  .weekrange {
     position: relative;
     overflow: hidden;
     font-weight: 760;
@@ -1926,6 +1893,19 @@ select {
     line-height: 1.4;
     font-variant-numeric: tabular-nums;
   }
+  .duration-offer {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    margin-top: 8px;
+    padding: 12px;
+    background: var(--panel);
+    border-radius: var(--curve);
+  }
+  .duration-offer small {
+    color: var(--ink);
+    line-height: 1.45;
+  }
   .time-preview .tlink,
   .panel .time-mode {
     font-size: 12px;
@@ -1939,6 +1919,23 @@ select {
   .panel input,
   .panel select {
     box-sizing: border-box;
+  }
+  /* Keep the native menu and keyboard handling. Windows high contrast uses its own arrow. */
+  @media (forced-colors: none) {
+    select:not([multiple], [size]) {
+      --select-inset: 14px;
+      --select-stroke: transparent 34%, var(--dim) 44% 56%, transparent 66%;
+      appearance: none;
+      padding-inline-end: calc(var(--select-inset) + 20px);
+      text-overflow: ellipsis;
+      background-image:
+        linear-gradient(45deg, var(--select-stroke)), linear-gradient(-45deg, var(--select-stroke));
+      background-size: 6px 6px;
+      background-repeat: no-repeat;
+      background-position:
+        right calc(var(--select-inset) + 5px) center,
+        right var(--select-inset) center;
+    }
   }
   .panel .iconpicker {
     gap: 7px;
@@ -1995,9 +1992,6 @@ select {
   }
   .toast {
     pointer-events: none;
-  }
-  .reporthead strong {
-    font-size: 29px;
   }
   .sr-only {
     position: absolute;
@@ -2093,14 +2087,14 @@ select {
       padding: 1px 4px;
       min-width: 16px;
     }
-    .timerow {
+    .timerow:not(.timed) {
       gap: 18px;
     }
     .timerow .clock {
       font-size: 19px;
     }
-    .toc .total-label {
-      margin-right: 29px;
+    .toc:not(.timed) .total-label {
+      margin-right: 109px;
     }
     .setting:has(.appearance) {
       flex-wrap: wrap;
@@ -2411,21 +2405,12 @@ select {
     .setting .stack {
       flex-basis: 60%;
     }
-    .reporthead strong {
-      font-size: 21px;
-    }
-    .project-heading,
-    .project-heading.archived {
-      padding-inline-end: 0;
-    }
-    .project-heading span {
-      display: none;
-    }
     .day .gantt {
       --label: 112px;
       --side: 82px;
     }
-    .entry:has(.name) {
+    /* Ledger and project rows define their own narrow columns. */
+    .entry:has(.name):where(:not(.ledger-row, .project-columns)) {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto auto auto;
       gap: 6px 9px;
@@ -2471,6 +2456,116 @@ select {
   justify-content: space-between;
   min-height: 38px;
   min-width: 0;
+}
+
+#root .td {
+  .main:has(.preferences) {
+    scroll-padding-top: 24px;
+  }
+  .preferences {
+    display: grid;
+    grid-template-columns: 173px minmax(0, 1fr);
+    gap: clamp(26px, 4cqw, 60px);
+    align-items: start;
+  }
+  .settings-navigation {
+    display: grid;
+    align-content: start;
+    gap: 5px;
+    position: sticky;
+    top: 22px;
+    padding-right: 12px;
+    border-right: 1px solid var(--line);
+    button {
+      justify-content: flex-start;
+      min-height: 38px;
+      font-size: 13px;
+      padding: 6px 10px;
+      gap: 10px;
+      font-weight: 680;
+      color: var(--dim);
+      &[aria-current] {
+        background: var(--tint);
+        color: var(--brand);
+        font-weight: 790;
+      }
+    }
+  }
+  .settings-groups {
+    display: grid;
+    min-width: 0;
+    gap: 32px;
+    section {
+      min-width: 0;
+    }
+    h2 {
+      margin: 3px 0 6px;
+      font-size: 18px;
+      &:focus {
+        outline: none;
+      }
+    }
+    .setting {
+      padding-block: 15px;
+      &:last-child {
+        border-bottom: none;
+      }
+    }
+    .setting p {
+      max-width: 54ch;
+      line-height: 1.5;
+    }
+    .settings-footer {
+      border-top: 1px solid var(--line);
+    }
+  }
+  @container stage (width < 890px) {
+    .main:has(.preferences) {
+      scroll-padding-top: 74px;
+    }
+    .preferences {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 18px;
+    }
+    .settings-navigation {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      top: 0;
+      background: var(--paper);
+      z-index: 1;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      padding: 8px 0;
+      overflow-x: auto;
+      margin-top: -12px;
+      button {
+        padding-inline: 10px;
+      }
+    }
+  }
+  @container stage (width < 495px) {
+    .settings-navigation {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .settings-navigation button {
+      justify-content: center;
+      min-height: 30px;
+    }
+    .main:has(.preferences) {
+      scroll-padding-top: 92px;
+    }
+  }
+  @container stage (width < 725px) {
+    .settings-navigation button {
+      font-size: 12px;
+      padding-inline: 9px;
+    }
+    .settings-navigation button svg {
+      display: none;
+    }
+  }
 }
 
 #root .td {

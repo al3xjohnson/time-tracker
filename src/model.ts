@@ -1,5 +1,8 @@
 import type { Action, ResumeOverlap } from './validation';
 export type { Action, Tool } from './validation';
+import type { BillingQuery, BillingReport } from './billing-report';
+import type { AlertDelivery, BudgetUpdate } from './budget';
+import type { BillingData } from './billing-model';
 
 export type Project = {
   id: number;
@@ -9,13 +12,26 @@ export type Project = {
   pinned: boolean;
   archived: boolean;
 };
-export type Entry = { id: number; projectId: number; start: number; end: number | null; note: string };
+export type Entry = {
+  id: number;
+  projectId: number;
+  start: number;
+  end: number | null;
+  note: string;
+  billableMinutes?: number;
+};
 export type Settings = {
   seconds: boolean;
   sundayStart: boolean;
   shortcuts: boolean;
 };
-export type Data = { projects: Project[]; entries: Entry[]; settings: Settings; since?: number };
+export type Data = {
+  projects: Project[];
+  entries: Entry[];
+  settings: Settings;
+  since?: number;
+  billing?: BillingData;
+};
 export type ClientAccess = 'read' | 'ask' | 'routine';
 export const assistants = {
   grok: 'Grok Bot',
@@ -171,6 +187,11 @@ export type UpdateStatus = {
   stage: 'idle' | 'checking' | 'current' | 'ready' | 'downloading' | 'installing' | 'restarting' | 'error';
 };
 export type Bridge = {
+  billingReport: (query: BillingQuery, revision: number) => Promise<BillingReport>;
+  billingCsv: (query: BillingQuery & { trackingOnly: boolean }, revision: number) => Promise<TransferResult>;
+  budgets: () => Promise<BudgetUpdate | undefined>;
+  testBudgetAlert: () => Promise<AlertDelivery>;
+  onBudgets: (listener: (update: BudgetUpdate) => void) => () => void;
   updates: (op: 'status' | 'check' | 'install' | 'releases') => Promise<UpdateStatus>;
   onUpdate: (listener: (status: UpdateStatus) => void) => () => void;
   transfer: (op: 'import' | 'export') => Promise<TransferResult>;
@@ -179,6 +200,13 @@ export type Bridge = {
     (knownRevision: number): Promise<State | undefined>;
   };
   history: (day: number, revision: number) => Promise<Entry[]>;
+  editBounds: (
+    projectId: number,
+    entryId: number,
+    start: number,
+    end: number,
+    revision: number,
+  ) => Promise<{ earliest: number; latest: number }>;
   setup: () => Promise<Setup>;
   openDataFolder: () => Promise<boolean>;
   setLogin: (enabled: boolean) => Promise<boolean>;

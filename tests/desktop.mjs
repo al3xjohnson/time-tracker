@@ -317,11 +317,26 @@ try {
           day: 'numeric',
           year: day.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
         });
+      const first = new Date(day);
       const from = label();
       day.setDate(day.getDate() + 6);
-      return from + ' – ' + label();
+      const year = new Date().getFullYear();
+      const compact = new Intl.DateTimeFormat(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: first.getFullYear() === year && day.getFullYear() === year ? undefined : 'numeric',
+      }).formatRange(first, day);
+      return { full: from + ' – ' + label(), compact };
     }, firstDay);
-    assert.equal(await page.locator('.weekrange span').textContent(), expected);
+    const week = page.getByTitle('Choose week');
+    assert.equal(await week.getAttribute('aria-description'), expected.full);
+    assert.equal(await week.textContent(), expected.compact);
+    const chart = page.getByRole('region', { name: 'Compare days' });
+    const bars = chart.locator('.trend-plot button');
+    await bars.first().waitFor();
+    assert.equal(await bars.count(), 7);
+    assert.ok((await bars.first().getAttribute('title')).startsWith(expected.full.split(' – ')[0]));
+    assert.equal(await chart.getByRole('group', { name: 'Weekly metric' }).count(), 0);
   };
   await page.getByTitle('Choose week').click();
   await page.getByLabel('Jump to month').fill('2024-12');
@@ -344,6 +359,29 @@ try {
   await click('This week');
   await page.locator('.reporthead').waitFor();
   assert.ok(await page.getByTitle('Next week').isDisabled());
+  const weekBars = page.locator('.week-chart .trend-plot button');
+  const todayBar = weekBars.and(page.locator('[aria-current=date]'));
+  await todayBar.waitFor();
+  assert.ok(
+    await weekBars.evaluateAll((nodes) => {
+      const index = nodes.findIndex((node) => node.hasAttribute('aria-current'));
+      return nodes.every((node, i) => node.disabled === i > index);
+    }),
+  );
+  // Time-only reports have the same style switch and day drill-down, with
+  // no billing controls and no future points added to the line.
+  const graphStyle = page.getByRole('group', { name: 'Graph style' });
+  await graphStyle.getByRole('button', { name: 'Bars', pressed: true }).waitFor();
+  await click('Lines');
+  const line = page.locator('.week-chart .trend-plot > svg > path');
+  const plottedDays = await weekBars.evaluateAll((days) => days.filter((day) => !day.disabled).length);
+  assert.equal((await line.getAttribute('d')).match(/[ML]/g)?.length, plottedDays);
+  await todayBar.click();
+  await page.getByRole('button', { name: 'Day', exact: true, pressed: true }).waitFor();
+  assert.equal(await page.locator('.week-chart').count(), 0);
+  await click('Week');
+  await graphStyle.getByRole('button', { name: 'Lines', pressed: true }).waitFor();
+  await click('Bars');
   await click('Settings');
   const sunday = (checked) => page.getByRole('switch', { name: 'Start weeks on Sunday', checked });
   await sunday(false).click();
@@ -735,8 +773,17 @@ try {
   await click('Restore');
   await click('Time entries');
   await click('Add time');
-  assert.equal(await page.getByRole('dialog').locator('input').count(), 1);
+  // Start, day, note and billing overrides stay optional. The primary fields match Edit time.
+  assert.deepEqual(
+    await page
+      .getByRole('dialog')
+      .locator('input')
+      .evaluateAll((fields) => fields.map((el) => el.name)),
+    ['hours', 'minutes'],
+  );
+  await page.getByLabel('Minutes', { exact: true }).fill('30');
   await page.getByLabel('Hours', { exact: true }).fill('1.75');
+  assert.equal(await page.getByLabel('Minutes', { exact: true }).inputValue(), '');
   await snap('add-time');
   await click('Change day');
   const historical = new Date(Date.now() - 2 * 86400000);
@@ -758,21 +805,29 @@ try {
   await page.locator('input[name=end]').fill(day + 'T12:00:00');
   await snap('adjust-time');
   await click('Save');
-  await page.getByText('02:00:00', { exact: true }).waitFor();
+  const expectDuration = async (exact, readable) => {
+    const time = page.locator('.entry-time').and(page.getByTitle(exact, { exact: true }));
+    await time.waitFor();
+    assert.equal(await time.innerText(), readable);
+  };
+  await expectDuration('02:00:00', '2h 00m');
   await click('Reports');
   await click('Day');
   const totals = () => page.locator('.reporthead .stat strong').allTextContents();
   await page.locator('.reporthead').waitFor();
-  assert.deepEqual(await totals(), ['02:00:00', '02:00:00']);
+  assert.deepEqual(await totals(), ['2h 00m']);
+  assert.equal(await page.locator('.overlap-note').count(), 0);
+  assert.match(await page.locator('.reporthead').innerText(), /Tracked hours/);
   await click('Time entries');
   await page.getByText('Manual session').click();
   await click('Adjust times');
   await page.locator('input[name=start]').fill(day + 'T11:30:00');
   await click('Save');
-  await page.getByText('00:30:00', { exact: true }).waitFor();
+  await expectDuration('00:30:00', '0h 30m');
   await click('Reports');
   await page.locator('.reporthead').waitFor();
-  assert.deepEqual(await totals(), ['00:30:00', '00:30:00']);
+  assert.deepEqual(await totals(), ['0h 30m']);
+  assert.equal(await page.locator('.overlap-note').count(), 0);
   console.log('Past session edited from 1h 45m to 2h to 30m with exact report totals.');
   await click('Time entries');
   await page.getByText('Manual session').click();
@@ -807,7 +862,7 @@ try {
   await click('Add note');
   await page.getByLabel('Note (optional)').fill('Duration only');
   await page.locator('form button[type=submit]').click();
-  await page.getByText('01:30:00', { exact: true }).waitFor();
+  await expectDuration('01:30:00', '1h 30m');
   const durationRow = page.getByText('Duration only', { exact: true });
   await durationRow.click();
   assert.equal(await hours.inputValue(), '1');
@@ -819,12 +874,12 @@ try {
   const initialStart = await page.locator('input[name=start]').inputValue();
   await click('Use hours and minutes');
   await click('Save');
-  await page.getByText('02:00:00', { exact: true }).waitFor();
+  await expectDuration('02:00:00', '2h 00m');
   await durationRow.click();
   await hours.fill('0');
   await minutes.fill('45');
   await click('Save');
-  await page.getByText('00:45:00', { exact: true }).waitFor();
+  await expectDuration('00:45:00', '0h 45m');
   await durationRow.click();
   await click('Adjust times');
   assert.equal(await page.locator('input[name=start]').inputValue(), initialStart);

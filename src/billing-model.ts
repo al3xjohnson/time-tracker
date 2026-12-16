@@ -1,0 +1,86 @@
+import * as z from 'zod';
+
+const id = z.number().int().positive();
+export const billingQuerySchema = z.strictObject({
+  day: z.number().int().min(-86400000).max(253402214400000),
+  period: z.enum(['day', 'week', 'month']),
+});
+export const reportExportSchema = billingQuerySchema.extend({ trackingOnly: z.boolean().optional() });
+const date = z.iso.date().refine((v) => v >= '1970-01-01');
+const currencies = new Set(Intl.supportedValuesOf('currency'));
+export const roundingSchema = z.strictObject({
+  mode: z.enum(['off', 'nearest', 'up', 'down']),
+  increment: z.number().int().min(1).max(1440),
+  scope: z.enum(['day', 'entry']),
+});
+export type Rounding = z.infer<typeof roundingSchema>;
+export const maxAlertThresholds = 10;
+export const budgetSchema = z
+  .strictObject({
+    minutes: z.number().int().min(1).max(60_000_000),
+    period: z.enum(['week', 'month', 'quarter', 'custom', 'lifetime']),
+    start: date.optional(),
+    end: date.optional(),
+    basis: z.enum(['tracked', 'billable']),
+    overage: z.enum(['warn', 'review', 'cap']),
+    thresholds: z.array(z.number().int().min(1).max(100)).max(maxAlertThresholds),
+    desktop: z.boolean(),
+  })
+  .refine(
+    (b) => b.period !== 'custom' || (!!b.start && !!b.end && b.start <= b.end),
+    'Choose a valid date range.',
+  )
+  .refine((b) => b.basis === 'billable' || b.overage !== 'cap', 'Only billable hours can be capped.')
+  .refine((b) => new Set(b.thresholds).size === b.thresholds.length, 'Use distinct alert thresholds.');
+export type Budget = z.infer<typeof budgetSchema>;
+export const termsSchema = z
+  .strictObject({
+    billable: z.boolean(),
+    rate: z.number().nonnegative().max(1_000_000).multipleOf(0.0001).nullable(),
+    currency: z.string().refine((c) => currencies.has(c), 'Choose a supported currency.'),
+    rounding: roundingSchema.nullable(),
+    budget: budgetSchema.nullable(),
+  })
+  .refine(
+    (t) => t.billable || t.budget?.basis !== 'billable',
+    'Enable billing before choosing a billable budget.',
+  );
+export type BillingTerms = z.infer<typeof termsSchema>;
+export const billingChangeSchema = z.strictObject({ effective: date, terms: termsSchema });
+export type BillingChange = z.infer<typeof billingChangeSchema>;
+const defaultSchema = z.strictObject({ effective: date, rounding: roundingSchema });
+const reviewSchema = z.strictObject({
+  projectId: id,
+  key: z
+    .string()
+    .min(1)
+    .max(300)
+    .regex(/^[a-zA-Z0-9_.:|,-]+$/),
+  decision: z.enum(['bill', 'exclude']),
+});
+export const overrideSchema = z.number().int().min(0).max(60_000_000);
+export const billingSchema = z.strictObject({
+  defaults: z.array(defaultSchema),
+  policies: z.array(billingChangeSchema.extend({ projectId: id })),
+  reviews: z.array(reviewSchema),
+  hideAmounts: z.boolean(),
+});
+export type BillingData = z.infer<typeof billingSchema>;
+export const billingActions = [
+  z.strictObject({ kind: z.literal('rounding'), ...defaultSchema.shape }),
+  z.strictObject({ kind: z.literal('hideAmounts'), value: z.boolean() }),
+  z.strictObject({
+    kind: z.literal('reviewBilling'),
+    ...reviewSchema.shape,
+    decision: reviewSchema.shape.decision.nullable(),
+  }),
+] as const;
+export const exact: Rounding = { mode: 'off', increment: 15, scope: 'day' };
+export const initialTerms: BillingTerms = {
+  billable: false,
+  rate: null,
+  currency: 'USD',
+  rounding: null,
+  budget: null,
+};
+export const emptyBilling: BillingData = { defaults: [], policies: [], reviews: [], hideAmounts: false };

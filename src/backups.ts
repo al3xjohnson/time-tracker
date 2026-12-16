@@ -17,7 +17,7 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { z } from 'zod';
+import * as z from 'zod';
 import {
   dayStart,
   type BackupItem,
@@ -30,9 +30,16 @@ import {
 } from './model';
 import type { Tracker } from './store';
 import { readData } from './rows';
+import { billingSchema, overrideSchema } from './billing-model';
+import { billingTables, hasBillingTables } from './billing-store';
 
 const filePattern = /^Clockstitch-(\d{13})-(auto|manual|safety|import|upgrade)-[a-f0-9]{8}\.sqlite$/;
-const version = 1;
+const baseTables = ['clockstitch_backup', 'preferences', 'projects', 'sessions'];
+// Older builds can still restore a plain profile. They must reject a billing
+// backup rather than silently lose its rates, history or explicit overrides.
+function backupVersion(data: Data) {
+  return data.billing || data.entries.some((e) => e.billableMinutes !== undefined) ? 2 : 1;
+}
 const hour = 3600000;
 const id = z.number().int().positive();
 const instant = z.number().int().nonnegative().max(8640000000000000);
@@ -42,9 +49,11 @@ const session = z.strictObject({
   start: instant,
   end: instant.nullable(),
   note: z.string().max(500),
+  billableMinutes: overrideSchema.optional(),
 });
 const content = z.strictObject({
   projects: z.array(z.strictObject({ ...projectFields, id, archived: z.boolean() })),
+  billing: billingSchema.optional(),
   settings: z.strictObject({
     seconds: z.boolean(),
     shortcuts: z.boolean(),
@@ -53,10 +62,10 @@ const content = z.strictObject({
 });
 const invalid = 'Choose an intact Clockstitch backup. This file is damaged or has an unsupported format.';
 function fingerprint(data: Data, created: number, kind: BackupKind) {
-  // Preserve the format-1 JSON byte stream, including the order and brackets
+  // Preserve the format-1 and format-2 JSON byte stream, including the order and brackets
   // of its entries array, without allocating one string for the whole history.
   const hash = createHash('sha256');
-  hash.update(JSON.stringify([version, created, kind, data.projects]).slice(0, -1));
+  hash.update(JSON.stringify([backupVersion(data), created, kind, data.projects]).slice(0, -1));
   hash.update(',[');
   const batch = 1024;
   for (let i = 0; i < data.entries.length; i += batch) {
@@ -65,7 +74,9 @@ function fingerprint(data: Data, created: number, kind: BackupKind) {
   }
   const { seconds, shortcuts, sundayStart } = data.settings;
   hash.update('],');
-  hash.update(JSON.stringify([seconds, shortcuts, sundayStart]).slice(1));
+  hash.update(
+    JSON.stringify([seconds, shortcuts, sundayStart, ...(data.billing ? [data.billing] : [])]).slice(1),
+  );
   return hash.digest('hex');
 }
 
@@ -73,12 +84,35 @@ function validateRows(data: Data) {
   const { entries, ...metadata } = data;
   if (!content.safeParse(metadata).success || !Array.isArray(entries)) throw Error(invalid);
   const projects = new Map(data.projects.map((p) => [p.id, p]));
+  // A file can replace tables and remove primary and foreign key constraints.
+  // Check uniqueness and references independently before offering a restore.
+  if (
+    projects.size !== data.projects.length ||
+    new Set(data.entries.map((e) => e.id)).size !== data.entries.length
+  )
+    throw Error(invalid);
+  if (data.billing) {
+    const { defaults, policies, reviews } = data.billing;
+    if (
+      new Set(defaults.map((d) => d.effective)).size !== defaults.length ||
+      new Set(policies.map((p) => p.projectId + ':' + p.effective)).size !== policies.length ||
+      new Set(reviews.map((r) => r.projectId + ':' + r.key)).size !== reviews.length ||
+      policies.some((p) => !projects.has(p.projectId)) ||
+      reviews.some((r) => !projects.has(r.projectId))
+    )
+      throw Error(invalid);
+  }
   const earliest = new Map<number, number>();
   // Parse one row at a time so validation never clones the entire history.
   for (const e of entries) {
     if (!session.safeParse(e).success) throw Error(invalid);
     const p = projects.get(e.projectId);
-    if (!p || (e.end === null && p.archived) || (e.end !== null && e.start > e.end)) throw Error(invalid);
+    if (
+      !p ||
+      (e.end === null && (p.archived || e.billableMinutes !== undefined)) ||
+      (e.end !== null && e.start > e.end)
+    )
+      throw Error(invalid);
     // readData returns newest first. A session must end by the next start in this project.
     const next = earliest.get(e.projectId);
     if (next !== undefined && (e.end === null || e.end > next)) throw Error(invalid);
@@ -92,18 +126,29 @@ function readBackupHeader(file: string) {
     if (!lstatSync(file).isFile()) throw Error(invalid);
     db = new DatabaseSync(file, { readOnly: true, allowExtension: false });
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;');
-    if (Number(db.prepare('PRAGMA user_version').get()?.user_version) > 1) throw Error(invalid);
+    const version = Number(db.prepare('PRAGMA user_version').get()?.user_version) || 1;
+    if (version !== 1 && version !== 2) throw Error(invalid);
+    const expected = version === 1 ? baseTables : [...billingTables, ...baseTables];
     const tables = db
       .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
       .all();
     if (
-      tables.map((t) => t.name).join(',') !== 'clockstitch_backup,preferences,projects,sessions' ||
+      tables.length !== expected.length ||
+      tables.some((table, i) => table.name !== expected[i]) ||
       db
         .prepare(
           "SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view') OR upper(sql) LIKE 'CREATE VIRTUAL%'",
         )
         .get() ||
       db.prepare("SELECT 1 FROM preferences WHERE key IN ('connector','control') AND value<>0").get() ||
+      db.prepare('SELECT 1 FROM preferences GROUP BY key HAVING COUNT(*)>1').get() ||
+      (version === 2 &&
+        db
+          .prepare(
+            `SELECT 1 FROM billing_overrides b LEFT JOIN sessions s ON s.id=b.entryId
+             WHERE s.id IS NULL OR b.minutes IS NULL LIMIT 1`,
+          )
+          .get()) ||
       db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok' ||
       db.prepare('PRAGMA foreign_key_check').get()
     )
@@ -116,7 +161,7 @@ function readBackupHeader(file: string) {
       .string()
       .regex(/^[0-9a-f]{64}$/)
       .parse(rows[0].checksum);
-    return { db, created, kind, checksum };
+    return { db, created, kind, checksum, version };
   } catch {
     db?.close();
     throw Error(invalid);
@@ -124,10 +169,11 @@ function readBackupHeader(file: string) {
 }
 
 export function readBackup(file: string) {
-  const { db, created, kind, checksum } = readBackupHeader(file);
+  const { db, created, kind, checksum, version } = readBackupHeader(file);
   try {
     const data = readData(db);
-    if (checksum !== fingerprint(data, created, kind)) throw Error(invalid);
+    if (version !== backupVersion(data) || checksum !== fingerprint(data, created, kind))
+      throw Error(invalid);
     validateRows(data);
     return { created, kind, data, checksum };
   } catch {
@@ -353,8 +399,7 @@ function ensureFolder(folder: string) {
   if (!lstatSync(folder).isDirectory()) throw Error('The backup folder is unavailable.');
 }
 
-// Keep portable backups at format 1. Local connection credentials and history
-// never travel with the user's projects, time entries and preferences.
+// Connection credentials, history and desktop alert receipts are local to this device.
 export function saveLocalBackup(
   folder: string,
   kind: BackupKind,
@@ -372,10 +417,10 @@ export function saveLocalBackup(
     try {
       copy.exec(`PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;
           BEGIN;
-          PRAGMA user_version=1;
           DROP TABLE IF EXISTS clients;
           DROP TABLE IF EXISTS activity;
           DROP TABLE IF EXISTS time_requests;
+          DROP TABLE IF EXISTS budget_alerts;
           DELETE FROM preferences WHERE key IN ('connector','control');
           CREATE TABLE clockstitch_backup(version INTEGER, created INTEGER, kind TEXT, checksum TEXT);
         `);
@@ -383,6 +428,13 @@ export function saveLocalBackup(
       // the exact standalone snapshot we are about to publish.
       const snapshot = readData(copy);
       validateRows(snapshot);
+      const version = backupVersion(snapshot);
+      if (version === 1 && hasBillingTables(copy)) {
+        // An orphan override would otherwise disappear in the session join.
+        if (copy.prepare('SELECT 1 FROM billing_overrides LIMIT 1').get()) throw Error(invalid);
+        for (const table of billingTables) copy.exec('DROP TABLE ' + table);
+      }
+      copy.exec('PRAGMA user_version=' + version);
       checksum = fingerprint(snapshot, created, kind);
       copy.prepare('INSERT INTO clockstitch_backup VALUES(?,?,?,?)').run(version, created, kind, checksum);
       copy.exec('COMMIT');
@@ -519,6 +571,7 @@ export class Backups {
     const now = this.clock();
     if (
       !data.projects.length &&
+      !data.billing &&
       data.settings.seconds &&
       data.settings.shortcuts &&
       !data.settings.sundayStart

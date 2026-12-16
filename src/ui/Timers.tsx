@@ -1,6 +1,8 @@
 import { memo, useMemo } from 'react';
 import { Pencil, ArrowUpRight, Maximize2, ChevronDown, Plus, Timer, PictureInPicture2 } from 'lucide-react';
 import { dayStart, ordered, summary, type Entry, type Project } from '../model';
+import { BudgetWarning, MiniWarning, ProjectBudget, useProjectMeters } from './Billing';
+import type { LiveMeter } from '../budget';
 import {
   type UI,
   api,
@@ -26,6 +28,10 @@ import {
 } from './shared';
 const TimerRow = memo(function TimerRow({
   p,
+  meters,
+  withBudgets,
+  billingEnabled,
+  now,
   current,
   last,
   format,
@@ -36,6 +42,10 @@ const TimerRow = memo(function TimerRow({
   toggle,
 }: {
   p: Project;
+  meters?: LiveMeter[];
+  withBudgets: boolean;
+  billingEnabled: boolean;
+  now: number;
   current?: Entry;
   last?: number | null;
   format: (t: number) => string;
@@ -53,41 +63,53 @@ const TimerRow = memo(function TimerRow({
         format(current.start)
       : last && last > start
         ? 'Stopped at ' + format(last)
-        : 'No time today';
+        : undefined;
   return (
-    <div className={'project ' + (compact ? 'fastrow' : 'timerow')} style={style(p.color)}>
-      <Name
-        p={p}
-        sub={sub}
-        active={!!current}
-        onClick={() => (compact ? api.show('edit:' + p.id) : open({ kind: 'project', project: p }))}
-      />
-      <div className="row">
-        {current && !compact && (
-          <button
-            className="iconbutton edit-live"
-            title={'Edit ' + p.name + ' time entry'}
-            onClick={() => open({ kind: 'session', entry: current, date: start })}
+    <>
+      <div
+        className={'project ' + (compact ? 'fastrow' : withBudgets ? 'timerow timed' : 'timerow')}
+        style={style(p.color)}
+      >
+        <Name
+          p={p}
+          sub={sub}
+          active={!!current}
+          onClick={() => (compact ? api.show('edit:' + p.id) : open({ kind: 'project', project: p }))}
+        />
+        {withBudgets && (
+          <ProjectBudget p={p} meters={meters} now={now} open={open} billingEnabled={billingEnabled} />
+        )}
+        <div className="row">
+          {compact && <MiniWarning p={p} meters={meters} now={now} />}
+          {current && !compact && (
+            <button
+              className="iconbutton edit-live"
+              title={'Edit ' + p.name + ' time entry'}
+              onClick={() => open({ kind: 'session', entry: current, date: start })}
+            >
+              <Pencil />
+            </button>
+          )}
+          {current && (
+            <span className="wave" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+              <i />
+            </span>
+          )}
+          <span
+            className={
+              (compact ? 'mono' : 'clock') + (!current ? ' off muted' : '') + (!total ? ' empty' : '')
+            }
           >
-            <Pencil />
-          </button>
-        )}
-        {current && (
-          <span className="wave" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-            <i />
+            {duration(total, seconds)}
           </span>
-        )}
-        <span
-          className={(compact ? 'mono' : 'clock') + (!current ? ' off muted' : '') + (!total ? ' empty' : '')}
-        >
-          {duration(total, seconds)}
-        </span>
+        </div>
+        <TimerButton p={p} active={!!current} toggle={toggle} />
       </div>
-      <TimerButton p={p} active={!!current} toggle={toggle} />
-    </div>
+      {!compact && current && <BudgetWarning current={current} meters={meters} now={now} />}
+    </>
   );
 });
 export function Timers({ ui }: { ui: UI }) {
@@ -95,6 +117,11 @@ export function Timers({ ui }: { ui: UI }) {
   const start = dayStart(now),
     data = summary(state.entries, start, now, now),
     projects = useMemo(() => ordered(state.projects), [state.projects]);
+  const meters = useProjectMeters(ui.budgets);
+  // Keep columns stable between a timer action and the worker's next usage update.
+  const withBudgets =
+    !compact &&
+    (ui.budgets ? !!ui.budgets.meters.length : !!state.billing?.policies.some((row) => row.terms.budget));
   const rows = projects.map((p) => {
     const current = live(state, p),
       last = lastStop(state, p.id);
@@ -102,6 +129,10 @@ export function Timers({ ui }: { ui: UI }) {
       <TimerRow
         key={p.id}
         p={p}
+        meters={meters.get(p.id)}
+        withBudgets={withBudgets}
+        billingEnabled={ui.billingEnabled}
+        now={current ? now : start}
         current={current}
         last={last}
         format={clockFormat.format}
@@ -142,7 +173,7 @@ export function Timers({ ui }: { ui: UI }) {
               New project
             </button>
             <div className="loc">
-              Elapsed today <b>{span(data.elapsed)}</b>
+              Tracked today <b>{span(data.total)}</b>
             </div>
           </div>
         </main>
@@ -203,18 +234,34 @@ export function Timers({ ui }: { ui: UI }) {
     <>
       <Heading title={pages.timers[0]} sub={dateLabel(start)}>
         <NewProject ui={ui} />
+        <AddTime ui={ui} />
       </Heading>
-      <div className="toc">
+      {ui.budgets?.failed && (
+        <p role="alert">Budget usage is temporarily unavailable. Timers are still tracking.</p>
+      )}
+      {ui.budgets?.desktopUnavailable && ui.budgets.meters.some((m) => m.budget.desktop) && (
+        <p role="status" className="delivery-warning">
+          Desktop alerts couldn’t be delivered. Check system notification settings, then use Test alert in the
+          project’s Budget settings. In-app alerts still work.
+        </p>
+      )}
+      <div className={withBudgets ? 'toc timed' : 'toc'}>
         <Running ui={ui} />
+        {withBudgets && <small className="budget-heading">Hour budget</small>}
         <small className="total-label">Time today</small>
-        <AddTime ui={ui} link />
       </div>
       {rows}
       <div className="daily">
         <div className="sumbar">
           <Stats data={data} />
-          <button className="tlink" onClick={() => ui.go('reports')}>
-            View report
+          <button
+            className="tlink"
+            onClick={() => {
+              ui.setPeriod('day');
+              ui.go('reports');
+            }}
+          >
+            View today’s report
             <ArrowUpRight />
           </button>
         </div>

@@ -1,4 +1,5 @@
-import { z } from 'zod';
+import * as z from 'zod';
+import { billingActions, billingChangeSchema, overrideSchema } from './billing-model';
 import { assistants, type Assistant } from './model';
 
 const resumeOverlap = z.enum(['recorded', 'running']);
@@ -19,6 +20,7 @@ export const projectFields = {
 };
 const clientAccess = z.enum(['read', 'ask', 'routine']);
 export const schema = z.discriminatedUnion('kind', [
+  ...billingActions,
   z.strictObject({
     kind: z.literal('connect'),
     access: clientAccess.optional(),
@@ -29,8 +31,19 @@ export const schema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('disconnect'), id }),
   z.strictObject({ kind: z.literal('disconnectAll') }),
   z.strictObject({ kind: z.literal('undoAutomatic'), id, overlap: resumeOverlap.optional() }),
-  z.strictObject({ kind: z.literal('create'), ...projectFields, start: z.boolean(), mode }),
-  z.strictObject({ kind: z.literal('update'), id, ...projectFields }),
+  z.strictObject({
+    kind: z.literal('create'),
+    ...projectFields,
+    start: z.boolean(),
+    mode,
+    billing: billingChangeSchema.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('update'),
+    id,
+    ...projectFields,
+    billing: billingChangeSchema.optional(),
+  }),
   z.strictObject({ kind: z.literal('archive'), id, archived: z.boolean() }),
   z.strictObject({ kind: z.literal('start'), id, mode }),
   z.strictObject({ kind: z.literal('stop'), id }),
@@ -42,6 +55,7 @@ export const schema = z.discriminatedUnion('kind', [
     start: instant,
     end: z.union([instant, z.literal('now')]).nullable(),
     note: z.string().trim().max(500),
+    billableMinutes: overrideSchema.nullable().optional(),
   }),
   z.strictObject({ kind: z.literal('delete'), id }),
   z.strictObject({

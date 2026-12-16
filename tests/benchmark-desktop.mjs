@@ -113,7 +113,7 @@ async function exercise(mini) {
       );
     }
     await click('Day', named('Day'), () => find('input[type=date]') && find('.reporthead'));
-    await click('Projects', named('Projects'), () => find('.project-heading'));
+    await click('Projects', named('Projects'), () => find('.groupname.project-columns'));
     await click(
       'Unpin',
       find('[title="Unpin Project 1"]'),
