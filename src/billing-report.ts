@@ -8,7 +8,7 @@ import {
   type Money,
   type Period,
 } from './billing';
-import { ledger, historyStart, billableHoursMs, type Charge, type Meter } from './ledger';
+import { ledger, historyEntries, historyStart, billableHoursMs, type Charge, type Meter } from './ledger';
 import { addDays, dayStart, summary, type Data } from './model';
 import { minute } from './duration';
 import type { Tracker } from './store';
@@ -135,20 +135,18 @@ function forecast(
   return { projection: earnings, missingFutureRate };
 }
 
-export function reportWindow(data: Pick<Data, 'settings' | 'billing'>, { day, period }: BillingQuery) {
+export function reportWindow(
+  data: Pick<Data, 'settings' | 'billing'>,
+  { day, period }: BillingQuery,
+  starts?: Map<number, number>,
+) {
   const { from, until } = interval(day, period, data.settings.sundayStart);
-  const first = period === 'month' ? monthStart(from, -5) : from;
-  return { from, until, first: historyStart(data, first, until) };
+  const chargeFrom = period === 'month' ? monthStart(from, -5) : from;
+  return { from, until, chargeFrom, first: historyStart(data, chargeFrom, until, starts) };
 }
 export function reportRows(data: Data, query: BillingQuery, now: number) {
-  const { from, until, first } = reportWindow(data, query);
-  const { rows, meter, usageByDay } = ledger(
-    data,
-    first,
-    until,
-    now,
-    query.period === 'month' ? monthStart(from, -5) : from,
-  );
+  const { from, until, first, chargeFrom } = reportWindow(data, query);
+  const { rows, meter, usageByDay } = ledger(data, first, until, now, chargeFrom);
   return { from, until, rows, meter, usageByDay };
 }
 export function report(data: Data, query: BillingQuery, now: number): BillingReport {
@@ -255,7 +253,16 @@ export function report(data: Data, query: BillingQuery, now: number): BillingRep
 }
 export function loadPeriod(store: Pick<Tracker, 'current' | 'entriesBetween'>, query: BillingQuery) {
   const data = store.current();
-  const { first, until } = reportWindow(data, query);
-  if (first < data.since!) data.entries = store.entriesBetween(first, until, { omitNotes: true });
-  return data;
+  const starts = new Map<number, number>();
+  const { first, until, chargeFrom } = reportWindow(data, query, starts);
+  return {
+    ...data,
+    entries: historyEntries(store, data, {
+      first,
+      visible: chargeFrom,
+      until,
+      starts,
+      dayOnly: query.period === 'day',
+    }),
+  };
 }

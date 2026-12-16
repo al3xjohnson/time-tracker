@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test';
 import { Backups, readBackup } from '../src/backups';
 import { type BillingChange, exact, initialTerms } from '../src/billing-model';
 import { claimAlerts, loadMeters } from '../src/budget';
+import { loadPeriod, report } from '../src/billing-report';
 import { type Action, type Tool } from '../src/model';
 import { Service } from '../src/service';
 import { Tracker } from '../src/store';
@@ -132,6 +133,122 @@ test('a zero override survives historical reads and ordinary edits until explici
   assert.equal(store.current().entries[0].billableMinutes, 15);
   store.apply({ kind: 'delete', id: timer.id });
   assert.equal(store.entry(timer.id), undefined);
+});
+
+test('a lifetime budget reads earlier sessions only for the projects that need them', (t) => {
+  const { store } = profile(t);
+  const day = new Date(2026, 11, 14).getTime();
+  const old = new Date(2025, 10, 1).getTime();
+  const month = new Date(2026, 11, 1).getTime();
+  const policy = { ...billing, effective: '2020-01-01' };
+  store.commit({
+    ...create,
+    billing: {
+      ...policy,
+      terms: { ...policy.terms, budget: { ...policy.terms.budget!, period: 'lifetime' } },
+    },
+  });
+  store.commit({ ...create, name: 'Monthly', billing: policy });
+  store.commit({ ...create, name: 'Free' });
+  const save = (projectId: number, start: number, end = start + minute) =>
+    store.commit({ ...entry, projectId, start, end, note: 'Private' });
+  for (const id of [1, 2, 3]) save(id, old);
+  store.commit({ ...entry, projectId: 2, start: month, end: month + minute, billableMinutes: 0 });
+  save(2, day - minute, day);
+  save(1, day - minute, day + minute);
+  save(3, day, day + minute);
+  store.commit({ kind: 'start', id: 2 });
+  const data = store.snapshot();
+  const query = { day, period: 'day' } as const;
+  const live = Object.freeze(store.current());
+  const view = { current: () => live, entriesBetween: store.entriesBetween.bind(store) };
+  const partial = loadPeriod(view, query);
+  assert.deepEqual(partial.entries.map((e) => e.id).sort(), [1, 4, 5, 6, 7, 8]);
+  assert.ok(partial.entries.every((e) => !e.note));
+  assert.equal(partial.entries.find((e) => e.id === 4)?.billableMinutes, 0);
+  assert.deepEqual(report(partial, query, now), report(data, query, now));
+  const full = { current: () => ({ ...data, since: -Infinity }), entriesBetween: () => data.entries };
+  assert.deepEqual(loadMeters(view, now), loadMeters(full, now));
+  assert.deepEqual(live, store.current());
+});
+
+test('a shared lifetime budget window includes old sessions once and keeps live timers separate', (t) => {
+  const { store } = profile(t);
+  const old = new Date(2025, 10, 1).getTime();
+  const lifetime = {
+    effective: '2020-01-01',
+    terms: { ...billing.terms, budget: { ...billing.terms.budget!, period: 'lifetime' as const } },
+  };
+  for (const id of [1, 2]) {
+    store.commit({ ...create, name: 'Team ' + id, billing: lifetime });
+    store.commit({ ...entry, projectId: id, start: old, end: old + minute });
+  }
+  store.commit(entry);
+  store.commit({ kind: 'start', id: 2 });
+  const data = store.snapshot();
+  const query = { day: now, period: 'day' } as const;
+  const partial = loadPeriod(store, query);
+  assert.equal(partial.entries.length, data.entries.length);
+  assert.deepEqual(report(partial, query, now + minute), report(data, query, now + minute));
+  const full = { current: () => data, entriesBetween: () => assert.fail('unexpected read') };
+  assert.deepEqual(loadMeters(store, now + minute), loadMeters(full, now + minute));
+});
+
+test('daily reports skip idle projects but longer reports include their budget pace', (t) => {
+  const { store } = profile(t);
+  const old = new Date(2025, 10, 1).getTime();
+  for (const id of [1, 2]) {
+    store.commit({
+      ...create,
+      name: 'Studio ' + id,
+      billing: {
+        effective: '2020-01-01',
+        terms: { ...billing.terms, budget: { ...billing.terms.budget!, period: 'lifetime' } },
+      },
+    });
+    store.commit({ ...entry, projectId: id, start: old, end: old + minute });
+  }
+  store.commit(entry);
+  const data = store.snapshot();
+  for (const period of ['day', 'week', 'month'] as const) {
+    const query = { period, day: now };
+    const partial = loadPeriod(store, query);
+    assert.deepEqual(partial.entries.map((e) => e.id).sort(), period === 'day' ? [1, 3] : [1, 2, 3]);
+    const view = report(partial, query, now);
+    assert.deepEqual(view, report(data, query, now));
+    if (period !== 'day') assert.equal(view.budgets.find((b) => b.projectId === 2)?.used, 30 * minute);
+  }
+  const empty = { day: now - 20 * 86400000, period: 'day' } as const;
+  const partial = loadPeriod(store, empty);
+  assert.deepEqual(partial.entries, []);
+  assert.deepEqual(report(partial, empty, now), report(data, empty, now));
+});
+
+test('tracked totals clip both boundaries and exclude running time regardless of overrides', (t) => {
+  const { store } = profile(t);
+  const month = new Date(2026, 11, 1).getTime();
+  const day = new Date(2026, 11, 14).getTime();
+  for (const period of ['month', 'lifetime', 'week'] as const) {
+    const budget = { ...billing.terms.budget!, period, basis: 'tracked', overage: 'warn' } as const;
+    store.commit({
+      ...create,
+      name: period,
+      billing: { effective: '1970-01-01', terms: { ...billing.terms, budget } },
+    });
+  }
+  store.commit({ ...entry, start: month - 2 * minute, end: month + minute, billableMinutes: 0 });
+  store.commit({ ...entry, start: day - minute, end: day + 2 * minute });
+  store.commit({ ...entry, projectId: 2, start: 0, end: 2 * 86400000 });
+  store.commit({ kind: 'start', id: 2 });
+  const data = store.snapshot();
+  const full = { current: () => data, entriesBetween: () => assert.fail('unexpected read') };
+  t.mock.method(store, 'entriesBetween', () => assert.fail('tracked totals must not fetch all rows'));
+  for (const at of [day - minute, now + minute]) {
+    const meters = loadMeters(store, at);
+    assert.deepEqual(meters, loadMeters(full, at));
+    assert.equal(meters[0].used, (at < day ? 2 : 4) * minute);
+    assert.equal(meters[2].used, 0);
+  }
 });
 
 test('edit bounds ignore the edited row, allow touching times and include historical and open neighbors', (t) => {
@@ -332,7 +449,10 @@ test('schema 4 upgrades preserve historical undo fingerprints and the pre-billin
 test('verified snapshots round-trip default-only, override-only and full profiles, and old backups clear later rules', (t) => {
   const { store, backups, dir } = profile(t);
   const state = { revision: 1, pending: null };
-  const restore = (file: string) => backups.restore(backups.select(file, state).token, true, state);
+  const restore = (file: string) => {
+    backups.restore(backups.select(file, state).token, true, state);
+    return store.snapshot();
+  };
   assert.equal(backups.automatic(store.snapshot()), false);
   store.apply({ kind: 'hideAmounts', value: true });
   assert.equal(backups.automatic(store.current()), true);
@@ -358,6 +478,27 @@ test('verified snapshots round-trip default-only, override-only and full profile
   assert.deepEqual(restore(saved.file), full);
   assert.deepEqual(restore(legacy.file), plain);
   assert.deepEqual(restore(single.file), override);
+});
+
+test('automatic backups compare old edits and standalone overrides outside the live window', (t) => {
+  const { store, backups, dir } = profile(t);
+  const old = { ...entry, start: now - 41 * 86400000, end: now - 40 * 86400000 };
+  store.commit(create);
+  store.commit(old);
+  t.mock.method(store, 'snapshot', () => assert.fail('automatic checks must stream old history'));
+  assert.deepEqual(store.current().entries, []);
+  assert.equal(backups.automatic(store.current()), true);
+  assert.equal(backups.automatic(store.current()), false);
+  store.commit({ ...old, id: 1, note: 'Corrected' });
+  assert.equal(backups.automatic(store.current()), true);
+  store.commit({ ...old, id: 1, note: 'Corrected', billableMinutes: 0 });
+  assert.equal(backups.automatic(store.current()), true);
+  const [latest] = backups.status().items;
+  assert.equal(backups.select(latest.file, { revision: 1 }).sessions, 1);
+  const copy = readBackup(join(backups.folder, latest.file));
+  assert.equal(copy.data.entries[0].billableMinutes, 0);
+  assert.equal(copy.data.entries[0].note, 'Corrected');
+  assert.equal(new Backups(dir, store, () => now + 100).automatic(store.current()), false);
 });
 
 test('a damaged live profile can never produce a misleading plain backup', (t) => {

@@ -19,21 +19,29 @@ try {
   /* An inaccessible folder is reported by status and retried by automatic. */
 }
 let cache: { version: ReturnType<Tracker['version']>; data: Data } | undefined;
-function check() {
+function current() {
   const version = store.version();
-  // Keep just the live window resident. Full history is only loaded inside
-  // an actual snapshot or a hash comparison, then released.
-  if (!cache || cache.version !== version) cache = { version, data: store.current() };
-  return backups.automatic(cache.data);
+  // Share one live window across reports, meters and automatic backup checks.
+  if (!cache || cache.version !== version || cache.data.since !== store.currentSince())
+    cache = { version, data: store.current() };
+  return cache.data;
+}
+const reports = {
+  current,
+  entriesBetween: store.entriesBetween.bind(store),
+  trackedUsage: store.trackedUsage.bind(store),
+};
+function check() {
+  return backups.automatic(current());
 }
 function execute(job: BackupJob): WorkerReply {
   switch (job.kind) {
     case 'meters':
-      return { meters: loadMeters(store, job.now) };
+      return { meters: loadMeters(reports, job.now) };
     case 'billing-report':
-      return { report: report(loadPeriod(store, job.query), job.query, Date.now()) };
+      return { report: report(loadPeriod(reports, job.query), job.query, Date.now()) };
     case 'billing-csv': {
-      const data = loadPeriod(store, job.query);
+      const data = loadPeriod(reports, job.query);
       transfers.writeCsv(job.file, reportCsv(data, job.query, Date.now(), job.hidden, job.trackingOnly));
       return {};
     }

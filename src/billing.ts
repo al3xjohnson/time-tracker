@@ -88,13 +88,20 @@ export function indexPolicies(data: BillingData | undefined) {
     byProject.set(rule.projectId, changes);
   }
   const history = (id: number) => byProject.get(id) ?? [];
-  const fallback = data?.defaults.length ? undefined : resolvePolicy(initialTerms, data, '');
+  // An explicit rounding rule is independent of the date. Inherited
+  // rounding can change on any effective date in the default history.
+  const resolved = new Map<BillingTerms, ReturnType<typeof resolvePolicy>>();
   return {
     history,
     at(id: number, day: string) {
-      const terms = effective(byProject.get(id), day)?.terms;
-      if (!terms && fallback) return fallback;
-      return resolvePolicy(terms ?? initialTerms, data, day);
+      const terms = effective(byProject.get(id), day)?.terms ?? initialTerms;
+      if (!terms.rounding && data?.defaults.length) return resolvePolicy(terms, data, day);
+      let policy = resolved.get(terms);
+      if (!policy) {
+        policy = resolvePolicy(terms, data, day);
+        resolved.set(terms, policy);
+      }
+      return policy;
     },
   };
 }

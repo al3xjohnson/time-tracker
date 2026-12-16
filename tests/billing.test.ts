@@ -204,6 +204,17 @@ test('weekly bars agree with daily reports across midnight, overrides, holds, ca
   assert.deepEqual(report(data, month, stamped).week, []);
 });
 
+test('entries minutes apart on opposite sides of local midnight stay on separate days', () => {
+  const midnight = new Date(2026, 11, 15).getTime();
+  const data = fixture([entry(midnight - 7 * minute, 5), entry(midnight + minute, 3, 2)], {
+    budget: null,
+    rounding: exact,
+  });
+  const { week } = report(data, { day: midnight, period: 'week' }, addDays(midnight, 1));
+  assert.equal(week[0].billable, 5 * minute);
+  assert.equal(week[1].billable, 3 * minute);
+});
+
 test('a weekly bar spans the full local day even through daylight saving changes', () => {
   for (const sunday of [
     new Date(2026, 2, 8),

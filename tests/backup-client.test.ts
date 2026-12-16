@@ -74,6 +74,51 @@ test('billing worker reads historical terms and enforces export privacy at write
   assert.doesNotMatch(readFileSync(file, 'utf8'), /Private note|135|USD|rate|amount/i);
 });
 
+test('historical worker reports preserve the live window and refresh it after external edits', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-window-'));
+  const store = new Tracker(databasePath(dir));
+  const client = new BackupClient(dir, join(import.meta.dirname, 'backup-worker.mjs'));
+  t.after(async () => {
+    await client.terminate();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  store.commit({ kind: 'create', name: 'Client', color: 0, icon: 0, pinned: false, start: false });
+  const recent = new Date();
+  recent.setDate(recent.getDate() - 1);
+  recent.setHours(12, 0, 0, 0);
+  const older = new Date(2020, 1, 5, 12).getTime();
+  function save(start: number, minutes: number, id?: number) {
+    store.commit({ kind: 'save', projectId: 1, id, start, end: start + minutes * 60000, note: '' });
+  }
+  save(older, 20);
+  save(recent.getTime(), 10);
+  async function minutes(day: number) {
+    const reply = await client.run({ kind: 'billing-report', query: { day, period: 'day' } });
+    return reply.report!.totals.tracked / 60000;
+  }
+  assert.equal(await minutes(recent.getTime()), 10);
+  assert.equal(await minutes(older), 20);
+  assert.equal(await minutes(recent.getTime()), 10);
+  save(recent.getTime(), 15, 2);
+  assert.equal(await minutes(recent.getTime()), 15);
+
+  // PRAGMA data_version only changes for writes by other connections.
+  // The worker itself commits imports and restores.
+  const file = join(dir, 'import.csv');
+  const iso = (offset: number) => new Date(recent.getTime() + offset * 60000).toISOString();
+  writeFileSync(file, 'Project,Start,End\nClient,' + iso(60) + ',' + iso(65));
+  assert.equal((await client.run({ kind: 'csv-read', file })).transfer?.sessions, 1);
+  const imported = await client.run({ kind: 'csv-commit' });
+  assert.equal(await minutes(recent.getTime()), 20);
+  const before = imported.status!.items.find((i) => i.kind === 'import')!;
+  const revision = 1;
+  const { preview } = await client.run({ kind: 'preview', file: before.file, revision });
+  const restored = await client.run({ kind: 'restore', token: preview!.token, revision, resume: false });
+  assert.equal(restored.restored, true);
+  assert.equal(await minutes(recent.getTime()), 15);
+});
+
 test(
   'Worker exit resolves every pending job and respawns on the next request',
   { timeout: 10000 },

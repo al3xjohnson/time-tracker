@@ -1,5 +1,6 @@
+import type { Tracker } from './store';
 import type { Budget } from './billing-model';
-import { budgetPeriod, dateKey, indexPolicies, rounded, price } from './billing';
+import { budgetPeriod, dateKey, hour, indexPolicies, rounded, price } from './billing';
 import { minute } from './duration';
 import { addDays, dayStart, type Data } from './model';
 
@@ -49,6 +50,7 @@ function pieces(data: Data, from: number, until: number, now: number) {
   // Always advance with addDays, including weeks with a DST transition.
   type CalendarDay = {
     key: string;
+    midnight: number;
     next: number;
     policies: Map<number, ReturnType<typeof rules.at>>;
     periods: Partial<Record<Budget['period'], { from: number; until: number }>>;
@@ -57,12 +59,28 @@ function pieces(data: Data, from: number, until: number, now: number) {
   function localDay(day: number) {
     let found = calendar.get(day);
     if (!found) {
-      found = { key: dateKey(day), next: addDays(day, 1), policies: new Map(), periods: {} };
+      found = {
+        key: dateKey(day),
+        midnight: day,
+        next: addDays(day, 1),
+        policies: new Map(),
+        periods: {},
+      };
       calendar.set(day, found);
     }
     return found;
   }
-  const calendarDay = (time: number) => (calendar.has(time) ? time : dayStart(time));
+  // Adjacent projects often visit the same hours of history. Only reuse a
+  // local day inside its actual boundaries (midnight can fall mid-hour).
+  const byHour = new Map<number, CalendarDay>();
+  function calendarDay(time: number) {
+    const bucket = Math.floor(time / hour);
+    const cached = byHour.get(bucket);
+    if (cached && time >= cached.midnight && time < cached.next) return cached.midnight;
+    const midnight = dayStart(time);
+    byHour.set(bucket, localDay(midnight));
+    return midnight;
+  }
   function policy(id: number, day: number) {
     const { policies, key } = localDay(day);
     let terms = policies.get(id);
@@ -76,7 +94,7 @@ function pieces(data: Data, from: number, until: number, now: number) {
     const { projectId, start, end, billableMinutes } = entry;
     const stop = end ?? now;
     if (start >= until || stop <= from || stop <= start) continue;
-    const first = dayStart(start);
+    const first = calendarDay(start);
     const original = policy(projectId, first);
     const manual = billableMinutes != null;
     const atStart = original.billable && (manual || original.rounding.scope === 'entry');
@@ -254,9 +272,46 @@ export function ledger(data: Data, from: number, until: number, now: number, cha
   };
 }
 
+// The same live window can serve several reports and automatic backups.
+// Never replace its entries when loading a period outside that window.
+export function historyEntries(
+  store: Pick<Tracker, 'entriesBetween'>,
+  data: Data,
+  {
+    first,
+    visible,
+    until,
+    starts,
+    dayOnly = false,
+  }: {
+    first: number;
+    visible: number;
+    until: number;
+    starts: ReadonlyMap<number, number>;
+    dayOnly?: boolean;
+  },
+) {
+  if (data.since === undefined || first >= data.since) return data.entries;
+  // Use a single end-time range when every project needs the same history.
+  // Otherwise seek each project's earlier work from its own budget boundary.
+  const shared =
+    !dayOnly &&
+    starts.size === data.projects.length &&
+    data.projects.every((p) => starts.get(p.id) === first);
+  return store.entriesBetween(first, until, {
+    omitNotes: true,
+    prior: starts.size && !shared ? { through: visible, starts, dayOnly } : undefined,
+  });
+}
+
 // Include work before the report when a week, quarter, custom or lifetime
 // allowance can span its left edge. Database reads stay in the worker.
-export function historyStart(data: Pick<Data, 'billing' | 'settings'>, from: number, until: number) {
+export function historyStart(
+  data: Pick<Data, 'billing' | 'settings'>,
+  from: number,
+  until: number,
+  starts?: Map<number, number>,
+) {
   let first = from;
   const ending = new Map<number, number>();
   for (const {
@@ -271,7 +326,11 @@ export function historyStart(data: Pick<Data, 'billing' | 'settings'>, from: num
     const at = Math.max(from, start);
     if (at >= until) continue;
     const period = budgetPeriod(budget, at, data.settings.sundayStart);
-    if (period) first = Math.min(first, dayStart(period.from));
+    if (period) {
+      const since = dayStart(period.from);
+      first = Math.min(first, since);
+      if (starts && since < (starts.get(projectId) ?? from)) starts.set(projectId, since);
+    }
   }
   return first;
 }
