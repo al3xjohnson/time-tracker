@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Tracker } from '../src/store';
 import { Service } from '../src/service';
+import { initialTerms } from '../src/billing-model';
 import { addDays, weekStart, receiveUpdate, type Action, type Entry, type State } from '../src/model';
 
 const project = { kind: 'create', name: 'North', start: false, color: 2, icon: 1, pinned: true } as const;
@@ -62,6 +63,32 @@ test('each edit patch reconstructs the committed live window, retaining unaffect
   );
 });
 
+test('published edits include committed overrides and reload changed billing policies', (t) => {
+  const db = new Tracker(':memory:', () => now);
+  let view: State;
+  const service = new Service(db, (state, patch) => {
+    const update = patch ? { ...patch, revision: state.revision, pending: state.pending } : state;
+    view = receiveUpdate(view, update)!;
+    assert.deepEqual(view, { ...db.current(), revision: state.revision, pending: null });
+    assert.deepEqual(view, state);
+  });
+  t.after(() => service.close());
+  view = service.snapshot();
+  const act = (action: Action) => service.dispatch(view.revision, action);
+  const billing = { effective: '2026-12-01', terms: { ...initialTerms, billable: true, rate: 75 } };
+  act({ ...project, billing });
+  const save = { kind: 'save', projectId: 1, start: now - 60000, end: now, note: '' } as const;
+  act({ ...save, billableMinutes: 15 });
+  assert.equal(view.entries[0].billableMinutes, 15);
+  act({ ...save, id: 1, billableMinutes: 0 });
+  act({ ...save, id: 1, note: 'No charge' });
+  assert.equal(view.entries[0].billableMinutes, 0);
+  act({ ...save, id: 1, billableMinutes: null });
+  assert.ok(!('billableMinutes' in view.entries[0]));
+  act({ kind: 'hideAmounts', value: true });
+  assert.equal(view.billing?.hideAmounts, true);
+});
+
 test('indexed time queries agree with all rows at ties, gaps and week boundaries', (t) => {
   const db = new Tracker(':memory:', () => now);
   t.after(() => db.close());
@@ -117,6 +144,15 @@ test('indexed time queries agree with all rows at ties, gaps and week boundaries
         );
         assert.deepEqual(db.importEntries(p, from, until).sort(byId), touching.sort(byId));
         for (const id of [0, ...rows.filter((e) => e.projectId === p).map((e) => e.id)]) {
+          const neighbors = all.filter((e) => e.projectId === p && e.id !== id);
+          const max = 8640000000000000;
+          assert.deepEqual(db.editBounds(p, id, from, until), {
+            earliest: Math.max(0, ...neighbors.filter((e) => e.start < until).map((e) => e.end ?? max)),
+            latest: Math.min(
+              max,
+              ...neighbors.filter((e) => e.end === null || e.end > from).map((e) => e.start),
+            ),
+          });
           assert.equal(
             db.overlaps(p, from, until, id),
             expected.some((e) => e.id !== id && e.projectId === p),

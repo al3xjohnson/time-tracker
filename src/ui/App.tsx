@@ -32,7 +32,7 @@ import {
   live,
 } from './shared';
 import { Timers } from './Timers';
-import { useBudgets } from './Billing';
+import { useBudgets, useReportLoader } from './Billing';
 import { Day, History, Reports, Projects, Settings } from './Views';
 import { Bot } from './Integrations';
 import { Highlights, useHighlights } from './Highlights';
@@ -277,6 +277,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [error, setError] = useState('');
   const [message, notify] = useState('');
   const budgets = useBudgets(state, now, notify, page);
+  const loadReport = useReportLoader(state, today);
   const [undo, setUndo] = useState<{ entry: Entry; revision: number; count: number }>();
   const stopping = useRef<number | null>(null);
   const submitting = useRef<number | null>(null);
@@ -471,6 +472,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   });
   const ui: UI = {
     billingEnabled,
+    loadReport,
     budgets,
     theme,
     setTheme: async (next) => {

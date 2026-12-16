@@ -1,7 +1,7 @@
 import { currencyDigits, hour } from './billing';
 import type { BillingReport, ChartPoint } from './billing-report';
 import { minute } from './duration';
-import { addDays, summary, type Project, type Entry } from './model';
+import { addDays, type summary, type Project, type Entry } from './model';
 
 export type Metric = 'tracked' | 'billable' | 'earnings';
 export type Measure = Metric | 'compare';
@@ -18,12 +18,28 @@ export type Series = {
 
 // Without billing policies the week is already available in the renderer.
 export function trackedWeek(entries: Entry[], from: number, now: number): BillingReport['week'] {
-  return Array.from({ length: 7 }, (_, i) => {
-    const day = addDays(from, i);
-    const { total, totals } = summary(entries, day, addDays(day, 1), now);
-    const byProject = Object.fromEntries([...totals].map(([id, tracked]) => [id, { tracked, earnings: {} }]));
-    return { day, tracked: total, billable: 0, earnings: {}, byProject };
-  });
+  const days = Array.from({ length: 8 }, (_, i) => addDays(from, i));
+  const week: BillingReport['week'] = days.slice(0, 7).map((day) => ({
+    day,
+    tracked: 0,
+    billable: 0,
+    earnings: {},
+    byProject: {},
+  }));
+  // The graph needs only tracked time. Split each overlapping entry at
+  // local midnights without sorting the same history for each day.
+  for (const { start, end, projectId } of entries) {
+    const stop = end ?? now;
+    if (start >= days[7] || stop <= from) continue;
+    for (let i = 0; i < week.length && days[i] < stop; i++) {
+      const tracked = Math.min(stop, days[i + 1]) - Math.max(start, days[i]);
+      if (tracked <= 0) continue;
+      const point = week[i];
+      point.tracked += tracked;
+      (point.byProject[projectId] ??= { tracked: 0, earnings: {} }).tracked += tracked;
+    }
+  }
+  return week;
 }
 
 // Keep the worker snapshot immutable. Only tracked time advances between commits.

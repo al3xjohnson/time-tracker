@@ -1,4 +1,4 @@
-import { hour, dateKey, policyAt, rounded, budgetPeriod, hasBillableProject } from './billing';
+import { hour, dateKey, indexPolicies, rounded, budgetPeriod, hasBillableProject } from './billing';
 import type { BillingChange, Rounding } from './billing-model';
 import { type Meter, ledger } from './ledger';
 import { addDays, dayStart } from './model';
@@ -27,8 +27,10 @@ export type BudgetUpdate = {
 // portion of the timer without another database read.
 export function loadMeters(store: Pick<Tracker, 'current' | 'entriesBetween'>, now: number) {
   const data = store.current();
+  const policies = indexPolicies(data.billing);
   const day = dayStart(now),
     until = addDays(day, 1);
+  const today = dateKey(day);
   const meters: LiveMeter[] = [];
   const active = new Set<number>();
   const overnight = new Set<number>();
@@ -41,7 +43,7 @@ export function loadMeters(store: Pick<Tracker, 'current' | 'entriesBetween'>, n
     // Show its own meter alongside the fresh period until the timer stops.
     const entry = running.get(p.id);
     if (billingEnabled && entry && entry.start < day) {
-      const origin = policyAt(data.billing, p.id, dateKey(entry.start));
+      const origin = policies.at(p.id, dateKey(entry.start));
       if (origin.rounding.scope === 'entry' && origin.budget?.basis === 'billable') {
         const previous = budgetPeriod(origin.budget, entry.start, data.settings.sundayStart);
         if (previous && previous.until <= day) {
@@ -50,7 +52,7 @@ export function loadMeters(store: Pick<Tracker, 'current' | 'entriesBetween'>, n
         }
       }
     }
-    const { budget } = policyAt(data.billing, p.id, dateKey(day));
+    const { budget } = policies.at(p.id, today);
     if (!budget) continue;
     const period = budgetPeriod(budget, day, data.settings.sundayStart);
     if (!period) continue;
@@ -84,12 +86,12 @@ export function loadMeters(store: Pick<Tracker, 'current' | 'entriesBetween'>, n
       meter.active = timer;
       continue;
     }
-    const initial = policyAt(data.billing, id, dateKey(start));
+    const initial = policies.at(id, dateKey(start));
     if (initial.billable && initial.rounding.scope === 'entry') {
       if (start >= meter.from) meter.active = { ...timer, rounding: initial.rounding };
       continue;
     }
-    const { rounding } = policyAt(data.billing, id, dateKey(day));
+    const { rounding } = policies.at(id, today);
     meter.active = {
       ...timer,
       since: Math.max(day, start),
@@ -100,7 +102,7 @@ export function loadMeters(store: Pick<Tracker, 'current' | 'entriesBetween'>, n
   }
   for (const id of overnight) {
     const entry = running.get(id)!;
-    const { rounding } = policyAt(data.billing, id, dateKey(entry.start));
+    const { rounding } = policies.at(id, dateKey(entry.start));
     meters.push({
       ...closed.meter(id, entry.start)!,
       startPeriod: true,
@@ -109,9 +111,7 @@ export function loadMeters(store: Pick<Tracker, 'current' | 'entriesBetween'>, n
   }
   for (const meter of meters) {
     const date = dateKey(meter.startPeriod ? meter.active!.since : day);
-    const history = data.billing!.policies.filter(
-      (p) => p.projectId === meter.projectId && p.effective <= date,
-    );
+    const history = policies.history(meter.projectId).filter((p) => p.effective <= date);
     meter.allowanceSince = allowanceStart(history, meter.budget.minutes);
   }
   return meters;

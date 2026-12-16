@@ -5,6 +5,7 @@ import { cp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { require as tsRequire } from 'tsx/cjs/api';
 import { highlightDefines } from '../scripts/highlights.mjs';
 import {
   launchElectron,
@@ -64,6 +65,7 @@ try {
       web,
       updates: [],
       history: [],
+      reports: [],
       bounds: [],
       backups: [],
       actions: [],
@@ -79,6 +81,7 @@ try {
     for (const channel of ['act', 'snapshot', 'backup', 'setup', 'updates']) ipcMain.removeHandler(channel);
     ipcMain.handle('snapshot', () => f.state);
     ipcMain.handle('updates', (_, op) => defer(f.updates, op));
+    ipcMain.handle('billing-report', (_, query, revision) => defer(f.reports, { query, revision }));
     ipcMain.handle('history', (_, day, revision) => defer(f.history, { day, revision }));
     ipcMain.handle('edit-bounds', (_, ...args) => defer(f.bounds, args));
     ipcMain.handle('act', (_, revision, action) => defer(f.actions, { revision, action }));
@@ -724,6 +727,62 @@ try {
     await accessibility.detach();
   }
   console.log('Offscreen controls and labels passed');
+
+  // Keep the same project visible in both weeks. Its disclosure must
+  // close even though its button and summary can be reused.
+  const prior = now - 7 * 86400000;
+  await update({
+    since: undefined,
+    entries: [state.entries[0], { ...state.entries[0], id: 81, start: prior - 120000, end: prior }],
+  });
+  await go('Week');
+  const weeklyProject = page.locator('.time-project > summary');
+  await weeklyProject.press('Enter');
+  await page.locator('.time-project[open] .report-day').waitFor();
+  await page.getByTitle('Previous week').click();
+  await gone(page.locator('.time-project[open]'));
+  assert.match(await weeklyProject.innerText(), /2m|2 min/);
+  await page.getByTitle('Next week').click();
+  assert.equal(await page.locator('.time-project[open]').count(), 0);
+
+  const { report } = tsRequire('../src/billing-report.ts', import.meta.url);
+  const calculated = page.locator('.reporthead');
+  async function completeReport(time = now) {
+    await see('Calculating report…');
+    await nextFrame();
+    const requests = await pending('reports');
+    assert.equal(requests.length, 1);
+    const [{ query, revision }] = requests;
+    assert.equal(revision, state.revision);
+    assert.equal(query.period, 'month');
+    await reply('reports', report(state, query, time));
+    await calculated.waitFor();
+  }
+  await go('Month');
+  await see('Calculating report…');
+  await nextFrame();
+  await reply('reports', Error('Unavailable'));
+  await go('Try again');
+  await completeReport();
+  await go('Day');
+  await go('Month');
+  await calculated.waitFor();
+  assert.deepEqual(await pending('reports'), []);
+  // Neither a new committed revision nor an active timer can use that copy.
+  await update({ entries: [{ ...state.entries[0], end: null }] });
+  await completeReport();
+  await go('Day');
+  await go('Month');
+  await completeReport();
+  await update({ entries: [] });
+  await completeReport();
+  await go('Day');
+  const tomorrow = now + 86400000;
+  await page.clock.setFixedTime(tomorrow);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await go('Month');
+  await completeReport(tomorrow);
+  console.log('Report retries, reuse, timer changes and date rollover passed');
 
   await page.evaluate(() => window.dispose());
   await gone(page.locator('.td'));

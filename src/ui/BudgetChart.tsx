@@ -6,13 +6,11 @@ import type { BudgetPace } from '../billing-report';
 import { budgetTime, thresholdTime, usage } from '../budget';
 import { addDays, dayStart } from '../model';
 import { cadence, periodName } from './Billing';
+import { dateFormatter } from './shared';
 
-const shortDate = (day: number, year = false) =>
-  new Date(day).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: year ? 'numeric' : undefined,
-  });
+const date = dateFormatter({ month: 'short', day: 'numeric' });
+const withYear = dateFormatter({ month: 'short', day: 'numeric', year: 'numeric' });
+const shortDate = (day: number, year = false) => (year ? withYear : date)(day);
 // Calendar columns have equal width, including 23- and 25-hour local days.
 function ordinal(t: number) {
   const d = new Date(t);

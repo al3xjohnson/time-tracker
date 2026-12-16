@@ -6,15 +6,27 @@ import { usage, budgetTime, type BudgetUpdate, type LiveMeter } from '../budget'
 import { billableHoursMs, type Charge, type Meter } from '../ledger';
 import { dayStart, type Entry, type Project, type State } from '../model';
 import { minute, type TimeRange } from '../duration';
-import { api, compact, span, type UI } from './shared';
+import { api, compact, clockFormat, monthLabel, running, span, type UI } from './shared';
 
+const amounts = new Map<string, Intl.NumberFormat>();
+let locale = clockFormat;
 export function moneyValue(amount: number, currency: string, rate = false) {
-  return new Intl.NumberFormat(undefined, {
-    style: 'currency',
-    currency,
-    currencyDisplay: 'narrowSymbol',
-    ...(rate && { maximumFractionDigits: 4 }),
-  }).format(rate ? amount : amount / 10 ** currencyDigits(currency));
+  if (locale !== clockFormat) {
+    amounts.clear();
+    locale = clockFormat;
+  }
+  const key = rate ? currency + ':rate' : currency;
+  let formatter = amounts.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency,
+      currencyDisplay: 'narrowSymbol',
+      ...(rate && { maximumFractionDigits: 4 }),
+    });
+    amounts.set(key, formatter);
+  }
+  return formatter.format(rate ? amount : amount / 10 ** currencyDigits(currency));
 }
 export function money(amount: number, currency: string, rate = false) {
   const value = moneyValue(amount, currency, rate);
@@ -29,20 +41,37 @@ export function moneyList(amounts: Money) {
       .join(' · ') || '—'
   );
 }
+// Each window owns a small set of completed reports. Replacing the loader
+// isolates in-flight work from a newer revision, local date or time zone.
+export function useReportLoader(state: State, today: number) {
+  const { revision } = state;
+  const live = running(state).length > 0;
+  return useMemo<UI['loadReport']>(() => {
+    const reports = new Map<string, BillingReport>();
+    return async (query) => {
+      const key = query.period + ':' + query.day;
+      const cached = reports.get(key);
+      // Each visit gets a fresh identity for the expanded project and chart.
+      if (cached) return { ...cached };
+      const report = await api.billingReport(query, revision);
+      if ((!live || report.until <= today) && dayStart(report.at) === today) {
+        reports.set(key, report);
+        if (reports.size > 5) reports.delete(reports.keys().next().value!);
+      }
+      return report;
+    };
+  }, [revision, today, live, clockFormat]);
+}
+
 export function useReport(ui: UI, period: Period, enabled = true) {
-  const {
-    date: day,
-    state: { revision },
-    now,
-  } = ui;
+  const { date: day, loadReport } = ui;
   const [attempt, retry] = useState(0);
-  const today = dayStart(now);
-  const request = useMemo(() => ({ day, period }), [day, period, revision, today, attempt, enabled]);
+  const request = useMemo(() => ({ day, period }), [day, period, loadReport, attempt, enabled]);
   const [reply, setReply] = useState<{ request: typeof request; report?: BillingReport }>();
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    void api.billingReport(request, revision).then(
+    void loadReport(request).then(
       (report) => {
         if (active) setReply({ request, report });
       },
@@ -122,7 +151,7 @@ export function periodName(m: Meter) {
     case 'quarter':
       return 'Q' + (Math.floor(new Date(m.from).getMonth() / 3) + 1) + ' ' + new Date(m.from).getFullYear();
     case 'month':
-      return new Date(m.from).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+      return monthLabel(m.from);
   }
 }
 export const cadence = {

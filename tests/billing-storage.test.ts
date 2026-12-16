@@ -375,6 +375,33 @@ test('a damaged live profile can never produce a misleading plain backup', (t) =
   }
 });
 
+test('format 2 checksums match an explicit zero with and without project terms', (t) => {
+  const { store, backups } = profile(t);
+  store.apply(create);
+  store.apply({ ...entry, billableMinutes: 0 });
+  const check = () => {
+    const { projects, entries, settings, billing } = store.snapshot();
+    const saved = backups.create('manual');
+    const original = JSON.stringify([
+      2,
+      saved.created,
+      'manual',
+      projects,
+      entries,
+      settings.seconds,
+      settings.shortcuts,
+      settings.sundayStart,
+      ...(billing ? [billing] : []),
+    ]);
+    assert.equal(saved.checksum, createHash('sha256').update(original).digest('hex'));
+  };
+  assert.equal(store.snapshot().billing, undefined);
+  check();
+  store.apply({ ...update, billing });
+  assert.equal(store.snapshot().billing?.policies.length, 1);
+  check();
+});
+
 test('format 2 rejects damaged, orphaned, duplicate and invalid billing data even under a forged checksum', (t) => {
   const { store, backups } = profile(t);
   store.apply({ ...create, billing });

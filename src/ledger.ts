@@ -1,5 +1,5 @@
 import type { Budget } from './billing-model';
-import { budgetPeriod, dateKey, policyAt, rounded, price } from './billing';
+import { budgetPeriod, dateKey, indexPolicies, rounded, price } from './billing';
 import { minute } from './duration';
 import { addDays, dayStart, type Data } from './model';
 
@@ -44,11 +44,33 @@ export function billableHoursMs(row: Charge) {
 function pieces(data: Data, from: number, until: number, now: number) {
   const rows: Piece[] = [];
   const days = new Map<string, Piece>();
-  const policies = new Map<string, ReturnType<typeof policyAt>>();
+  const rules = indexPolicies(data.billing);
+  // Reuse calendar boundaries and the effective policy on each local day.
+  // Always advance with addDays, including weeks with a DST transition.
+  type CalendarDay = {
+    key: string;
+    next: number;
+    policies: Map<number, ReturnType<typeof rules.at>>;
+    periods: Partial<Record<Budget['period'], { from: number; until: number }>>;
+  };
+  const calendar = new Map<number, CalendarDay>();
+  function localDay(day: number) {
+    let found = calendar.get(day);
+    if (!found) {
+      found = { key: dateKey(day), next: addDays(day, 1), policies: new Map(), periods: {} };
+      calendar.set(day, found);
+    }
+    return found;
+  }
+  const calendarDay = (time: number) => (calendar.has(time) ? time : dayStart(time));
   function policy(id: number, day: number) {
-    const key = id + ':' + day;
-    if (!policies.has(key)) policies.set(key, policyAt(data.billing, id, dateKey(day)));
-    return policies.get(key)!;
+    const { policies, key } = localDay(day);
+    let terms = policies.get(id);
+    if (!terms) {
+      terms = rules.at(id, key);
+      policies.set(id, terms);
+    }
+    return terms;
   }
   for (const entry of data.entries) {
     const { projectId, start, end, billableMinutes } = entry;
@@ -59,11 +81,11 @@ function pieces(data: Data, from: number, until: number, now: number) {
     const manual = billableMinutes != null;
     const atStart = original.billable && (manual || original.rounding.scope === 'entry');
     for (let day = Math.max(first, from); day < stop && day < until;) {
-      const next = addDays(day, 1);
+      const next = localDay(day).next;
       const left = Math.max(day, start),
         right = Math.min(next, stop),
         tracked = right - left;
-      const current = policy(projectId, day);
+      const current = day === first ? original : policy(projectId, day);
       const part: Piece = {
         projectId,
         entryId: entry.id,
@@ -112,6 +134,8 @@ function pieces(data: Data, from: number, until: number, now: number) {
   return {
     rows: rows.sort((a, b) => a.end - b.end || a.start - b.start || a.projectId - b.projectId),
     policy,
+    calendarDay,
+    localDay,
     days,
   };
 }
@@ -183,17 +207,22 @@ function account(row: Piece, meter: Meter | undefined, decisions: Map<string, st
   return line;
 }
 export function ledger(data: Data, from: number, until: number, now: number, chargeFrom = from) {
-  const { rows, policy, days } = pieces(data, from, until, now);
+  const { rows, policy, calendarDay, localDay, days } = pieces(data, from, until, now);
   const balances = new Map<number, Balance[]>();
   const decisions = new Map(data.billing?.reviews.map((r) => [r.projectId + ':' + r.key, r.decision]));
   const result: Charge[] = [];
   function meter(projectId: number, asOf: number): Meter | undefined {
-    const { budget } = policy(projectId, dayStart(asOf));
+    const day = calendarDay(asOf);
+    const { budget } = policy(projectId, day);
     if (!budget) return;
-    const period = budgetPeriod(budget, asOf, data.settings.sundayStart);
+    const { next, periods } = localDay(day);
+    const period =
+      budget.period === 'custom'
+        ? budgetPeriod(budget, asOf, data.settings.sundayStart)
+        : (periods[budget.period] ??= budgetPeriod(budget, asOf, data.settings.sundayStart));
     if (!period) return;
     const history = balances.get(projectId) ?? [];
-    const end = before(history, addDays(dayStart(asOf), 1));
+    const end = before(history, next);
     const start = before(history, period.from);
     return { projectId, budget, ...period, used: end[budget.basis] - start[budget.basis] };
   }

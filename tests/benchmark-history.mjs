@@ -73,6 +73,11 @@ async function measureHistory(store) {
   const entry = store.entry(size / 10 + 1);
   const recent = store.entry(size);
   const { start, end } = entry;
+  const bounds = measure('Edit bounds', () => store.editBounds(entry.projectId, entry.id, start, end));
+  assert.deepEqual(bounds, {
+    earliest: store.entry(entry.id - 10).end,
+    latest: store.entry(entry.id + 10).start,
+  });
   const found = measure('Older interval', () => store.entriesBetween(start, end));
   assert.deepEqual(
     found.map((e) => e.id),

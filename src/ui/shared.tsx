@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { budgetTime, type BudgetUpdate } from '../budget';
 import type { Period } from '../billing';
+import type { BillingQuery, BillingReport } from '../billing-report';
 import {
   Layers,
   Trophy,
@@ -89,6 +90,7 @@ export type Editor =
   | { kind: 'delete'; id: number };
 export type UI = {
   billingEnabled: boolean;
+  loadReport: (query: BillingQuery) => Promise<BillingReport>;
   budgets?: BudgetUpdate;
   update?: UpdateStatus;
   updateBannerVisible: boolean;
@@ -155,7 +157,7 @@ export function dateFormatter(options: Intl.DateTimeFormatOptions) {
     return format.format(time);
   };
 }
-const monthLabel = dateFormatter({ month: 'long', year: 'numeric' });
+export const monthLabel = dateFormatter({ month: 'long', year: 'numeric' });
 const label = (length: 'short' | 'long', year?: 'numeric') =>
   dateFormatter({
     weekday: length,

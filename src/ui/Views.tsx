@@ -17,7 +17,7 @@ import {
 import type { LiveMeter } from '../budget';
 import type { Charge } from '../ledger';
 import type { State } from '../model';
-import { policyAt, dateKey } from '../billing';
+import { indexPolicies, dateKey } from '../billing';
 import {
   type UI,
   pages,
@@ -111,7 +111,8 @@ const ProjectRow = memo(function ProjectRow({
   setArchived,
   time,
   active,
-  billing,
+  policies,
+  hidden,
   billingEnabled,
   meters,
   loading,
@@ -123,7 +124,8 @@ const ProjectRow = memo(function ProjectRow({
   setArchived: (value: boolean) => void;
   time: string;
   active: boolean;
-  billing: State['billing'];
+  policies: ReturnType<typeof indexPolicies>;
+  hidden?: boolean;
   meters?: LiveMeter[];
   loading: boolean;
   failed?: boolean;
@@ -131,7 +133,7 @@ const ProjectRow = memo(function ProjectRow({
   columns: string;
 }) {
   const { archived } = p;
-  const policy = policyAt(billing, p.id, dateKey(now));
+  const policy = policies.at(p.id, dateKey(now));
   const edit = () => open({ kind: 'project', project: p });
   return (
     <div className={'project entry ' + columns} style={style(p.color)}>
@@ -139,7 +141,7 @@ const ProjectRow = memo(function ProjectRow({
         <Name p={p} onClick={edit} />
         <small>{archived ? 'Archived' : time + ' today'}</small>
       </div>
-      {billingEnabled && <ProjectRate p={p} policy={policy} hidden={billing?.hideAmounts} open={open} />}
+      {billingEnabled && <ProjectRate p={p} policy={policy} hidden={hidden} open={open} />}
       <ProjectBudget
         p={p}
         open={open}
@@ -199,7 +201,8 @@ export function Projects({ ui }: { ui: UI }) {
   const columns = 'project-columns' + (billingEnabled ? '' : ' tracking-only');
   const meters = useProjectMeters(ui.budgets);
   const today = dayStart(now);
-  const data = summary(state.entries, dayStart(now), now, now);
+  const policies = useMemo(() => indexPolicies(state.billing), [state.billing]);
+  const data = summary(state.entries, today, now, now);
   return (
     <>
       <Heading title={pages.projects[0]}>
@@ -226,7 +229,8 @@ export function Projects({ ui }: { ui: UI }) {
           setArchived={setArchived}
           time={span(data.totals.get(p.id) ?? 0)}
           columns={columns}
-          billing={state.billing}
+          policies={policies}
+          hidden={state.billing?.hideAmounts}
           billingEnabled={billingEnabled}
           meters={meters.get(p.id)}
           now={live(state, p) ? now : today}
@@ -699,17 +703,16 @@ export function Day({ ui }: { ui: UI }) {
     </>
   );
 }
-export function Reports({ ui }: { ui: UI }) {
-  const dayTab = useRef<HTMLButtonElement>(null);
-  const charts = useReportCharts();
-  function openDay(day: number) {
-    ui.setDate(day);
-    ui.setPeriod('day');
-    dayTab.current?.focus();
-  }
+function TimeReport({
+  ui,
+  charts,
+  openDay,
+}: {
+  ui: UI;
+  charts: ReturnType<typeof useReportCharts>;
+  openDay: (day: number) => void;
+}) {
   const week = ui.period === 'week';
-  const monthly = ui.period === 'month';
-  const hasBudgets = ui.state.billing?.policies.some((p) => p.terms.budget?.basis === 'tracked');
   const { now, state, date } = ui,
     from = week ? weekStart(date, state.settings.sundayStart) : date,
     until = addDays(from, week ? 7 : 1);
@@ -717,24 +720,7 @@ export function Reports({ ui }: { ui: UI }) {
   const projects = state.projects
     .filter((p) => d.totals.has(p.id))
     .sort((a, b) => d.totals.get(b.id)! - d.totals.get(a.id)!);
-  const periods = (
-    <div className="seg" role="group" aria-label="Report period">
-      {(['day', 'week', 'month'] as const).map((v) => (
-        <button
-          key={v}
-          ref={v === 'day' ? dayTab : undefined}
-          className={ui.period === v ? 'picked' : ''}
-          aria-pressed={ui.period === v}
-          onClick={() => ui.setPeriod(v)}
-        >
-          {v[0].toUpperCase() + v.slice(1)}
-        </button>
-      ))}
-    </div>
-  );
-  const picker = monthly ? <MonthPicker ui={ui} /> : <Picker ui={ui} weekly={week} />;
-  const detailed = monthly || ui.billingEnabled || hasBudgets;
-  const days = week && !detailed ? trackedWeek(state.entries, from, now) : [];
+  const days = week ? trackedWeek(state.entries, from, now) : [];
   const list = (trend?: ProjectTrend) => (
     <>
       <div className={trend ? 'trend-columns groupname' : 'groupname'}>
@@ -743,7 +729,8 @@ export function Reports({ ui }: { ui: UI }) {
       </div>
       {projects.map((p) => (
         <ReportProject
-          key={ui.period + ':' + from + ':' + p.id}
+          key={p.id}
+          periodStart={from}
           project={p}
           trend={trend}
           className="time-project"
@@ -789,34 +776,65 @@ export function Reports({ ui }: { ui: UI }) {
       {!projects.length && <Empty>No time tracked in this period</Empty>}
     </>
   );
+
+  return (
+    <>
+      <Stats data={d} report />
+      {week ? (
+        <ReportCharts ui={ui} days={days} charts={charts} select={openDay}>
+          {list}
+        </ReportCharts>
+      ) : (
+        <>
+          <Strip data={d} ui={ui} />
+          {list()}
+        </>
+      )}
+    </>
+  );
+}
+export function Reports({ ui }: { ui: UI }) {
+  const dayTab = useRef<HTMLButtonElement>(null);
+  const charts = useReportCharts();
+  function openDay(day: number) {
+    ui.setDate(day);
+    ui.setPeriod('day');
+    dayTab.current?.focus();
+  }
+  const week = ui.period === 'week';
+  const monthly = ui.period === 'month';
+  const hasBudgets = ui.state.billing?.policies.some((p) => p.terms.budget?.basis === 'tracked');
+  const periods = (
+    <div className="seg" role="group" aria-label="Report period">
+      {(['day', 'week', 'month'] as const).map((v) => (
+        <button
+          key={v}
+          ref={v === 'day' ? dayTab : undefined}
+          className={ui.period === v ? 'picked' : ''}
+          aria-pressed={ui.period === v}
+          onClick={() => ui.setPeriod(v)}
+        >
+          {v[0].toUpperCase() + v.slice(1)}
+        </button>
+      ))}
+    </div>
+  );
+  const picker = monthly ? <MonthPicker ui={ui} /> : <Picker ui={ui} weekly={week} />;
+  const detailed = monthly || ui.billingEnabled || hasBudgets;
   return (
     <>
       <div className="report-toolbar">
         <h1 tabIndex={-1}>{pages.reports[0]}</h1>
         {picker}
         {periods}
-        <ReportExport key={ui.period + ':' + date + ':' + ui.billingEnabled} ui={ui} />
+        <ReportExport key={ui.period + ':' + ui.date + ':' + ui.billingEnabled} ui={ui} />
       </div>
       <HistoryStatus ui={ui} />
       {detailed ? (
         <BillingReportView ui={ui} openDay={openDay} charts={charts} />
       ) : (
         ui.historyStatus !== 'loading' &&
-        ui.historyStatus !== 'error' && (
-          <>
-            <Stats data={d} report />
-            {week ? (
-              <ReportCharts ui={ui} days={days} charts={charts} select={openDay}>
-                {list}
-              </ReportCharts>
-            ) : (
-              <>
-                <Strip data={d} ui={ui} />
-                {list()}
-              </>
-            )}
-          </>
-        )
+        ui.historyStatus !== 'error' && <TimeReport ui={ui} charts={charts} openDay={openDay} />
       )}
     </>
   );

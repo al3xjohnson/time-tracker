@@ -71,9 +71,32 @@ export function termsAt(data: BillingData | undefined, projectId: number, day: s
     )?.terms ?? initialTerms
   );
 }
-export function policyAt(data: BillingData | undefined, projectId: number, day: string) {
-  const terms = termsAt(data, projectId, day);
+function resolvePolicy(terms: BillingTerms, data: BillingData | undefined, day: string) {
   return { ...terms, rounding: terms.rounding ?? defaultAt(data, day) };
+}
+export function policyAt(data: BillingData | undefined, projectId: number, day: string) {
+  return resolvePolicy(termsAt(data, projectId, day), data, day);
+}
+
+// Keep this index local to a calculation. A single report can resolve
+// thousands of dates against the same set of project policies.
+export function indexPolicies(data: BillingData | undefined) {
+  const byProject = new Map<number, BillingData['policies']>();
+  for (const rule of data?.policies ?? []) {
+    const changes = byProject.get(rule.projectId) ?? [];
+    changes.push(rule);
+    byProject.set(rule.projectId, changes);
+  }
+  const history = (id: number) => byProject.get(id) ?? [];
+  const fallback = data?.defaults.length ? undefined : resolvePolicy(initialTerms, data, '');
+  return {
+    history,
+    at(id: number, day: string) {
+      const terms = effective(byProject.get(id), day)?.terms;
+      if (!terms && fallback) return fallback;
+      return resolvePolicy(terms ?? initialTerms, data, day);
+    },
+  };
 }
 export function rounded(ms: number, rounding: Rounding) {
   if (rounding.mode === 'off') return ms;

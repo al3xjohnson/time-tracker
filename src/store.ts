@@ -160,7 +160,7 @@ export class Tracker {
         SELECT start FROM sessions WHERE projectId=:projectId AND id<>:entryId AND end>:start
         ORDER BY end,start LIMIT 1
       ),:max), COALESCE((
-        SELECT start FROM sessions WHERE projectId=:projectId AND id<>:entryId AND end IS NULL
+        SELECT start FROM sessions INDEXED BY one_running WHERE projectId=:projectId AND id<>:entryId AND end IS NULL
       ),:max)) AS latest
     `,
     ).get({ projectId, entryId, start, end, max: 8640000000000000 })!;
