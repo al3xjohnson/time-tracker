@@ -162,6 +162,25 @@ test('desktop permission is checked again on test and only OS settings can open'
   }
 });
 
+test('Windows first use posts only on request and rechecks the newly registered sender', async (t) => {
+  for (const [setting, expected] of [
+    ['Enabled', 'sent'],
+    ['DisabledForApplication', 'disabled'],
+    ['NoSenderRecord', 'unconfirmed'],
+  ]) {
+    const options = { toastSetting: 'NoSenderRecord' };
+    const { invoke, calls } = await desktop(t, options);
+    assert.equal(await invoke('check-alert-permission'), 'first-use');
+    assert.equal(calls.notifications, undefined);
+    const pending = invoke('test-budget-alert');
+    await flush();
+    options.toastSetting = setting;
+    calls.notifications[0].emit('show');
+    assert.equal(await pending, expected);
+    assert.equal(calls.notifications.length, 1);
+  }
+});
+
 test('quiet banners and policy blocks do not send, and unknown permissions cannot confirm delivery', async (t) => {
   const mac = await desktop(t, { platform: 'darwin', macPermission: 'quiet' });
   assert.equal(await mac.invoke('test-budget-alert'), 'quiet');

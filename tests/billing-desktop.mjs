@@ -205,58 +205,6 @@ try {
   await verifyAlerts(['50% 10h', '75% 15h', ...defaults]);
   await point(75).click();
   await point(50).click();
-  if (process.platform === 'win32' && process.env.RUNNER_ENVIRONMENT === 'github-hosted') {
-    const probe = await app.evaluate(async () => {
-      const { execFile } = process.getBuiltinModule('node:child_process');
-      const { promisify } = process.getBuiltinModule('node:util');
-      const { join } = process.getBuiltinModule('node:path');
-      const root = process.env.SystemRoot;
-      if (!root) return 'Missing SystemRoot';
-      const results = [];
-      const init = String.raw`$ErrorActionPreference='Stop'
-$id = 'app.clockstitch.test.' + [guid]::NewGuid().ToString('N')
-$key = 'HKCU:\Software\Classes\AppUserModelId\' + $id
-function Check-Toast {
-  $n=[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier($id)
-  try { $n.get_Setting().ToString() } catch { $_.Exception.Message }
-}
-'initial'
-Check-Toast
-New-Item -Path $key | Out-Null
-try {
-  New-ItemProperty -Path $key -Name DisplayName -Value 'Clockstitch test' | Out-Null
-  'registered'
-  Check-Toast
-  $xml=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(4)
-  $xml.LoadXml('<toast><visual><binding template="ToastText01"><text id="1">Notification check</text></binding></visual><audio silent="true"/></toast>')
-  $toast=[Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications,ContentType=WindowsRuntime]::new($xml)
-  $toast.SuppressPopup=$true
-  $n=[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id)
-  try { $n.Show($toast) } catch { $_.Exception.Message }
-  Get-Service Wpn* | Select-Object Name,Status | Out-String
-  Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications' -ErrorAction SilentlyContinue | Select-Object ToastEnabled | Out-String
-  Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings' -ErrorAction SilentlyContinue | Measure-Object | Select-Object Count
-  'after toast'
-  Check-Toast
-  try { $n.Hide($toast) } catch { $_.Exception.Message }
-} finally { Remove-Item -LiteralPath $key }
-`;
-      for (const command of [init]) {
-        try {
-          const r = await promisify(execFile)(
-            join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-            ['-NoProfile', '-NonInteractive', '-Command', command],
-            { windowsHide: true, timeout: 5000 },
-          );
-          results.push([typeof r, r.stdout, r.stderr]);
-        } catch (e) {
-          results.push([e.code, e.stdout, e.stderr ?? e.message]);
-        }
-      }
-      return results;
-    });
-    console.log('Windows notification API diagnostic', JSON.stringify(probe));
-  }
   const sendDesktop = dialog.getByLabel('Send desktop alerts');
   assert.equal(await dialog.getByRole('button', { name: 'Test alert' }).count(), 0);
   await app.evaluate(({ ipcMain, shell }) => {

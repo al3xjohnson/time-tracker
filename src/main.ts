@@ -780,11 +780,18 @@ async function nativePermission(): Promise<AlertPermission> {
           '-NoProfile',
           '-NonInteractive',
           '-Command',
-          `[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier('${notificationId}').Setting.ToString()`,
+          `$ErrorActionPreference = 'Stop'
+$n = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier('${notificationId}')
+try { $n.get_Setting().ToString() } catch {
+  if ($_.Exception.GetBaseException().HResult -ne 0x80070490) { throw }
+  'NoSenderRecord'
+}`,
         ],
         { windowsHide: true, timeout: 5000 },
       );
       const status = stdout.trim();
+      // Before the first toast Windows can return ERROR_NOT_FOUND even with a valid shortcut.
+      if (status === 'NoSenderRecord') return 'first-use';
       if (status === 'Enabled') return 'allowed';
       if (
         ['DisabledForApplication', 'DisabledForUser', 'DisabledByGroupPolicy', 'DisabledByManifest'].includes(
@@ -815,7 +822,11 @@ async function testAlert(): Promise<AlertDelivery> {
     'This test leaves your projects and timers unchanged.',
     true,
   );
-  return permission === 'unknown' && result === 'sent' ? 'unconfirmed' : result;
+  if (result !== 'sent') return result;
+  // Only an explicit test may post a notification to establish the Windows sender.
+  const current = permission === 'first-use' ? await checkAlertPermission() : permission;
+  if (current === 'disabled' || current === 'quiet') return current;
+  return current === 'allowed' ? 'sent' : 'unconfirmed';
 }
 
 function desktopBudgetAlert(title: string, body: string, test = false): Promise<AlertDelivery> {

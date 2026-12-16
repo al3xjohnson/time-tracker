@@ -434,6 +434,7 @@ const alertMessages = {
   checking: 'Checking notification permission…',
   sending: 'Sending…',
   allowed: '',
+  'first-use': 'Click Test alert so Windows can register Clockstitch and check notification settings.',
   disabled:
     'Notifications are off for Clockstitch. Turn them on in system settings, then click Test alert. In-app alerts still work.',
   quiet: 'Notification banners are off. Turn on banners for Clockstitch, then click Test alert.',
