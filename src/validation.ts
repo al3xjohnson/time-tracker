@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import { colors, symbolNames } from './project-style';
 import { billingActions, billingChangeSchema, overrideSchema } from './billing-model';
 import { assistants, type Assistant } from './model';
 
@@ -14,8 +15,16 @@ export const projectFields = {
     .min(1)
     .max(64)
     .refine((n) => !/\p{Cc}/u.test(n)),
-  color: z.number().int().min(0).max(6),
-  icon: z.number().int().min(0).max(7),
+  color: z
+    .number()
+    .int()
+    .min(0)
+    .max(colors.length - 1),
+  icon: z
+    .number()
+    .int()
+    .min(0)
+    .max(symbolNames.length - 1),
   pinned: z.boolean(),
 };
 const clientAccess = z.enum(['read', 'ask', 'routine']);
