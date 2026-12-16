@@ -235,20 +235,28 @@ export function Tile({ p }: { p: Project }) {
 export function Name({
   p,
   sub,
+  active,
   onClick,
   simple = false,
 }: {
   p: Project;
-  sub?: ReactNode;
+  sub?: string | false;
+  active?: boolean;
   onClick: () => void;
   simple?: boolean;
 }) {
   return (
-    <button title={'Edit ' + p.name} className="name" onClick={onClick}>
+    <button
+      title={'Edit ' + p.name}
+      aria-label={sub ? p.name + ' ' + sub : p.name}
+      className="name"
+      onClick={onClick}
+    >
       {simple ? <span className="dot" /> : <Tile p={p} />}
       <span className="stack">
         <span className="cut">{p.name}</span>
-        {sub && <small className="cut">{sub}</small>}
+        {sub && ' '}
+        {sub && <small className={active ? 'cut on' : 'cut'}>{sub}</small>}
       </span>
     </button>
   );

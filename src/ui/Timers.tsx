@@ -58,7 +58,8 @@ const TimerRow = memo(function TimerRow({
     <div className={'project ' + (compact ? 'fastrow' : 'timerow')} style={style(p.color)}>
       <Name
         p={p}
-        sub={current && sub ? <span className="on">{sub}</span> : sub}
+        sub={sub}
+        active={!!current}
         onClick={() => (compact ? api.show('edit:' + p.id) : open({ kind: 'project', project: p }))}
       />
       <div className="row">

@@ -691,12 +691,15 @@
     padding: 11px 0;
     border-bottom: 1px solid var(--line);
   }
-  /* Keep every row searchable and keyboard accessible while Chromium skips
-     offscreen layout and paint. Existing minimum heights reserve their space. */
-  :is(.timerow, .fastrow, .project.entry, .timeline-row):nth-child(n + 16) {
-    content-visibility: auto;
-    contain-intrinsic-block-size: auto 0px;
+  /* Contain timer updates without hiding offscreen controls from screen readers.
+     Only skip the contents of labeled buttons and decorative icons. */
+  :is(.timerow, .fastrow):nth-child(n + 16) {
+    contain: content;
     overflow-clip-margin: 6px;
+  }
+  :is(.project.entry, .timeline-row:nth-child(n + 16)) :is(.action[aria-label], .iconbutton[title]),
+  .project.entry > .tile {
+    content-visibility: auto;
   }
   .entry {
     display: flex;
@@ -2310,12 +2313,15 @@ select {
     font-size: 12px;
   }
 }
+/* At high zoom the stacked controls need their natural height. */
+@container stage (width > 590px) {
+  #root .td :is(.project.entry, :is(.timerow, .timeline-row):nth-child(n + 16)) .name[aria-label] {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 40px;
+  }
+}
 @container stage (max-width: 590px) {
   #root .td.list {
-    /* Stacked controls have variable heights at high zoom. */
-    :is(.timerow, .project.entry):nth-child(n + 16) {
-      content-visibility: visible;
-    }
     .update-banner {
       padding: 10px 16px;
       gap: 8px;

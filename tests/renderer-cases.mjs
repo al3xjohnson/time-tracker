@@ -591,6 +591,51 @@ try {
   }
   console.log('Assistant undo and entry request confirmations passed');
 
+  // Check Chromium's accessibility tree before scrolling or focusing a row.
+  // Keyboard focus alone can reveal content that a screen reader cannot find.
+  const many = Array.from({ length: 80 }, (_, i) => ({
+    ...projects[0],
+    id: i + 1,
+    name: 'Sample ' + (i + 1),
+  }));
+  await go('Timers');
+  await update({
+    projects: many,
+    entries: many.map(({ id }) => ({ id, projectId: id, start: now - 60000, end: now, note: 'Note ' + id })),
+  });
+  const accessibility = await page.context().newCDPSession(page);
+  try {
+    await accessibility.send('Accessibility.enable');
+    for (const screen of ['Timers', 'Time entries', 'Timeline', 'Projects', 'Reports']) {
+      if (screen !== 'Timers') await go(screen);
+      await nextFrame();
+      const { nodes } = await accessibility.send('Accessibility.getFullAXTree');
+      const role = screen === 'Reports' ? 'StaticText' : 'button';
+      const names = new Set(
+        nodes.filter((n) => !n.ignored && n.role.value === role).map((n) => n.name?.value),
+      );
+      const check = (label) =>
+        assert.ok(names.has(label), screen + ' is missing ' + label + ' from the accessibility tree');
+      for (const { id, name } of many) {
+        if (screen === 'Reports') check(name);
+        else if (screen === 'Time entries') {
+          check(name + ' Note ' + id);
+          check('Edit ' + name + ' time entry');
+        } else {
+          check('Start ' + name);
+          if (screen === 'Projects') {
+            check(name);
+            check('Unpin ' + name);
+            check('Edit ' + name);
+          }
+        }
+      }
+    }
+  } finally {
+    await accessibility.detach();
+  }
+  console.log('Offscreen controls and labels passed');
+
   await page.evaluate(() => window.dispose());
   await gone(page.locator('.td'));
   await saveWindowCoverage(app);
