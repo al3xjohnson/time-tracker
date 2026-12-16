@@ -41,6 +41,8 @@ Stop if the hashes differ, your computer reports malware or an administrator blo
 
 Choose **Create your first project**, enter a name, check **Start timer now** and select **Create project**. To keep a project at the top of the list, click its name and choose **Color, icon and pin → Pin to top**.
 
+Open **Color, icon and pin** to choose from 12 colors and 24 icons. Preview your choice beside the project name in [light](screenshots/project-light.png) or [dark](screenshots/project-dark.png) mode. The mini timer shows the same icon. New projects suggest the least used color among active projects.
+
 [![Timers with two projects running alongside two stopped projects](screenshots/timers.png)](screenshots/README.md)
 
 ### Switch projects or run both
