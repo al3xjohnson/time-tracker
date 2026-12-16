@@ -63,7 +63,7 @@ Use `npm run lint`, `npm run format:check` and `npm audit --audit-level=high` be
 
 ## Measuring responsiveness
 
-The timer screen loads entries from the start of the previous calendar week (Monday) plus every open timer. A Sunday or Monday report uses the same week boundary in the calendar, database history and local connector. SQLite loads older weeks on demand. Starting, switching and stopping send just the committed rows to both windows. Each window fetches a fresh snapshot if it misses an update. A separate worker handles backup creation, validation and restore. During restore, Clockstitch temporarily blocks competing edits. It continues to commit timer changes with full SQLite synchronization.
+The timer screen loads entries from the start of the previous calendar week (Monday) plus every open timer. A Sunday or Monday report uses the same week boundary in the calendar, database history and local connector. SQLite loads older weeks on demand. Timer actions, edits, deletions, changes to existing projects and preferences send only the committed changes to both windows. Each window fetches a fresh snapshot if it misses an update. The main window can reuse up to three historical weeks at the same revision. A separate worker handles backup creation, validation and restore. During restore, Clockstitch temporarily blocks competing edits. It continues to commit timer changes with full SQLite synchronization.
 
 Run `npm run build` followed by `npm run test:performance` to measure a local build with 100,000 entries. The test measures 24 start and stop clicks, then repeats the series while requesting a manual backup. Timing starts at the renderer click and ends when React updates the button after the database commit. It excludes physical input and display latency.
 
@@ -77,6 +77,17 @@ Run `npm run build` followed by `npm run test:performance` to measure a local bu
 The older-day measurement starts at the date input event and ends when the requested entry is visible in the renderer. It includes the history request, SQLite read and React update. The log also reports the elapsed time including Playwright, whose visibility checks can be spaced 500 ms apart. The older day is measured once.
 
 Both timer limits apply with and without a backup. If a series exceeds either limit, the test logs the result and repeats the series up to twice. It reports startup time separately. Compare runs on the same hardware under similar load.
+
+### Comparing revisions
+
+Run the same two scripts in each checkout with the same Node and Electron versions. If the older checkout predates the benchmarks, copy just these scripts into its tests directory. Alternate which build runs first and compare the median across several runs on the same machine. Both benchmarks use temporary profiles. Timings vary by hardware and load, so the regular performance limits above still apply.
+
+| Command | Scope |
+| --- | --- |
+| `node --import tsx tests/benchmark-history.mjs` | Uses 100,000 sessions on ten projects. Measures SQLite interval and day reads, a note update, two-row CSV previews with adjacent or widely separated dates, assistant activity and a start/stop pair. The standard run also creates and validates a manual backup, exports a CSV file and previews the full export. Add `--million` to exercise one million sessions without the full-file operations. |
+| `node --import tsx tests/benchmark-desktop.mjs` | Run `npm run build` first. Measures 24 clicks in each window and seven trips through entries, the editor, Timeline, Reports, Projects and Settings. The default profile has 160 projects and 180 entries per day. Set `CLOCKSTITCH_BENCH_PROJECTS` to `10` or `1000` to try 50 or 450 daily entries, respectively. All three profiles have 100,000 sessions. |
+
+The history script times the local operations after a warm-up. Its CSV measurement includes reading the file and preparing the preview. It excludes the picker, approval and import commit. The desktop script times a click through the matching DOM change, including any IPC and SQLite work on that path. It excludes physical input and screen refresh. Check each result separately. A large change in an old interval lookup may have little effect on a timer click.
 
 ## Release test results
 
