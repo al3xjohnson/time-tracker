@@ -748,7 +748,9 @@ try {
   await p.getByText('Automatic backups are on').waitFor();
   await p.getByTitle('Settings · New release highlights').waitFor();
   await saveWindowCoverage(app);
+  // Electron can finish navigation before Playwright switches to the new document.
   await win.evaluate((w) => w.loadURL('about:blank'));
+  await p.waitForURL('about:blank', { timeout: actionTimeout });
   await assert.rejects(
     p.evaluate(() => window.clockstitch.get()),
     /Invalid sender/,
