@@ -511,11 +511,11 @@ const TimelineRow = memo(function TimelineRow({
     } else groups.push({ left, right, items: [entry] });
   }
   return (
-    <div className="timeline-row">
-      <div className="project linetitle" style={style(p.color)}>
+    <div className="project timeline-row" style={style(p.color)}>
+      <div className="linetitle">
         <Name p={p} simple onClick={() => open({ kind: 'project', project: p })} sub={time} />
       </div>
-      <div className="project lane" style={style(p.color)}>
+      <div className="lane">
         {groups.map(({ left, right, items }) => {
           const e = items[0];
           const multiple = items.length > 1;

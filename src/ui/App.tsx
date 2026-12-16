@@ -296,13 +296,16 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         // A full snapshot can replace the whole database, including the
         // meaning of existing project and entry IDs.
         if (!('changed' in message)) setHistory([]);
-        // Apply a timer click's committed revision immediately so the next
-        // click can see it even while the IPC acknowledgement is in flight.
+        // Apply timer and project changes immediately so another click sees
+        // the committed revision while the acknowledgement is in flight.
         const pending = submitting.current;
         if (
           'changed' in message &&
           pending?.revision === next.revision - 1 &&
-          (pending.kind === 'start' || pending.kind === 'stop' || pending.kind === 'stopAll')
+          (pending.kind === 'start' ||
+            pending.kind === 'stop' ||
+            pending.kind === 'stopAll' ||
+            pending.kind === 'update')
         ) {
           flushSync(() => setState(next));
         } else setState(next);
