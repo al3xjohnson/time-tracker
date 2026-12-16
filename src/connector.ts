@@ -1,9 +1,10 @@
+import { projectFields, timeFields } from './validation';
 import { readProfile } from './helper-profiles';
 import { connectorRoot, profileDir } from './profile';
 import { request } from './connector-client';
 import { homedir } from 'node:os';
 import { z } from 'zod';
-import { projectFields, timeFields, type Tool } from './model';
+import type { Tool } from './model';
 import { parseCommand } from './commands';
 import { version } from '../package.json';
 

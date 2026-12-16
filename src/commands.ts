@@ -1,4 +1,5 @@
-import { projectFields, toolSchema, type Tool } from './model';
+import { projectFields, toolSchema } from './validation';
+import type { Tool } from './model';
 export function bridgeAddress(platform: NodeJS.Platform, suffix: string) {
   return platform === 'win32' ? '\\\\.\\pipe\\Clockstitch-' + suffix : '/tmp/clockstitch-' + suffix + '.sock';
 }

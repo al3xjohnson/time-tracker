@@ -1,3 +1,4 @@
+import { projectFields } from './validation';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   constants,
@@ -18,7 +19,6 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import {
-  projectFields,
   dayStart,
   type BackupItem,
   type BackupKind,
@@ -36,11 +36,15 @@ const version = 1;
 const hour = 3600000;
 const id = z.number().int().positive();
 const instant = z.number().int().nonnegative().max(8640000000000000);
+const session = z.strictObject({
+  id,
+  projectId: id,
+  start: instant,
+  end: instant.nullable(),
+  note: z.string().max(500),
+});
 const content = z.strictObject({
   projects: z.array(z.strictObject({ ...projectFields, id, archived: z.boolean() })),
-  entries: z.array(
-    z.strictObject({ id, projectId: id, start: instant, end: instant.nullable(), note: z.string().max(500) }),
-  ),
   settings: z.strictObject({
     seconds: z.boolean(),
     shortcuts: z.boolean(),
@@ -66,10 +70,13 @@ function fingerprint(data: Data, created: number, kind: BackupKind) {
 }
 
 function validateRows(data: Data) {
-  if (!content.safeParse(data).success) throw Error(invalid);
+  const { entries, ...metadata } = data;
+  if (!content.safeParse(metadata).success || !Array.isArray(entries)) throw Error(invalid);
   const projects = new Map(data.projects.map((p) => [p.id, p]));
   const earliest = new Map<number, number>();
-  for (const e of data.entries) {
+  // Parse one row at a time so validation never clones the entire history.
+  for (const e of entries) {
+    if (!session.safeParse(e).success) throw Error(invalid);
     const p = projects.get(e.projectId);
     if (!p || (e.end === null && p.archived) || (e.end !== null && e.start > e.end)) throw Error(invalid);
     // readData returns newest first. A session must end by the next start in this project.

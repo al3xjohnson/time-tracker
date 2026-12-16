@@ -529,6 +529,8 @@ test('Header integrity, schema and row invariants are independently enforced', a
     "UPDATE projects SET name=''",
     'UPDATE projects SET archived=1',
     'UPDATE sessions SET projectId=987',
+    'ALTER TABLE sessions ADD COLUMN extra TEXT',
+    "UPDATE sessions SET note=printf('%0501d',1)",
     'INSERT INTO sessions(projectId,start,end) SELECT projectId,start-60000,start+1 FROM sessions',
     'PRAGMA ignore_check_constraints=ON;UPDATE sessions SET end=start-1',
   ]) {

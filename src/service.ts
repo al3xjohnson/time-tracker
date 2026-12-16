@@ -1,3 +1,4 @@
+import { schema, toolSchema } from './validation';
 import { randomUUID } from 'node:crypto';
 import { minute, suggestRange } from './duration';
 import type { Change } from './connections';
@@ -11,16 +12,14 @@ import {
   type Action,
   type Proposal,
   type Data,
-  type Entry,
-  mergeTimers,
+  type DataPatch,
+  applyPatch,
   type Tool,
   ordered,
   projectKey,
   dayStart,
   weekStart,
   summary,
-  schema,
-  toolSchema,
 } from './model';
 
 type Pending = {
@@ -41,7 +40,7 @@ export class Service {
   private data: Data;
   constructor(
     private store: Tracker,
-    private onChange: (s: State, changed?: Entry[]) => void,
+    private onChange: (s: State, patch?: DataPatch) => void,
     private timeout = 45000,
     private transfer?: (op: 'import' | 'export', signal: AbortSignal, clientId: number) => Promise<unknown>,
     private clock: () => number = Date.now,
@@ -87,18 +86,21 @@ export class Service {
     }
   }
   private apply(action: Action, change?: Change) {
-    const changed = this.store.commit(action, change);
-    if (changed && this.data.since === this.store.currentSince()) {
-      this.data = { ...this.data, entries: mergeTimers(this.data.entries, changed) };
-      return changed;
-    }
-    this.data = this.store.current();
+    const changes = this.store.commit(action, change);
+    const patch = this.data.since === this.store.currentSince() ? changes : undefined;
+    this.data = patch ? applyPatch(this.data, patch) : this.store.current();
+    return { patch, entry: changes?.changed[0] };
   }
-  private publish(changed?: Entry[]) {
+  private publish(patch?: DataPatch, clientId?: number) {
+    // A patch carries no client list. Send a snapshot when a client first connects.
+    if (clientId !== undefined && !this.connected.has(clientId)) {
+      this.connected.add(clientId);
+      patch = undefined;
+    }
     this.refreshConnections();
     if (!this.clients.length) this.connected.clear();
     this.revision++;
-    this.onChange(this.snapshot(), changed);
+    this.onChange(this.snapshot(), patch);
   }
   private cancel(message: string) {
     const current = this.pending;
@@ -118,14 +120,14 @@ export class Service {
     signal: AbortSignal,
     clientId: number,
     requestKey?: string,
-  ): { result: unknown; changed?: Entry[] } {
+  ): { result: unknown; patch?: DataPatch } {
     const { op, source } = request;
     if (op === 'import' || op === 'export')
       return { result: Promise.resolve().then(() => this.transfer!(op, signal, clientId)) };
     const change = { op, source, automatic, request: requestKey };
     if (request.op === 'create') {
       const count = this.data.projects.length;
-      this.apply(
+      const { patch } = this.apply(
         {
           kind: 'create',
           name: request.name,
@@ -136,26 +138,27 @@ export class Service {
         },
         change,
       );
-      return { result: { projectId: this.data.projects.at(-1)!.id, created: true, running: false } };
+      return { patch, result: { projectId: this.data.projects.at(-1)!.id, created: true, running: false } };
     }
     const id = request.projectId;
     if (request.op === 'add') {
-      this.apply({ kind: 'save', projectId: id, start: request.start, end: request.end, note: '' }, change);
-      const entry = this.store
-        .entriesBetween(request.start, request.end)
-        .find((e) => e.projectId === id && e.start === request.start && e.end === request.end)!;
+      const { entry, patch } = this.apply(
+        { kind: 'save', projectId: id, start: request.start, end: request.end, note: '' },
+        change,
+      );
       return {
+        patch,
         result: {
           projectId: id,
-          entryId: entry.id,
-          start: new Date(entry.start).toISOString(),
+          entryId: entry!.id,
+          start: new Date(request.start).toISOString(),
           end: new Date(request.end).toISOString(),
         },
       };
     }
     if (request.op === 'edit' || request.op === 'delete') {
       const entry = this.store.entry(request.entryId)!;
-      this.apply(
+      const { patch } = this.apply(
         request.op === 'delete'
           ? { kind: 'delete', id: entry.id }
           : {
@@ -168,18 +171,17 @@ export class Service {
             },
         change,
       );
-      return { result: { entryId: entry.id, changed: true } };
+      return { patch, result: { entryId: entry.id, changed: true } };
     }
-    const changed = this.apply(
+    const { patch } = this.apply(
       op === 'stop'
         ? { kind: 'stop', id }
         : { kind: 'start', id, mode: decision === 'allow' ? undefined : decision },
       change,
     );
-    // Timer updates carry no connection list, so a newly seen client needs a full update.
     return {
       result: { projectId: id, running: op === 'start', switched: decision === 'switch' },
-      changed: this.connected.has(clientId) ? changed : undefined,
+      patch,
     };
   }
   dispatch(revision: number, input: Action) {
@@ -187,7 +189,8 @@ export class Service {
     if (revision !== this.revision)
       throw Error('Timers or projects changed. Check the current list and try again.');
     const a = schema.parse(input);
-    let changed: Entry[] | undefined;
+    let patch: DataPatch | undefined;
+    let clientId: number | undefined;
     if (a.kind === 'answer') {
       const p = this.pending;
       if (!p || p.request.id !== a.request) throw Error('Request is no longer active.');
@@ -200,16 +203,16 @@ export class Service {
       const needsChoice = op === 'start' && this.data.entries.some((e) => e.end === null);
       if (needsChoice !== (a.decision !== 'allow')) throw Error('Choose a timer action.');
       const done = this.perform(p.request, false, a.decision, p.signal, p.clientId, p.requestKey);
-      changed = done.changed;
-      this.connected.add(p.clientId);
+      patch = done.patch;
+      clientId = p.clientId;
       this.pending = null;
       p.cleanup();
       p.resolve(done.result);
     } else {
-      changed = this.apply(a);
+      patch = this.apply(a).patch;
       this.cancel('Clockstitch changed while approval was pending. Request again.');
     }
-    this.publish(changed);
+    this.publish(patch, clientId);
   }
   async tool(source: Source, input: Tool, signal: AbortSignal, connection?: unknown) {
     if (this.restoring) throw Error('Restore in progress. Try again shortly.');
@@ -228,8 +231,7 @@ export class Service {
       !this.connected.has(client.id) &&
       (a.op === 'check' || a.op === 'projects' || a.op === 'status' || a.op === 'report')
     ) {
-      this.connected.add(client.id);
-      this.publish();
+      this.publish(undefined, client.id);
     }
     if (a.op === 'check') {
       const now = this.clock();
@@ -247,21 +249,22 @@ export class Service {
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       };
     }
-    const active = entries.filter((e) => e.end === null);
-    const projectList = ordered(projects).map(({ id, name }) => ({
-      id,
-      name,
-      running: active.some((e) => e.projectId === id),
-    }));
-    if (a.op === 'projects') return { projects: projectList };
-    if (a.op === 'status')
+    if (a.op === 'projects') {
+      const running = new Set(entries.filter((e) => e.end === null).map((e) => e.projectId));
+      return { projects: ordered(projects).map(({ id, name }) => ({ id, name, running: running.has(id) })) };
+    }
+    if (a.op === 'status') {
+      const active = entries.filter((e) => e.end === null);
+      if (!active.length) return { running: [] };
+      const names = new Map(projects.map((p) => [p.id, p.name]));
       return {
         running: active.map((e) => ({
           id: e.projectId,
-          name: projects.find((p) => p.id === e.projectId)!.name,
+          name: names.get(e.projectId)!,
           since: new Date(e.start).toISOString(),
         })),
       };
+    }
     if (a.op === 'report') {
       const now = this.clock(),
         from = a.period === 'today' ? dayStart(now) : weekStart(now, settings.sundayStart),
@@ -283,16 +286,11 @@ export class Service {
     let routine = false;
     if (a.op === 'edit' || a.op === 'delete') {
       const e = this.store.entry(a.entryId);
-      if (!e || e.end === null || !projectList.some((p) => p.id === e.projectId))
+      if (!e || e.end === null || !projects.some((p) => p.id === e.projectId && !p.archived))
         throw Error('Choose a completed time entry on an active project.');
       const end = a.op === 'edit' ? e.start + a.minutes * minute : e.end;
       if (end > this.clock()) throw Error('Times cannot be in the future.');
-      if (
-        a.op === 'edit' &&
-        this.store
-          .entriesBetween(e.start, end)
-          .some((row) => row.id !== e.id && row.projectId === e.projectId)
-      )
+      if (a.op === 'edit' && this.store.overlaps(e.projectId, e.start, end, e.id))
         throw Error('This project already has a time entry during that time.');
       request = {
         ...base,
@@ -304,7 +302,7 @@ export class Service {
         previousEnd: e.end,
       };
     } else if (a.op === 'start' || a.op === 'stop' || a.op === 'add') {
-      const project = projectList.find((p) => p.id === a.id);
+      const project = projects.find((p) => p.id === a.id && !p.archived);
       if (!project) throw Error('Unknown or archived project.');
       if (a.op === 'add') {
         requestKey = String(client.id) + '/' + a.requestId;
@@ -319,8 +317,9 @@ export class Service {
         request = { ...base, op: 'add', projectId: a.id, ...range, overlap };
         routine = !overlap;
       } else {
-        if (project.running === (a.op === 'start'))
-          return { projectId: a.id, running: project.running, unchanged: true };
+        const active = entries.filter((e) => e.end === null);
+        const running = active.some((e) => e.projectId === a.id);
+        if (running === (a.op === 'start')) return { projectId: a.id, running, unchanged: true };
         request = { ...base, op: a.op, projectId: a.id };
         routine = a.op === 'stop' || active.length === 0;
       }
@@ -335,9 +334,8 @@ export class Service {
     }
     if (this.pending) throw Error('Another request is waiting for approval.');
     if (routine && client.access === 'routine') {
-      const { result, changed } = this.perform(request, true, 'allow', signal, client.id, requestKey);
-      this.connected.add(client.id);
-      this.publish(changed);
+      const { result, patch } = this.perform(request, true, 'allow', signal, client.id, requestKey);
+      this.publish(patch, client.id);
       return result;
     }
     return new Promise((resolve, reject) => {

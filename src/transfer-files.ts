@@ -43,7 +43,14 @@ export class TransferFiles {
     } catch {
       throw Error('Save the CSV as UTF-8 and try again.');
     }
-    this.preview = planImport(text, this.store.snapshot(), Date.now());
+    this.preview = planImport(
+      text,
+      {
+        projects: this.store.projects(),
+        entries: (project, first, last) => this.store.importEntries(project, first, last),
+      },
+      Date.now(),
+    );
     return counts(this.preview);
   }
   cancel() {
