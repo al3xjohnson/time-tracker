@@ -5,6 +5,14 @@ import { latestVersion } from './release-policy.mjs';
 export const catalogPath = 'src/ui/highlights.json';
 export const historyPath = 'src/ui/highlight-history.json';
 const icons = [
+  'Wallet',
+  'Gauge',
+  'ChartColumn',
+  'ChartPie',
+  'FileDown',
+  'Clock3',
+  'EyeOff',
+  'Zap',
   'Sparkles',
   'History',
   'Plug',
@@ -16,7 +24,7 @@ const icons = [
   'Timer',
   'PanelTop',
 ];
-const fields = ['id', 'title', 'description', 'icon', 'action', 'archive'];
+const fields = ['id', 'title', 'description', 'icon', 'action', 'archive', 'featured', 'includePrevious'];
 const text = (s) => typeof s === 'string' && s.trim().length > 0 && s === s.trim() && !/[\r\n]/.test(s);
 
 // A stable ID belongs to its first release, even after copy edits or a shortcut change.
@@ -41,7 +49,9 @@ export function planHighlights(catalog, history, version) {
       !text(item.title) ||
       !text(item.description) ||
       (item.icon !== undefined && !icons.includes(item.icon)) ||
-      (item.action !== undefined && !['assistants', 'copies'].includes(item.action)) ||
+      (item.action !== undefined && !['assistants', 'copies', 'projects'].includes(item.action)) ||
+      (item.featured !== undefined && typeof item.featured !== 'boolean') ||
+      (item.includePrevious !== undefined && typeof item.includePrevious !== 'boolean') ||
       (item.archive !== undefined && typeof item.archive !== 'boolean') ||
       Object.keys(item).some((field) => !fields.includes(field))
     )
@@ -80,6 +90,13 @@ export function planHighlights(catalog, history, version) {
   const groups = pending.length
     ? { [version ?? 'Unreleased']: pending.map((item) => item.id), ...history }
     : history;
+  for (const [release, ids] of Object.entries(groups)) {
+    const entries = ids.map((id) => byId.get(id));
+    if (entries.filter((item) => item.featured).length > 2)
+      throw Error('At most two featured highlights per release: ' + release);
+    if (entries.some((item) => item.includePrevious) && entries.some((item) => item.featured))
+      throw Error('Choose new featured highlights or carry forward the previous release: ' + release);
+  }
   const releases = Object.entries(groups).flatMap(([version, ids]) =>
     ids.map((id) => ({ ...byId.get(id), version })),
   );
@@ -88,10 +105,18 @@ export function planHighlights(catalog, history, version) {
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: 'pipe' }).trimEnd();
 
-// Tags predating What's new have no ledger. Only those releases use the checked-in seed.
+// Tags predating What’s new have no ledger. Use the checked-in history as their baseline.
 export function publishedHistory(tag, seed) {
   if (!git('ls-tree', '--name-only', tag, '--', historyPath)) return seed;
-  return JSON.parse(git('show', tag + ':' + historyPath));
+  const history = JSON.parse(git('show', tag + ':' + historyPath));
+  // The original 0.10.0 tag recorded only two cards. Backfill the missing
+  // features once, without consuming pending IDs or rewriting published tags.
+  if (tag === 'refs/tags/v0.10.0' && seed['0.10.0']) {
+    if (!history['0.10.0'].every((id) => seed['0.10.0'].includes(id)))
+      throw Error('Missing published highlight in 0.10.0');
+    history['0.10.0'] = seed['0.10.0'];
+  }
+  return history;
 }
 
 export function highlightDefines() {
