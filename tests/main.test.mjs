@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
 import { join, win32 } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
@@ -61,6 +61,24 @@ test('a second instance, unreadable initial snapshot and canceled recovery all s
   assert.doesNotMatch(canceled.calls.prompt.detail, /Running timers/);
   assert.equal(canceled.calls.quits, 1);
   assert.equal(canceled.windows.length, 0);
+});
+
+test('a reader holding the previous window state keeps a complete snapshot across resize', async (t) => {
+  const { main, paths, time } = await desktop(t);
+  const file = join(paths.userData, 'window-state.json');
+  const previous = JSON.stringify({ width: 800, height: 600, maximized: false });
+  writeFileSync(file, previous);
+  const reader = openSync(file, 'r');
+  try {
+    main.getNormalBounds = () => ({ x: 0, y: 25, width: 833, height: 614 });
+    main.isMaximized = () => false;
+    main.emit('resize');
+    time.take(300)();
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ...main.getNormalBounds(), maximized: false });
+    assert.equal(readFileSync(reader, 'utf8'), previous);
+  } finally {
+    closeSync(reader);
+  }
 });
 
 for (const platform of ['darwin', 'win32']) {
