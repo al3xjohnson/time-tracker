@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react';
-import { Pencil, ArrowUpRight, Maximize2, ChevronDown, Plus, Timer, PictureInPicture2 } from 'lucide-react';
+import { ArrowUpRight, Maximize2, ChevronDown, Plus, Timer, PictureInPicture2 } from 'lucide-react';
 import { dayStart, ordered, summary, type Entry, type Project } from '../model';
 import { BudgetWarning, MiniWarning, ProjectBudget, useProjectMeters } from './Billing';
 import type { LiveMeter } from '../budget';
@@ -14,6 +14,7 @@ import {
   Stats,
   Strip,
   Name,
+  icons,
   TimerButton,
   Brand,
   live,
@@ -26,35 +27,30 @@ import {
   pages,
   destinations,
 } from './shared';
+type TimerOptions = Pick<UI, 'open' | 'toggle' | 'billingEnabled'> & {
+  withBudgets: boolean;
+  format: (t: number) => string;
+  start: number;
+  seconds: boolean;
+};
 const TimerRow = memo(function TimerRow({
   p,
   meters,
-  withBudgets,
-  billingEnabled,
   now,
   current,
   last,
-  format,
-  start,
   total,
-  seconds,
-  open,
-  toggle,
+  options,
 }: {
   p: Project;
   meters?: LiveMeter[];
-  withBudgets: boolean;
-  billingEnabled: boolean;
   now: number;
   current?: Entry;
   last?: number | null;
-  format: (t: number) => string;
-  start: number;
   total: number;
-  seconds: boolean;
-  open: UI['open'];
-  toggle: UI['toggle'];
+  options: TimerOptions;
 }) {
+  const { withBudgets, billingEnabled, format, start, seconds, open, toggle } = options;
   const sub = compact
     ? undefined
     : current
@@ -68,7 +64,7 @@ const TimerRow = memo(function TimerRow({
     <>
       <div
         className={'project ' + (compact ? 'fastrow' : withBudgets ? 'timerow timed' : 'timerow')}
-        style={style(p.color)}
+        style={withBudgets ? style(p.color) : undefined}
       >
         <Name
           p={p}
@@ -87,7 +83,7 @@ const TimerRow = memo(function TimerRow({
               title={'Edit ' + p.name + ' time entry'}
               onClick={() => open({ kind: 'session', entry: current, date: start })}
             >
-              <Pencil />
+              {icons.edit}
             </button>
           )}
           {current && (
@@ -112,6 +108,40 @@ const TimerRow = memo(function TimerRow({
     </>
   );
 });
+// Keep fixed controls out of the per-second timer updates in both windows.
+const miniHeader = compact && (
+  <header className="pophead">
+    <Brand />
+    <div className="right">
+      <button className="iconbutton" title="Open Clockstitch" onClick={() => api.show('timers')}>
+        <Maximize2 />
+      </button>
+      <button className="iconbutton" title="Hide mini timer" onClick={() => api.hide()}>
+        <ChevronDown />
+      </button>
+    </div>
+  </header>
+);
+const miniLinks = compact && (
+  <nav className="appnav" aria-label="Open in Clockstitch">
+    {destinations.map((k) => {
+      const [label, I] = pages[k];
+      return (
+        <button className="navitem" key={k} onClick={() => api.show(k)}>
+          <I />
+          {label}
+        </button>
+      );
+    })}
+  </nav>
+);
+const miniAdd = compact && (
+  <button className="tlink" onClick={() => api.show('new')}>
+    <Plus />
+    New project
+  </button>
+);
+const reportArrow = <ArrowUpRight />;
 export function Timers({ ui }: { ui: UI }) {
   const { state, now, open } = ui;
   const start = dayStart(now),
@@ -122,42 +152,41 @@ export function Timers({ ui }: { ui: UI }) {
   const withBudgets =
     !compact &&
     (ui.budgets ? !!ui.budgets.meters.length : !!state.billing?.policies.some((row) => row.terms.budget));
-  const rows = projects.map((p) => {
+  const { billingEnabled, toggle } = ui;
+  const { seconds } = state.settings;
+  const options = useMemo(
+    () => ({ withBudgets, billingEnabled, format: clockFormat.format, start, seconds, open, toggle }),
+    [withBudgets, billingEnabled, clockFormat, start, seconds, open, toggle],
+  );
+  // Yesterday's stops aren't shown on a timer row. Reuse the idle rows
+  // while other projects tick or a new session arrives in either window.
+  const idle = useMemo(
+    () => projects.map((p) => <TimerRow key={p.id} p={p} options={options} now={options.start} total={0} />),
+    [projects, options],
+  );
+  const rows = projects.map((p, i) => {
     const current = live(state, p),
-      last = lastStop(state, p.id);
+      last = compact ? undefined : lastStop(state, p.id),
+      usage = meters.get(p.id),
+      total = data.totals.get(p.id) ?? 0;
+    if (!current && !total && !usage && !(last && last > start)) return idle[i];
     return (
       <TimerRow
         key={p.id}
         p={p}
-        meters={meters.get(p.id)}
-        withBudgets={withBudgets}
-        billingEnabled={ui.billingEnabled}
+        meters={usage}
+        options={options}
         now={current ? now : start}
         current={current}
         last={last}
-        format={clockFormat.format}
-        start={start}
-        total={data.totals.get(p.id) ?? 0}
-        seconds={state.settings.seconds}
-        open={open}
-        toggle={ui.toggle}
+        total={total}
       />
     );
   });
   if (compact)
     return (
       <div className="popup">
-        <header className="pophead">
-          <Brand />
-          <div className="right">
-            <button className="iconbutton" title="Open Clockstitch" onClick={() => api.show('timers')}>
-              <Maximize2 />
-            </button>
-            <button className="iconbutton" title="Hide mini timer" onClick={() => api.hide()}>
-              <ChevronDown />
-            </button>
-          </div>
-        </header>
+        {miniHeader}
         <main className="quick">
           <h1 className="sr-only">Mini timer</h1>
           <div className="spread">
@@ -168,26 +197,13 @@ export function Timers({ ui }: { ui: UI }) {
             {rows.length ? rows : <p>Add your first project to start tracking.</p>}
           </div>
           <div className="quickbottom">
-            <button className="tlink" onClick={() => api.show('new')}>
-              <Plus />
-              New project
-            </button>
+            {miniAdd}
             <div className="loc">
               Tracked today <b>{span(data.total)}</b>
             </div>
           </div>
         </main>
-        <nav className="appnav" aria-label="Open in Clockstitch">
-          {destinations.map((k) => {
-            const [label, I] = pages[k];
-            return (
-              <button className="navitem" key={k} onClick={() => api.show(k)}>
-                <I />
-                {label}
-              </button>
-            );
-          })}
-        </nav>
+        {miniLinks}
       </div>
     );
   if (!rows.length)
@@ -250,7 +266,7 @@ export function Timers({ ui }: { ui: UI }) {
         {withBudgets && <small className="budget-heading">Hour budget</small>}
         <small className="total-label">Time today</small>
       </div>
-      {rows}
+      <div>{rows}</div>
       <div className="daily">
         <div className="sumbar">
           <Stats data={data} />
@@ -262,7 +278,7 @@ export function Timers({ ui }: { ui: UI }) {
             }}
           >
             View today’s report
-            <ArrowUpRight />
+            {reportArrow}
           </button>
         </div>
         <Strip data={data} ui={ui} />

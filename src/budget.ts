@@ -1,10 +1,9 @@
 import { hour, dateKey, indexPolicies, rounded, budgetPeriod, hasBillableProject } from './billing';
 import type { BillingChange, Rounding } from './billing-model';
-import { type Meter, ledger } from './ledger';
+import { type Meter, type HistoryStore, ledger, historyEntries, trackedStart } from './ledger';
 import { addDays, dayStart } from './model';
 import { minute } from './duration';
 import { span } from './time-format';
-import type { Tracker } from './store';
 
 export type LiveMeter = Meter & {
   startPeriod?: boolean;
@@ -26,20 +25,28 @@ export type BudgetUpdate = {
 // The worker computes completed usage once after a write or a date change.
 // Both windows and the notification scheduler can then advance the open
 // portion of the timer without another database read.
-export function loadMeters(store: Pick<Tracker, 'current' | 'entriesBetween'>, now: number) {
+export function loadMeters(store: HistoryStore, now: number) {
   const data = store.current();
   const policies = indexPolicies(data.billing);
   const day = dayStart(now),
     until = addDays(day, 1);
   const today = dateKey(day);
   const meters: LiveMeter[] = [];
-  const active = new Set<number>();
+  const active = new Map<number, LiveMeter>();
+  const carried = new Set<number>();
   const overnight = new Set<number>();
-  const billingEnabled = hasBillableProject(data, day);
   const running = new Map(data.entries.filter((e) => e.end === null).map((e) => [e.projectId, e]));
+  const billingEnabled = [...running.values()].some((e) => e.start < day) && hasBillableProject(data, day);
+  const starts = new Map<number, number>();
+  const tracked = new Map<number, number>();
   let first = day;
+  function include(id: number, from: number) {
+    const since = dayStart(from);
+    first = Math.min(first, since);
+    if (since < (starts.get(id) ?? day)) starts.set(id, since);
+  }
   for (const p of data.projects) {
-    if (p.archived) continue;
+    if (p.archived || !policies.history(p.id).length) continue;
     // Entry rounding keeps charging the start date even after a reset.
     // Show its own meter alongside the fresh period until the timer stops.
     const entry = running.get(p.id);
@@ -49,7 +56,7 @@ export function loadMeters(store: Pick<Tracker, 'current' | 'entriesBetween'>, n
         const previous = budgetPeriod(origin.budget, entry.start, data.settings.sundayStart);
         if (previous && previous.until <= day) {
           overnight.add(p.id);
-          first = Math.min(first, dayStart(previous.from));
+          include(p.id, previous.from);
         }
       }
     }
@@ -57,27 +64,47 @@ export function loadMeters(store: Pick<Tracker, 'current' | 'entriesBetween'>, n
     if (!budget) continue;
     const period = budgetPeriod(budget, day, data.settings.sundayStart);
     if (!period) continue;
-    active.add(p.id);
-    first = Math.min(first, dayStart(period.from));
+    active.set(p.id, { projectId: p.id, budget, ...period, used: 0 });
+    if (entry && entry.start < day && budget.basis === 'billable') carried.add(p.id);
+    // Tracked allowances need only elapsed time. Keep short periods in the
+    // live window and preserve both periods for overnight billable timers.
+    if (
+      budget.basis === 'tracked' &&
+      store.trackedUsage &&
+      data.since !== undefined &&
+      period.from < data.since &&
+      !overnight.has(p.id)
+    ) {
+      tracked.set(p.id, trackedStart(period.from));
+    } else include(p.id, period.from);
   }
   if (!active.size && !overnight.size) return meters;
-  data.entries = (
-    first < data.since! ? store.entriesBetween(first, until, { omitNotes: true }) : data.entries
-  ).filter((e) => active.has(e.projectId) || overnight.has(e.projectId));
-  const closed = ledger(data, first, until, now, Infinity);
+  const totals = tracked.size ? store.trackedUsage!(tracked, until) : undefined;
+  const entries =
+    tracked.size === active.size && !overnight.size
+      ? []
+      : historyEntries(store, data, { first, visible: day, until, starts }).filter(
+          (e) => (active.has(e.projectId) && !tracked.has(e.projectId)) || overnight.has(e.projectId),
+        );
+  const closed = ledger({ ...data, entries }, first, until, now, Infinity);
   // For an overnight daily timer, include its earlier days' increments
   // in this period. They may share a rounding group with other sessions.
-  const throughYesterday = [...running.values()].some((e) => e.start < day)
+  const throughYesterday = carried.size
     ? ledger(
-        { ...data, entries: data.entries.map((e) => (e.end === null ? { ...e, end: day } : e)) },
+        {
+          ...data,
+          entries: entries
+            .filter((e) => carried.has(e.projectId))
+            .map((e) => (e.end === null ? { ...e, end: day } : e)),
+        },
         first,
         until,
         now,
         Infinity,
       )
     : closed;
-  for (const id of active) {
-    const meter: LiveMeter = closed.meter(id, day)!;
+  for (const [id, meter] of active) {
+    meter.used = totals?.get(id) ?? closed.meter(id, day)!.used;
     meters.push(meter);
     const entry = running.get(id);
     if (!entry) continue;
@@ -96,7 +123,7 @@ export function loadMeters(store: Pick<Tracker, 'current' | 'entriesBetween'>, n
     meter.active = {
       ...timer,
       since: Math.max(day, start),
-      prior: throughYesterday.meter(id, day)!.used - meter.used,
+      prior: start < day ? throughYesterday.meter(id, day)!.used - meter.used : 0,
       group: closed.dailyTracked(id, day),
       rounding,
     };
@@ -111,7 +138,7 @@ export function loadMeters(store: Pick<Tracker, 'current' | 'entriesBetween'>, n
     });
   }
   for (const meter of meters) {
-    const date = dateKey(meter.startPeriod ? meter.active!.since : day);
+    const date = meter.startPeriod ? dateKey(meter.active!.since) : today;
     const history = policies.history(meter.projectId).filter((p) => p.effective <= date);
     meter.allowanceSince = allowanceStart(history, meter.budget.minutes);
   }

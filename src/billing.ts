@@ -102,17 +102,21 @@ export function indexPolicies(data: BillingData | undefined) {
   for (const changes of byProject.values()) changes.sort((a, b) => a.effective.localeCompare(b.effective));
   const defaults = data?.defaults.toSorted((a, b) => a.effective.localeCompare(b.effective));
   const history = (id: number) => byProject.get(id) ?? [];
-  const fallback = defaults?.length ? undefined : { ...initialTerms, rounding: exact };
+  // An explicit rounding rule is independent of the date. Inherited
+  // rounding can change on any effective date in the default history.
+  const resolved = new Map<BillingTerms, ReturnType<typeof resolvePolicy>>();
   return {
     history,
     at(id: number, day: string) {
-      const terms = effectiveSorted(byProject.get(id), day)?.terms;
-      if (!terms && fallback) return fallback;
-      const resolved = terms ?? initialTerms;
-      return {
-        ...resolved,
-        rounding: resolved.rounding ?? effectiveSorted(defaults, day)?.rounding ?? exact,
-      };
+      const terms = effectiveSorted(byProject.get(id), day)?.terms ?? initialTerms;
+      if (!terms.rounding && defaults?.length)
+        return { ...terms, rounding: effectiveSorted(defaults, day)?.rounding ?? exact };
+      let policy = resolved.get(terms);
+      if (!policy) {
+        policy = { ...terms, rounding: terms.rounding ?? exact };
+        resolved.set(terms, policy);
+      }
+      return policy;
     },
   };
 }

@@ -20,7 +20,7 @@ const api: Bridge = {
   onUpdate: (fn) => subscribe<UpdateStatus>('update-status', fn),
   transfer: (op) => ipcRenderer.invoke('transfer', op),
   get: (knownRevision?: number) => ipcRenderer.invoke('snapshot', knownRevision),
-  history: (day, revision) => ipcRenderer.invoke('history', day, revision),
+  history: (day, revision, format?: 'blocks') => ipcRenderer.invoke('history', day, revision, format),
   editBounds: (projectId, entryId, start, end, revision) =>
     ipcRenderer.invoke('edit-bounds', projectId, entryId, start, end, revision),
   setup: () => ipcRenderer.invoke('setup'),

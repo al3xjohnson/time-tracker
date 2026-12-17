@@ -105,14 +105,17 @@ test('indexed time queries agree with all rows at ties, gaps and week boundaries
   add(1, last - 1, last);
   add(1, last, last + 1);
   add(2, first - 10, first - 10);
+  add(2, first - 10, first - 10);
   add(2, first - 10, last + 100);
   add(2, since - 100, since);
+  add(3, first - 1, first - 1);
   add(3, first - 1, first - 1);
   add(3, first - 1, null);
   add(4, first - 100, since + 100);
   db.replace({ ...db.snapshot(), entries: rows }, now, true);
   const all = db.snapshot().entries;
   const edges = [
+    0,
     first - 11,
     first - 10,
     first - 1,
@@ -142,7 +145,15 @@ test('indexed time queries agree with all rows at ties, gaps and week boundaries
         const touching = all.filter(
           (e) => e.projectId === p && e.start <= until && (e.end === null || e.end >= from),
         );
-        assert.deepEqual(db.importEntries(p, from, until).sort(byId), touching.sort(byId));
+        const matches = [...db.importEntries(p, from, until)];
+        assert.deepEqual(
+          matches.map((e) => e.start),
+          matches.map((e) => e.start).sort((a, b) => a - b),
+        );
+        assert.deepEqual(
+          matches.sort(byId),
+          touching.sort(byId).map((e) => ({ ...e })),
+        );
         for (const id of [0, ...rows.filter((e) => e.projectId === p).map((e) => e.id)]) {
           const neighbors = all.filter((e) => e.projectId === p && e.id !== id);
           const max = 8640000000000000;

@@ -318,6 +318,37 @@ test('connections and history survive restart, stay out of backups and clear on 
   }
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 });
+
+test('a recent activity refresh shares a start and stop fingerprint but undo checks it again', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-recent-'));
+  const path = join(dir, 'clockstitch.sqlite');
+  const { call, act, routine, tick, db } = fixture(t, path);
+  const reader = new DatabaseSync(path);
+  t.after(() => {
+    reader.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const code = routine();
+  await call(code, { op: 'create', name: 'Research' });
+  await call(code, { op: 'start', id: 1 });
+  tick();
+  await call(code, { op: 'stop', id: 1 });
+  let reads = 0;
+  const history = new Connections(reader, (sql) => {
+    if (sql.includes('FROM sessions WHERE id=')) reads++;
+    return reader.prepare(sql);
+  });
+  const [stop, start] = history.recent();
+  assert.equal(reads, 1);
+  assert.equal(stop.canUndo, true);
+  assert.equal(start.canUndo, false);
+  const entry = db.snapshot().entries[0];
+  act({ kind: 'save', ...entry, note: 'New note' });
+  assert.equal(history.recent()[0].canUndo, false);
+  assert.throws(() => act({ kind: 'undoAutomatic', id: stop.id }), /no longer/);
+  assert.equal(db.snapshot().entries[0].note, 'New note');
+});
+
 test('undoing a stop respects newer timers and old activity is pruned without forgetting requests', async (t) => {
   const { call, act, routine, tick, state, db } = fixture(t);
   const code = routine();

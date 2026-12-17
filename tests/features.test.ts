@@ -128,7 +128,7 @@ test('batched CSV output matches the original writer byte for byte across batch 
     start: 2 * i,
     end: i === 1024 ? null : 2 * i + 1,
     note: i % 2 ? ' +1\r\n"🕒",' : '',
-  }));
+  })).reverse();
   const expected = stringify(
     [
       ['Project', 'Start', 'End', 'Note', 'Color', 'Icon', 'Pinned', 'Archived', 'Running'],
@@ -152,11 +152,41 @@ test('batched CSV output matches the original writer byte for byte across batch 
   const dir = mkdtempSync(join(tmpdir(), 'clockstitch-csv-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'sample.csv');
-  t.mock.method(db, 'snapshot', () => data);
+  db.replace(data, 5000, true);
+  t.mock.method(db, 'snapshot', () => assert.fail('CSV export must stream the sessions'));
   t.mock.method(Date, 'now', () => 5000);
   const files = new TransferFiles(db, new Backups(dir, db));
-  files.write(file);
+  assert.deepEqual(files.write(file), { projects: 2, sessions: entries.length, skipped: 0 });
   assert.equal(readFileSync(file, 'utf8'), expected);
+});
+
+test('a streaming export sees one committed revision and releases a failed read', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-csv-'));
+  const path = join(dir, 'profile.sqlite');
+  const reader = new Tracker(path);
+  const writer = new Tracker(path);
+  t.after(() => {
+    reader.close();
+    writer.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  writer.commit(create);
+  const entry = { kind: 'save', projectId: 1, start: 100, end: 500, note: 'Before' } as const;
+  writer.commit(entry);
+  reader.readExport(({ projects, entries }) => {
+    assert.equal(projects.length, 1);
+    writer.commit({ ...entry, id: 1, note: 'After' });
+    assert.equal([...entries][0].note, 'Before');
+  });
+  assert.throws(
+    () =>
+      reader.readExport(({ entries }) => {
+        for (const row of entries) throw Error('Failed write: ' + row.note);
+      }),
+    /Failed write: After/,
+  );
+  reader.readExport(({ entries }) => assert.equal([...entries][0].note, 'After'));
+  reader.commit({ ...create, name: 'Writable' });
 });
 
 test('a failed CSV flush closes the temporary file and preserves the destination', async (t) => {
@@ -187,6 +217,38 @@ test('a failed CSV flush closes the temporary file and preserves the destination
     flush.mock.restore();
     syncBuiltinESMExports();
   }
+});
+
+test('CSV preview stops at the first invalid record and never offers a partial import', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-preview-'));
+  const db = new Tracker(':memory:');
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const files = new TransferFiles(db, new Backups(dir, db));
+  const path = join(dir, 'preview.csv');
+  const preview = (csv: string) => {
+    writeFileSync(path, csv);
+    return files.prepare(path);
+  };
+  const header = '\uFEFF"Note","End"," Project ","Start"\r\n';
+  const row = '"Café\r\n""🕒""",2020-01-01T02:00:00Z,One,2020-01-01T01:00:00Z\r\n';
+  const valid = header + row + '\r\n' + row;
+  const invalid = valid + 'Note,bad,Two,bad\r\n';
+  assert.deepEqual(preview(valid), { projects: 1, sessions: 1, skipped: 1 });
+  assert.throws(() => preview(invalid + ',bad,Three,bad'), /Invalid CSV record 3\./);
+  assert.throws(() => files.commit(), /Choose the CSV again/);
+  assert.throws(() => preview(invalid + '"unclosed'), /Invalid CSV record 3\./);
+  assert.throws(() => preview(invalid + 'too,few'), /Invalid CSV record 3\./);
+  assert.throws(() => preview('Bad header\n"unclosed'), /Project column/);
+  assert.throws(() => preview(valid + '"unclosed'), /Malformed CSV/);
+  assert.throws(() => preview(valid + 'too,few'), /Malformed CSV/);
+  assert.throws(() => files.commit(), /Choose the CSV again/);
+  assert.equal(db.snapshot().projects.length, 0);
+  assert.deepEqual(preview('\uFEFF' + valid), { projects: 1, sessions: 1, skipped: 1 });
+  files.commit();
+  assert.equal(db.snapshot().entries[0].note, 'Café\r\n"🕒"');
 });
 
 test('CSV previews only load the imported dates, including touching and running entries', (t) => {
@@ -268,6 +330,44 @@ test('CSV previews only load the imported dates, including touching and running 
   assert.throws(() => interval(1, 200, 300), /Overlapping/);
   assert.throws(() => interval(2, 5100, 5300), /Overlapping/);
   assert.equal(interval(1, 1000, 5000).sessions, 1);
+});
+
+test('sparse CSV previews skip intervening sessions and stop at a definite overlap', (t) => {
+  const now = 86400000;
+  const store = new Tracker(':memory:', () => now);
+  t.after(() => store.close());
+  store.commit(create);
+  const entries = Array.from({ length: 1200 }, (_, i) => {
+    const start = (i + 1) * 60000;
+    return { id: i + 1, projectId: 1, start, end: start + 30000, note: 'Session ' + i };
+  });
+  const data = { ...store.snapshot(), entries };
+  store.replace(data, now, true);
+  let visited = 0;
+  const indexed = {
+    projects: data.projects,
+    *entries(project: number, first: number, last: number) {
+      for (const e of store.importEntries(project, first, last)) {
+        visited++;
+        yield e;
+      }
+    },
+  };
+  const first = entries[0],
+    last = entries.at(-1)!;
+  const csv = (rows: typeof entries) => exportCSV({ ...data, entries: rows }, now);
+  const sparse = csv([last, first, first]);
+  assert.deepEqual(planImport(sparse, indexed, now), { projects: [], entries: [], skipped: 3 });
+  assert.ok(visited <= 4, 'A gap should cause an indexed seek');
+  visited = 0;
+  const overlap = csv([{ ...first, start: 0, end: now }]);
+  assert.throws(() => planImport(overlap, indexed, now), /Overlapping time entries in Alpha/);
+  assert.equal(visited, 1);
+  // A duplicate still blocks a different note, and a stopped iterator can be reused.
+  const conflict = csv([first, { ...first, note: 'Different' }]);
+  assert.throws(() => planImport(conflict, indexed, now), /Overlapping/);
+  const fresh = csv([{ ...first, start: first.end, end: entries[1].start }, last]);
+  assert.deepEqual(planImport(fresh, indexed, now), planImport(fresh, data, now));
 });
 
 test('CSV duplicates at an instant match every note regardless of index order', (t) => {

@@ -108,9 +108,17 @@ export class Connections {
     if (this.stmt('SELECT 1 FROM time_requests WHERE digest=?').get(requestDigest(request)))
       throw Error('This request already added time. No additional time was recorded.');
   }
-  private available(row: ActivityRow) {
-    if (!row.automatic || row.undone || this.fingerprint(row.projectId, row.entryId) !== row.fingerprint)
-      return false;
+  private available(row: ActivityRow, fingerprints?: Map<string, string>) {
+    if (!row.automatic || row.undone) return false;
+    // A start and stop can reference the same entry. Only share their current
+    // fingerprint within one refresh. Undo reads it again in its transaction.
+    const key = row.projectId + ':' + row.entryId;
+    let current = fingerprints?.get(key);
+    if (current === undefined) {
+      current = this.fingerprint(row.projectId, row.entryId);
+      fingerprints?.set(key, current);
+    }
+    if (current !== row.fingerprint) return false;
     // The original fingerprints predate billing. Undo must never discard billing
     // work added later or reopen a stopped timer with a manual override.
     if (row.op === 'create')
@@ -152,8 +160,9 @@ export class Connections {
     const rows = this.stmt('SELECT * FROM activity ORDER BY id DESC LIMIT ?').all(
       shown,
     ) as unknown as ActivityRow[];
+    const fingerprints = new Map<string, string>();
     return rows.map((row) => {
-      const canUndo = this.available(row);
+      const canUndo = this.available(row, fingerprints);
       const overlap = canUndo && this.overlap(row);
       return {
         ...(overlap ? { overlap } : {}),

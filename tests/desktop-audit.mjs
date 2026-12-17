@@ -675,6 +675,21 @@ try {
   await checkUndo(p, audit);
   // Keep the real renderer and preload. Stub startup and delayed replies without changing OS login items.
   const setup = await p.evaluate(() => window.clockstitch.setup());
+  const win = await app.browserWindow(p);
+  // A scheduled backup can finish while the list is pending. Defer its
+  // notifications so only the test's warning can supersede that reply.
+  const resumeBackups = await win.evaluateHandle(({ webContents }) => {
+    const send = webContents.send;
+    const pending = [];
+    webContents.send = function (channel, ...args) {
+      if (channel === 'backups') pending.push(args);
+      else return send.call(this, channel, ...args);
+    };
+    return () => {
+      webContents.send = send;
+      for (const args of pending) webContents.send('backups', ...args);
+    };
+  });
   await app.evaluate(({ ipcMain }, setup) => {
     for (const channel of ['setup', 'login', 'transfer', 'backup']) ipcMain.removeHandler(channel);
     ipcMain.handle('setup', () => ({ ...setup, installed: true, login: false, existingProfile: true }));
@@ -691,7 +706,8 @@ try {
       (event) =>
         new Promise((resolve) => {
           globalThis.finishList = () => resolve({ status: { items: [], warning: '' } });
-          event.sender.send('backups', { items: [], warning: 'Newer backup warning' });
+          // Send directly to the requesting frame while worker updates are queued.
+          event.senderFrame.send('backups', { items: [], warning: 'Newer backup warning' });
         }),
     );
   }, setup);
@@ -718,15 +734,23 @@ try {
   await p.getByText('Imported 1 project and 2 entries.').waitFor();
   await go('Manage backups');
   await p.getByText('Newer backup warning').waitFor();
+  // Exercise the same ordering even if the 30-second check hasn't fired.
+  await win.evaluate((w) => w.webContents.send('backups', { items: [], warning: '' }));
   await app.evaluate(() => globalThis.finishList());
   await p.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
   assert.ok(await p.getByText('Newer backup warning').isVisible());
   assert.ok(await warning.isVisible());
-  const win = await app.browserWindow(p);
+  // Once delivered, the later status must clear the warning in both views.
+  await resumeBackups.evaluate((resume) => resume());
+  await resumeBackups.dispose();
+  await p.getByText('Automatic backups are on').waitFor();
+  await p.getByTitle('Settings · New release highlights').waitFor();
   await saveWindowCoverage(app);
+  // Electron can finish navigation before Playwright switches to the new document.
   await win.evaluate((w) => w.loadURL('about:blank'));
+  await p.waitForURL('about:blank', { timeout: actionTimeout });
   await assert.rejects(
     p.evaluate(() => window.clockstitch.get()),
     /Invalid sender/,

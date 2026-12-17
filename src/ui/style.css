@@ -192,9 +192,9 @@
   :is(input, textarea, code, pre, .note, .entry small, .setting p, .loc, .dialogcopy) {
     user-select: text;
   }
+  scrollbar-color: var(--edge) transparent;
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--edge) transparent;
   }
   .toggle:disabled {
     opacity: 0.4;
@@ -493,11 +493,13 @@
     min-height: var(--high);
     background: var(--paper);
   }
-  .project {
+  .project[style],
+  .tile {
     --tone: light-dark(var(--light), var(--dark));
     --wash: color-mix(in srgb, var(--tone) 12%, var(--paper));
   }
   .name {
+    transition-property: transform;
     gap: 13px;
     flex: 1;
     justify-content: flex-start;
@@ -510,6 +512,10 @@
   button.name:hover:not(:disabled) {
     background: none;
     color: var(--brand);
+  }
+  .row-icon {
+    background-color: currentColor;
+    forced-color-adjust: preserve-parent-color;
   }
   .tile {
     width: 40px;
@@ -581,10 +587,15 @@
   .runinfo.idle {
     color: var(--dim);
   }
+  /* Reserve space for Stop all so the timer buttons stay under the pointer. */
+  .toc .row,
+  .quick > .spread,
+  .allstop {
+    min-height: 28px;
+  }
   .allstop {
     color: var(--dim);
     font-size: 12px;
-    min-height: 28px;
     padding: 0 7px;
     gap: 6px;
   }
@@ -700,11 +711,14 @@
   }
   /* Contain timer updates without hiding offscreen controls from screen readers.
      Only skip the contents of labeled buttons and decorative icons. */
-  :is(.timerow, .fastrow):nth-child(n + 16) {
+  .timerow,
+  .fastrow {
     contain: content;
     overflow-clip-margin: 6px;
   }
-  :is(.project.entry, .timeline-row:nth-child(n + 16)) :is(.action[aria-label], .iconbutton[title]),
+  .fastrow:nth-child(n + 16) .action[aria-label],
+  :is(.project.entry, .timeline-row:nth-child(n + 16)) .action[aria-label],
+  :is(.project.entry:not(.tracking-only), .timeline-row:nth-child(n + 16)) .iconbutton[title],
   .project.entry > .tile {
     content-visibility: auto;
   }
@@ -743,6 +757,7 @@
     white-space: nowrap;
   }
   .entry .iconbutton {
+    transition-property: background-color, transform;
     height: 32px;
     width: 32px;
   }
@@ -1310,6 +1325,10 @@
     font-size: 14px;
     gap: 10px;
   }
+  .fastrow:nth-child(n + 16) .name[aria-label] {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 26px;
+  }
   .fastrow .tile {
     width: 26px;
     height: 26px;
@@ -1356,11 +1375,9 @@
     position: relative;
     align-items: stretch;
   }
+  /* Each row supplies the same three cells as the time axis. */
   .timeline-row {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: inherit;
-    min-height: 69px;
+    display: contents;
   }
   .axis,
   .lane,
@@ -2498,8 +2515,8 @@ select {
     align-items: start;
   }
   .settings-navigation {
-    display: grid;
-    align-content: start;
+    display: flex;
+    flex-direction: column;
     gap: 5px;
     position: sticky;
     top: 22px;
@@ -2521,7 +2538,9 @@ select {
     }
   }
   .settings-groups {
-    display: grid;
+    display: flex;
+    flex-direction: column;
+    contain: inline-size;
     min-width: 0;
     gap: 32px;
     section {
@@ -2536,6 +2555,10 @@ select {
     }
     .setting {
       padding-block: 15px;
+      .stack {
+        display: flex;
+        flex-direction: column;
+      }
       &:last-child {
         border-bottom: none;
       }
@@ -2557,7 +2580,7 @@ select {
       gap: 18px;
     }
     .settings-navigation {
-      display: flex;
+      flex-direction: row;
       align-items: center;
       gap: 4px;
       top: 0;

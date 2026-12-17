@@ -1,7 +1,13 @@
+import type { Tracker } from './store';
 import type { Budget } from './billing-model';
-import { budgetPeriod, dateKey, indexPolicies, rounded, price } from './billing';
+import { budgetPeriod, dateKey, hour, indexPolicies, rounded, price } from './billing';
 import { minute } from './duration';
 import { addDays, dayStart, type Data } from './model';
+
+export type HistoryStore = Pick<Tracker, 'current' | 'entriesBetween'> &
+  Partial<Pick<Tracker, 'trackedUsage'>>;
+export type HistoryRanges = { starts: Map<number, number>; tracked?: Map<number, number> };
+export type LedgerData = Data & { opening?: { day: number; tracked: ReadonlyMap<number, number> } };
 
 export type Meter = {
   projectId: number;
@@ -43,7 +49,7 @@ const maxPieces = 500_000;
 // A daily subtotal only contains ordinary sessions. Explicit overrides are
 // separate charges, including zero. An entry charge belongs entirely to its
 // starting day, even if later days have a different rate or rounding policy.
-function pieces(data: Data, from: number, until: number, now: number, chargeFrom: number) {
+function pieces(data: LedgerData, since: number, until: number, now: number, chargeFrom: number) {
   const rows: Piece[] = [];
   const days = new Map<string, Piece>();
   const rules = indexPolicies(data.billing);
@@ -54,6 +60,7 @@ function pieces(data: Data, from: number, until: number, now: number, chargeFrom
   // Always advance with addDays, including weeks with a DST transition.
   type CalendarDay = {
     key: string;
+    midnight: number;
     next: number;
     policies: Map<number, ReturnType<typeof rules.at>>;
     periods: Partial<Record<Budget['period'], { from: number; until: number }>>;
@@ -62,12 +69,28 @@ function pieces(data: Data, from: number, until: number, now: number, chargeFrom
   function localDay(day: number) {
     let found = calendar.get(day);
     if (!found) {
-      found = { key: dateKey(day), next: addDays(day, 1), policies: new Map(), periods: {} };
+      found = {
+        key: dateKey(day),
+        midnight: day,
+        next: addDays(day, 1),
+        policies: new Map(),
+        periods: {},
+      };
       calendar.set(day, found);
     }
     return found;
   }
-  const calendarDay = (time: number) => (calendar.has(time) ? time : dayStart(time));
+  // Adjacent projects often visit the same hours of history. Only reuse a
+  // local day inside its actual boundaries (midnight can fall mid-hour).
+  const byHour = new Map<number, CalendarDay>();
+  function calendarDay(time: number) {
+    const bucket = Math.floor(time / hour);
+    const cached = byHour.get(bucket);
+    if (cached && time >= cached.midnight && time < cached.next) return cached.midnight;
+    const midnight = dayStart(time);
+    byHour.set(bucket, localDay(midnight));
+    return midnight;
+  }
   function policy(id: number, day: number) {
     const { policies, key } = localDay(day);
     let terms = policies.get(id);
@@ -79,14 +102,20 @@ function pieces(data: Data, from: number, until: number, now: number, chargeFrom
   }
   for (const entry of data.entries) {
     const { projectId, start, end, billableMinutes } = entry;
+    // An opening balance includes the completed portion before midnight.
+    // Keep the real entry start for its rounding policy and overrides.
+    const from = data.opening?.tracked.has(projectId)
+      ? data.opening.day
+      : budgeted.has(projectId)
+        ? since
+        : chargeFrom;
     const stop = end ?? now;
-    const startFrom = budgeted.has(projectId) ? from : chargeFrom;
-    if (start >= until || stop <= startFrom || stop <= start) continue;
-    const first = dayStart(start);
+    if (start >= until || stop <= from || stop <= start) continue;
+    const first = calendarDay(start);
     const original = policy(projectId, first);
     const manual = billableMinutes != null;
     const atStart = original.billable && (manual || original.rounding.scope === 'entry');
-    for (let day = Math.max(first, startFrom); day < stop && day < until;) {
+    for (let day = Math.max(first, from); day < stop && day < until;) {
       if (rows.length >= maxPieces) throw Error('Report range exceeds supported limit.');
       const next = localDay(day).next;
       const left = Math.max(day, start),
@@ -213,7 +242,7 @@ function account(row: Piece, meter: Meter | undefined, decisions: Map<string, st
   if (line.rate !== null) line.amount = price(line.eligible, line.rate, line.currency);
   return line;
 }
-export function ledger(data: Data, from: number, until: number, now: number, chargeFrom = from) {
+export function ledger(data: LedgerData, from: number, until: number, now: number, chargeFrom = from) {
   const { rows, policy, calendarDay, localDay, days } = pieces(data, from, until, now, chargeFrom);
   const balances = new Map<number, Balance[]>();
   const decisions = new Map(data.billing?.reviews.map((r) => [r.projectId + ':' + r.key, r.decision]));
@@ -231,7 +260,8 @@ export function ledger(data: Data, from: number, until: number, now: number, cha
     const history = balances.get(projectId) ?? [];
     const end = before(history, next);
     const start = before(history, period.from);
-    return { projectId, budget, ...period, used: end[budget.basis] - start[budget.basis] };
+    const prior = data.opening?.tracked.get(projectId) ?? 0;
+    return { projectId, budget, ...period, used: prior + end[budget.basis] - start[budget.basis] };
   }
   for (const row of rows) {
     // Older work contributes to usage but needs no amounts or review keys.
@@ -261,9 +291,54 @@ export function ledger(data: Data, from: number, until: number, now: number, cha
   };
 }
 
+// The same live window can serve several reports and automatic backups.
+// Never replace its entries when loading a period outside that window.
+export function historyEntries(
+  store: Pick<Tracker, 'entriesBetween'>,
+  data: Data,
+  {
+    first,
+    visible,
+    until,
+    starts,
+    visibleOnly = false,
+  }: {
+    first: number;
+    visible: number;
+    until: number;
+    starts: ReadonlyMap<number, number>;
+    visibleOnly?: boolean;
+  },
+) {
+  if (data.since === undefined || first >= data.since) return data.entries;
+  // Use a single end-time range when every project needs the same history.
+  // Otherwise seek each project's earlier work from its own budget boundary.
+  const shared =
+    !visibleOnly &&
+    starts.size === data.projects.length &&
+    data.projects.every((p) => starts.get(p.id) === first);
+  return store.entriesBetween(first, until, {
+    omitNotes: true,
+    prior: starts.size && !shared ? { through: visible, starts, visibleOnly } : undefined,
+  });
+}
+
+// The epoch can fall partway through a local calendar day. The ledger
+// counts days starting on or after the period boundary.
+export function trackedStart(from: number) {
+  const midnight = dayStart(from);
+  return midnight < from ? addDays(midnight, 1) : from;
+}
+
 // Include work before the report when a week, quarter, custom or lifetime
 // allowance can span its left edge. Database reads stay in the worker.
-export function historyStart(data: Pick<Data, 'billing' | 'settings'>, from: number, until: number) {
+export function historyStart(
+  data: Pick<Data, 'billing' | 'settings' | 'since'>,
+  from: number,
+  until: number,
+  ranges?: HistoryRanges,
+) {
+  const { starts, tracked } = ranges ?? {};
   let first = from;
   const ending = new Map<number, number>();
   for (const {
@@ -278,7 +353,21 @@ export function historyStart(data: Pick<Data, 'billing' | 'settings'>, from: num
     const at = Math.max(from, start);
     if (at >= until) continue;
     const period = budgetPeriod(budget, at, data.settings.sundayStart);
-    if (period) first = Math.min(first, dayStart(period.from));
+    if (period) {
+      if (
+        tracked &&
+        budget.basis === 'tracked' &&
+        period.from < from &&
+        data.since !== undefined &&
+        period.from < data.since
+      ) {
+        tracked.set(projectId, trackedStart(period.from));
+        continue;
+      }
+      const since = dayStart(period.from);
+      first = Math.min(first, since);
+      if (starts && since < (starts.get(projectId) ?? from)) starts.set(projectId, since);
+    }
   }
   return first;
 }

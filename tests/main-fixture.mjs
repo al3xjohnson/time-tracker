@@ -17,6 +17,7 @@ import * as recovery from '../src/recovery.ts';
 import { Service } from '../src/service.ts';
 import { Tracker } from '../src/store.ts';
 import { awayHandler } from '../src/away.ts';
+import * as model from '../src/model.ts';
 import * as billing from '../src/billing.ts';
 import * as billingModel from '../src/billing-model.ts';
 import * as budgetMonitor from '../src/budget-monitor.ts';
@@ -309,6 +310,9 @@ export async function desktop(t, options = {}) {
   const modules = {
     electron,
     './profile': profile,
+    // Reuse the service's ESM instance. A fallback require compiles model.ts
+    // a second time with different offsets under the same coverage URL.
+    './model': model,
     './billing': billing,
     './billing-model': billingModel,
     './budget-monitor': budgetMonitor,
@@ -349,7 +353,7 @@ export async function desktop(t, options = {}) {
     modules['./recovery'] = {
       isDamagedDatabase: recovery.isDamagedDatabase,
       recoverDatabase: (_, __, confirm) =>
-        confirm({ created: clock.now, data: { projects: [], entries: [] } }) !== 'cancel',
+        confirm({ created: clock.now, data: { projects: [] }, sessions: 0, running: new Set() }) !== 'cancel',
     };
   }
   start(

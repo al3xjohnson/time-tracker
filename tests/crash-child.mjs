@@ -35,10 +35,15 @@ if (phase === 'restore') {
   const saved = copies.status().items.find((i) => i.kind === 'manual');
   const state = { revision: 1, pending: null };
   const preview = copies.select(saved.file, state);
-  // replace() reads back the rows inside the transaction immediately before COMMIT.
+  // Kill the child after the last streamed insert and readback, before
+  // SQLite commits the replacement. The safety copy is already durable.
   const replace = db.replace.bind(db);
   db.replace = (...args) => {
-    db.snapshot = interrupt;
+    const exec = DatabaseSync.prototype.exec;
+    DatabaseSync.prototype.exec = function (sql) {
+      if (sql === 'COMMIT') interrupt();
+      return exec.call(this, sql);
+    };
     return replace(...args);
   };
   copies.restore(preview.token, false, state);

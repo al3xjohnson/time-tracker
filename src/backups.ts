@@ -28,11 +28,12 @@ import {
   type BackupStatus,
   type BackupReply,
   type Data,
+  type Entry,
   type RestorePreview,
   type State,
 } from './model';
 import type { Tracker } from './store';
-import { readData } from './rows';
+import { snapshotRows } from './rows';
 import { billingSchema, overrideSchema } from './billing-model';
 import { billingTables, hasBillingTables } from './billing-store';
 
@@ -59,22 +60,12 @@ const allowedIndexes = new Set([
 const safeChecks =
   /\bCHECK\s*\(\s*(?:end\s+IS\s+NULL\s+OR\s+end\s*>=\s*start|minutes\s+BETWEEN\s+0\s+AND\s+60000000|decision\s+IN\s*\(\s*'bill'\s*,\s*'exclude'\s*\))\s*\)/gi;
 const noFollow = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW;
-// Older builds can still restore a plain profile. They must reject a billing
-// backup rather than silently lose its rates, history or explicit overrides.
-function backupVersion(data: Data) {
-  return data.billing || data.entries.some((e) => e.billableMinutes !== undefined) ? 2 : 1;
-}
 const hour = 3600000;
-const id = z.number().int().positive();
-const instant = z.number().int().nonnegative().max(8640000000000000);
-const session = z.strictObject({
-  id,
-  projectId: id,
-  start: instant,
-  end: instant.nullable(),
-  note: z.string().max(500),
-  billableMinutes: overrideSchema.optional(),
-});
+const isId = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
+const isInstant = (n: unknown) =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= 8640000000000000;
+const id = z.custom<number>(isId);
+const instant = z.custom<number>(isInstant);
 const content = z.strictObject({
   projects: z.array(z.strictObject({ ...projectFields, id, archived: z.boolean() })),
   billing: billingSchema.optional(),
@@ -85,36 +76,52 @@ const content = z.strictObject({
   }),
 });
 const invalid = 'Choose an intact Clockstitch backup. This file is damaged or has an unsupported format.';
-function fingerprint(data: Data, created: number, kind: BackupKind) {
+type Rows = ReturnType<typeof snapshotRows>;
+
+function hashRows(
+  { data, entries, hasOverrides }: Rows,
+  created: number,
+  kind: BackupKind,
+  visit?: (entry: Entry) => void,
+) {
+  // Plain profiles keep working with older builds. Never drop billing
+  // history or an explicit override, including a zero-minute override.
+  const version = data.billing || hasOverrides ? 2 : 1;
   // Preserve the format-1 and format-2 JSON byte stream, including the order and brackets
   // of its entries array, without allocating one string for the whole history.
   const hash = createHash('sha256');
-  hash.update(JSON.stringify([backupVersion(data), created, kind, data.projects]).slice(0, -1));
+  hash.update(JSON.stringify([version, created, kind, data.projects]).slice(0, -1));
   hash.update(',[');
-  const batch = 1024;
-  for (let i = 0; i < data.entries.length; i += batch) {
-    if (i) hash.update(',');
-    hash.update(JSON.stringify(data.entries.slice(i, i + batch)).slice(1, -1));
+  const batch: Entry[] = [];
+  let first = true;
+  function flush() {
+    if (!first) hash.update(',');
+    hash.update(JSON.stringify(batch).slice(1, -1));
+    first = false;
+    batch.length = 0;
   }
+  for (const entry of entries) {
+    visit?.(entry);
+    batch.push(entry);
+    if (batch.length === 1024) flush();
+  }
+  if (batch.length) flush();
   const { seconds, shortcuts, sundayStart } = data.settings;
   hash.update('],');
   hash.update(
     JSON.stringify([seconds, shortcuts, sundayStart, ...(data.billing ? [data.billing] : [])]).slice(1),
   );
-  return hash.digest('hex');
+  return { version, checksum: hash.digest('hex') };
 }
 
-function validateRows(data: Data) {
-  const { entries, ...metadata } = data;
-  if (!content.safeParse(metadata).success || !Array.isArray(entries)) throw Error(invalid);
-  const projects = new Map(data.projects.map((p) => [p.id, p]));
+function validator(data: Omit<Data, 'entries'>) {
+  if (!content.safeParse(data).success) throw Error(invalid);
+  const projects = new Map(
+    data.projects.map(({ id, archived }) => [id, { archived, start: Infinity, limit: Infinity }]),
+  );
   // A file can replace tables and remove primary and foreign key constraints.
   // Check uniqueness and references independently before offering a restore.
-  if (
-    projects.size !== data.projects.length ||
-    new Set(data.entries.map((e) => e.id)).size !== data.entries.length
-  )
-    throw Error(invalid);
+  if (projects.size !== data.projects.length) throw Error(invalid);
   if (data.billing) {
     const { defaults, policies, reviews } = data.billing;
     if (
@@ -126,25 +133,60 @@ function validateRows(data: Data) {
     )
       throw Error(invalid);
   }
-  const earliest = new Map<number, number>();
-  // Parse one row at a time so validation never clones the entire history.
-  for (const e of entries) {
-    if (!session.safeParse(e).success) throw Error(invalid);
+  // Validate in place so a full scan never allocates a parsed copy of each row.
+  return (e: Entry) => {
+    if (
+      !isId(e.id) ||
+      !isId(e.projectId) ||
+      !isInstant(e.start) ||
+      (e.end !== null && !isInstant(e.end)) ||
+      typeof e.note !== 'string' ||
+      e.note.length > 500 ||
+      (e.billableMinutes !== undefined && !overrideSchema.safeParse(e.billableMinutes).success)
+    )
+      throw Error(invalid);
     const p = projects.get(e.projectId);
     if (
       !p ||
+      e.start > p.start ||
       (e.end === null && (p.archived || e.billableMinutes !== undefined)) ||
       (e.end !== null && e.start > e.end)
     )
       throw Error(invalid);
-    // readData returns newest first. A session must end by the next start in this project.
-    const next = earliest.get(e.projectId);
-    if (next !== undefined && (e.end === null || e.end > next)) throw Error(invalid);
-    earliest.set(e.projectId, e.start);
-  }
+    // Newest first. At a shared start, instant stops can occur on either
+    // side of one timed session in ID order. Only that session fills the gap.
+    if (e.start < p.start) {
+      p.limit = p.start;
+      p.start = e.start;
+    }
+    if ((e.end ?? Infinity) > p.limit) throw Error(invalid);
+    if (e.end !== e.start) p.limit = e.start;
+  };
 }
 
-function checkBackupFile(file: string) {
+// Validate the exact rows being hashed. A preview only counts sessions and
+// running projects. Only a full read needs to keep the session list.
+function scanBackup(db: DatabaseSync, created: number, kind: BackupKind, visit?: (entry: Entry) => void) {
+  const rows = snapshotRows(db);
+  const { data, hasOverrides } = rows;
+  const validate = validator(data);
+  // A replaced table may have no primary key. The left join emits at least
+  // one row per session. Repeated IDs or duplicate overrides therefore make
+  // the stream longer than the number of distinct stored IDs.
+  const distinctIds = Number(db.prepare('SELECT COUNT(DISTINCT id) AS n FROM sessions NOT INDEXED').get()!.n);
+  let sessions = 0;
+  let override = false;
+  const { version, checksum } = hashRows(rows, created, kind, (entry) => {
+    if (++sessions > distinctIds) throw Error(invalid);
+    validate(entry);
+    if (entry.billableMinutes !== undefined) override = true;
+    visit?.(entry);
+  });
+  if (sessions !== distinctIds || hasOverrides !== override) throw Error(invalid);
+  return { data, version, checksum, sessions };
+}
+
+function checkBackupFile(file: string, stage?: number) {
   if (!lstatSync(file).isFile()) throw Error(invalid);
   for (const suffix of ['-wal', '-shm', '-journal'])
     if (lstatSync(file + suffix, { throwIfNoEntry: false })) throw Error(invalid);
@@ -156,6 +198,16 @@ function checkBackupFile(file: string) {
     if (readSync(fd, header, 0, 100, 0) < 100 || !header.subarray(0, 16).equals(sqliteMagic))
       throw Error(invalid);
     if (header[18] === 2 || header[19] === 2) throw Error(invalid);
+    if (stage !== undefined) {
+      // Read only the bounded file we opened, even if its path is replaced.
+      const chunk = Buffer.allocUnsafe(Math.min(stat.size, 1024 * 1024));
+      for (let offset = 0; offset < stat.size;) {
+        const n = readSync(fd, chunk, 0, Math.min(chunk.length, stat.size - offset), offset);
+        if (!n) throw Error(invalid);
+        writeFileSync(stage, chunk.subarray(0, n));
+        offset += n;
+      }
+    }
   } finally {
     closeSync(fd);
   }
@@ -228,22 +280,81 @@ function readBackupHeader(file: string) {
   }
 }
 
-export function readBackup(file: string) {
+function openVerified(file: string, visit?: (entry: Entry) => void) {
   const { db, created, kind, checksum, version } = readBackupHeader(file);
   try {
-    const data = readData(db);
-    if (version !== backupVersion(data) || checksum !== fingerprint(data, created, kind))
-      throw Error(invalid);
-    validateRows(data);
-    return { created, kind, data, checksum };
+    const running = new Set<number>();
+    const copy = scanBackup(db, created, kind, (entry) => {
+      if (entry.end === null) running.add(entry.projectId);
+      visit?.(entry);
+    });
+    if (version !== copy.version || checksum !== copy.checksum) throw Error(invalid);
+    return { db, source: { created, kind, data: copy.data, checksum, sessions: copy.sessions, running } };
   } catch {
-    throw Error(invalid);
-  } finally {
     db.close();
+    throw Error(invalid);
   }
 }
 
-export type Snapshot = ReturnType<typeof readBackup>;
+function verifyBackup(file: string, visit?: (entry: Entry) => void) {
+  const { db, source } = openVerified(file, visit);
+  db.close();
+  return source;
+}
+
+export function readBackup(file: string) {
+  const entries: Entry[] = [];
+  const { created, kind, checksum, data } = verifyBackup(file, (e) => entries.push(e));
+  // Keep the streamed rows in their original shape until hashing is complete.
+  for (const entry of entries) Object.setPrototypeOf(entry, null);
+  return { created, kind, checksum, data: { ...data, entries } };
+}
+
+export type Snapshot = ReturnType<typeof verifyBackup>;
+
+// A sync client or antivirus scan can briefly hold a private copy open.
+// Let the next worker retry cleanup without masking the result of a restore.
+function removePartial(file: string) {
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // Leave the generated name intact for clearInterrupted().
+  }
+}
+
+// SQLite immutable readers take no locks. Verify and restore from one
+// private copy so a sync client cannot change rows between the two scans.
+export function restoreBackup(
+  dir: string,
+  file: string,
+  store: Tracker,
+  confirm: (source: Snapshot) => 'stop' | 'resume' | 'cancel',
+) {
+  const staged = join(dir, '.Clockstitch-restore-' + randomUUID() + '.partial');
+  const fd = openSync(staged, 'wx', 0o600);
+  try {
+    try {
+      checkBackupFile(file, fd);
+    } finally {
+      closeSync(fd);
+    }
+    const { db, source } = openVerified(staged);
+    try {
+      const choice = confirm(source);
+      if (choice === 'cancel') return false;
+      // Validate newest first. Insert in primary key order to avoid a
+      // second sort and random writes to the destination.
+      const { entries } = snapshotRows(db, 'id');
+      store.replace({ ...source.data, entries }, source.created, choice === 'resume');
+      return true;
+    } finally {
+      db.close();
+    }
+  } finally {
+    removePartial(staged);
+  }
+}
+
 export function expiredAutos(items: BackupItem[]) {
   const autos = items.filter((i) => i.kind === 'auto').sort((a, b) => b.created - a.created);
   const days = new Set<number>();
@@ -347,17 +458,17 @@ class BackupCopies {
     const source = join(this.local, file);
     const target = join(folder, file);
     if (lstatSync(target, { throwIfNoEntry: false })) {
-      if (readBackup(target).checksum !== checksum) throw Error('Backup name conflict.');
+      if (verifyBackup(target).checksum !== checksum) throw Error('Backup name conflict.');
       return;
     }
     const temp = join(folder, '.Clockstitch-' + randomUUID() + '.partial');
     // A retry may happen after the source was edited or replaced. Validate it
     // before any bytes enter the selected sync folder.
-    if (readBackup(source).checksum !== checksum) throw Error(invalid);
+    if (verifyBackup(source).checksum !== checksum) throw Error(invalid);
     try {
       this.verifyFolder(destination);
       copyFileSync(source, temp, constants.COPYFILE_EXCL);
-      if (readBackup(temp).checksum !== checksum) throw Error(invalid);
+      if (verifyBackup(temp).checksum !== checksum) throw Error(invalid);
       const fd = openSync(temp, process.platform === 'win32' ? 'r+' : constants.O_RDWR | noFollow);
       try {
         fsyncSync(fd);
@@ -400,7 +511,7 @@ class BackupCopies {
         try {
           this.verifyFolder(destination);
           const path = join(folder, record.file);
-          const backup = readBackup(path);
+          const backup = verifyBackup(path);
           if (backup.kind !== 'auto' || backup.checksum !== record.checksum || backup.created !== created) {
             failed = true;
             return false;
@@ -501,22 +612,19 @@ export function saveLocalBackup(
         `);
       // The UI may commit another change during VACUUM. Hash and validate
       // the exact standalone snapshot we are about to publish.
-      const snapshot = readData(copy);
-      validateRows(snapshot);
-      const version = backupVersion(snapshot);
+      const snapshot = scanBackup(copy, created, kind);
+      const { version } = snapshot;
       if (version === 1 && hasBillingTables(copy)) {
-        // An orphan override would otherwise disappear in the session join.
-        if (copy.prepare('SELECT 1 FROM billing_overrides LIMIT 1').get()) throw Error(invalid);
         for (const table of billingTables) copy.exec('DROP TABLE ' + table);
       }
       copy.exec('PRAGMA user_version=' + version);
-      checksum = fingerprint(snapshot, created, kind);
+      checksum = snapshot.checksum;
       copy.prepare('INSERT INTO clockstitch_backup VALUES(?,?,?,?)').run(version, created, kind, checksum);
       copy.exec('COMMIT');
     } finally {
       copy.close();
     }
-    const verified = readBackup(temporary);
+    const verified = verifyBackup(temporary);
     if (verified.checksum !== checksum) throw Error('Backup verification failed.');
     const fd = openSync(temporary, 'r+');
     try {
@@ -560,18 +668,24 @@ export class Backups {
     ensureFolder(this.folder);
   }
   clearInterrupted() {
-    this.ensure();
-    for (const file of readdirSync(this.folder)) {
-      // Only a newly started single-instance backup worker calls this.
-      if (
-        /^\.Clockstitch-\d{13}-(auto|manual|safety|import|upgrade)-[a-f0-9]{8}\.sqlite\.partial(?:-journal|-wal|-shm)?$/.test(
-          file,
-        )
-      ) {
-        const path = join(this.folder, file);
-        if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) rmSync(path, { force: true });
+    // Only the newly started, single-instance worker runs this. A killed
+    // restore can leave its private staging file beside the live database.
+    function removePartials(dir: string, pattern: RegExp) {
+      for (const file of readdirSync(dir)) {
+        if (!pattern.test(file)) continue;
+        const path = join(dir, file);
+        if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) removePartial(path);
       }
     }
+    removePartials(
+      dirname(this.folder),
+      /^\.Clockstitch-restore-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.partial$/,
+    );
+    this.ensure();
+    removePartials(
+      this.folder,
+      /^\.Clockstitch-\d{13}-(auto|manual|safety|import|upgrade)-[a-f0-9]{8}\.sqlite\.partial(?:-journal|-wal|-shm)?$/,
+    );
   }
   private list() {
     this.ensure();
@@ -641,6 +755,12 @@ export class Backups {
     const retried = this.copies.flush();
     return this.checkLocal(data) || retried;
   }
+  private automaticChecksum(data: Data, created: number) {
+    const sum = (rows: Rows) => hashRows(rows, created, 'auto').checksum;
+    if (data.since !== undefined) return this.store.readSnapshot(sum);
+    const hasOverrides = data.entries.some((e) => e.billableMinutes !== undefined);
+    return sum({ data, entries: data.entries, hasOverrides });
+  }
   private checkLocal(data: Data): boolean {
     const active = data.entries.some((e) => e.end === null);
     const now = this.clock();
@@ -663,7 +783,7 @@ export class Backups {
         const latest = this.list().find((i) => i.kind === 'auto');
         if (latest) {
           try {
-            const backup = readBackup(join(this.folder, latest.file));
+            const backup = verifyBackup(join(this.folder, latest.file));
             if (backup.kind === 'auto' && backup.created === latest.created)
               this.last = {
                 created: backup.created,
@@ -679,8 +799,7 @@ export class Backups {
       if (
         this.last &&
         (!active || now - this.last.created < hour) &&
-        this.last.checksum ===
-          fingerprint(data.since === undefined ? data : this.store.snapshot(), this.last.created, 'auto')
+        this.last.checksum === this.automaticChecksum(data, this.last.created)
       ) {
         this.last.data = data;
         if (this.warning) {
@@ -708,14 +827,13 @@ export class Backups {
   }
   preview(file: string, state: Pick<State, 'revision'>): RestorePreview {
     this.selection = undefined;
-    const { created, data, checksum } = readBackup(file);
-    const running = new Set(data.entries.filter((e) => e.end === null).map((e) => e.projectId));
+    const { created, data, checksum, sessions, running } = verifyBackup(file);
     const preview = {
       token: randomUUID(),
       created,
       revision: state.revision,
       projects: data.projects.length,
-      sessions: data.entries.length,
+      sessions,
       running: data.projects.filter((p) => running.has(p.id)).map((p) => p.name),
     };
     this.selection = { preview, file, checksum };
@@ -732,15 +850,16 @@ export class Backups {
       state.pending
     )
       throw Error('Clockstitch changed. Review the backup again before restoring.');
-    const source = readBackup(selected.file);
-    if (source.checksum !== selected.checksum) throw Error('The file changed. Choose the backup again.');
-    try {
-      this.create('safety');
-    } catch {
-      throw Error(
-        'Unable to save a safety copy. Your current data is unchanged. Check disk space and permissions.',
-      );
-    }
-    return this.store.replace(source.data, source.created, resume);
+    restoreBackup(dirname(this.folder), selected.file, this.store, (source) => {
+      if (source.checksum !== selected.checksum) throw Error('The file changed. Choose the backup again.');
+      try {
+        this.create('safety');
+      } catch {
+        throw Error(
+          'Unable to save a safety copy. Your current data is unchanged. Check disk space and permissions.',
+        );
+      }
+      return resume ? 'resume' : 'stop';
+    });
   }
 }

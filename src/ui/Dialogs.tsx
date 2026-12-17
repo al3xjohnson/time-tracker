@@ -1,7 +1,7 @@
 import { colors, symbolNames, projectDefaults } from '../project-style';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import { X, Clock3, CalendarDays, NotebookPen, TriangleAlert, ArrowRightLeft, Play } from 'lucide-react';
-import { type Choice, type Entry, dayStart, weekStart, ordered } from '../model';
+import { type Choice, type Entry, type Project, dayStart, weekStart, ordered } from '../model';
 import {
   minute,
   splitDuration,
@@ -441,8 +441,18 @@ function DurationInputs({
   );
 }
 
+// Reuse the option elements while typing. Project edits replace the project list.
+function projectOptions(projects: Project[]) {
+  return projects.map((p) => (
+    <option key={p.id} value={p.id}>
+      {p.name}
+    </option>
+  ));
+}
+
 function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor, { kind: 'add' }>) {
-  const projects = ordered(ui.state.projects);
+  const projects = useMemo(() => ordered(ui.state.projects), [ui.state.projects]);
+  const options = useMemo(() => projectOptions(projects), [projects]);
   const [project, select] = useState(projectId ?? projects[0]?.id);
   const [hours, setHours] = useState('');
   const [minutes, setMinutes] = useState('');
@@ -533,11 +543,7 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
               setBillable(null);
             }}
           >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
+            {options}
           </select>
         </label>
         <DurationInputs
@@ -721,6 +727,10 @@ function SessionEditor({
   ) : null;
   const [openedAt] = useState(ui.now);
   const [project, setProject] = useState(e.projectId);
+  const options = useMemo(
+    () => projectOptions(ui.state.projects.filter((p) => !p.archived || p.id === e.projectId)),
+    [ui.state.projects, e.projectId],
+  );
   const [billable, setBillable] = useState<string | null>(e.billableMinutes?.toString() ?? null);
   const [explicit, setExplicit] = useState<TimeRange | null>();
   const invalidBillable = invalidMinutes(billable);
@@ -907,13 +917,7 @@ function SessionEditor({
               setError('');
             }}
           >
-            {ui.state.projects
-              .filter((p) => !p.archived || p.id === e.projectId)
-              .map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
+            {options}
           </select>
         </label>
         {exact ? (

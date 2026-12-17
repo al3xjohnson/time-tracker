@@ -319,6 +319,16 @@ try {
   await go('Settings');
   assert.equal(await button('Billing').count(), 0);
   await button('Export CSV').waitFor();
+  const sections = p.getByRole('navigation', { name: 'Settings sections' });
+  const general = sections.getByRole('button', { name: 'General', exact: true });
+  const backups = sections.getByRole('button', { name: 'Data & backups', exact: true });
+  assert.equal(await general.getAttribute('aria-current'), 'location');
+  await backups.press('Enter');
+  await p.locator('#data:focus').waitFor();
+  assert.equal(await backups.getAttribute('aria-current'), 'location');
+  await general.press('Space');
+  await p.locator('#general:focus').waitFor();
+  assert.equal(await general.getAttribute('aria-current'), 'location');
   await go('Time entries');
   await p.getByLabel('Choose day', { exact: true }).fill(day);
   await p.getByTitle('Edit Studio time entry').first().waitFor();
