@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
 import { join, win32 } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
@@ -61,6 +61,22 @@ test('a second instance, unreadable initial snapshot and canceled recovery all s
   assert.doesNotMatch(canceled.calls.prompt.detail, /Running timers/);
   assert.equal(canceled.calls.quits, 1);
   assert.equal(canceled.windows.length, 0);
+});
+
+test('resizing replaces window state without modifying the previous snapshot', async (t) => {
+  const { main, paths, time } = await desktop(t);
+  const file = join(paths.userData, 'window-state.json');
+  const previous = JSON.stringify({ width: 800, height: 600, maximized: false });
+  writeFileSync(file, previous);
+  // A hard link records in-place changes without holding the destination open on Windows.
+  const snapshot = join(paths.userData, 'previous-window-state.json');
+  linkSync(file, snapshot);
+  main.getNormalBounds = () => ({ x: 0, y: 25, width: 833, height: 614 });
+  main.isMaximized = () => false;
+  main.emit('resize');
+  time.take(300)();
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ...main.getNormalBounds(), maximized: false });
+  assert.equal(readFileSync(snapshot, 'utf8'), previous);
 });
 
 for (const platform of ['darwin', 'win32']) {

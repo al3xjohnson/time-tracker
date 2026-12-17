@@ -23,6 +23,8 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import {
+  closeSync,
+  openSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -34,6 +36,7 @@ import {
   renameSync,
   existsSync,
 } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -111,6 +114,23 @@ function hideMini() {
 }
 const themeColor = () => (nativeTheme.shouldUseDarkColors ? '#131722' : '#f6f7fb');
 const boundsFile = join(dir, 'window-state.json');
+function saveMainBounds(w: BrowserWindow) {
+  const state = JSON.stringify({ ...w.getNormalBounds(), maximized: w.isMaximized() });
+  // Readers opened before the rename must keep the previous complete snapshot.
+  const temp = boundsFile + '.' + randomUUID() + '.tmp';
+  const fd = openSync(temp, 'wx', 0o600);
+  try {
+    try {
+      writeFileSync(fd, state);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, boundsFile);
+  } catch (error) {
+    unlinkSync(temp);
+    throw error;
+  }
+}
 function loadMainBounds() {
   const fallback = { width: 1056, height: 754 };
   try {
@@ -353,9 +373,7 @@ function windowFor(compact: boolean) {
       saveBoundsTimer = setTimeout(() => {
         if (w.isDestroyed() || w.isMinimized() || w.isFullScreen()) return;
         try {
-          writeFileSync(boundsFile, JSON.stringify({ ...w.getNormalBounds(), maximized: w.isMaximized() }), {
-            mode: 0o600,
-          });
+          saveMainBounds(w);
         } catch {
           /* Ignore transient filesystem errors. */
         }
