@@ -2,12 +2,66 @@
   {
     "id": "project-colors-and-icons",
     "title": "Tell projects apart at a glance",
-    "description": "Open Color, icon and pin in a project to choose from 12 colors and 24 icons. Preview your choice beside the name and see it in the mini timer."
+    "description": "Open Color, icon and pin in a project to choose from 12 colors and 24 icons. Preview your choice beside the name and see it in the mini timer.",
+    "includePrevious": true
+  },
+  {
+    "id": "project-billing",
+    "title": "Turn tracked time into earnings",
+    "description": "Set a rate, currency and rounding rule for each project. Choose when a rate takes effect or adjust a single charge without changing your tracked time.",
+    "icon": "Wallet",
+    "featured": true,
+    "action": "projects"
+  },
+  {
+    "id": "assistant-setup",
+    "title": "Track time from chat",
+    "description": "Connect an AI assistant from What’s new. Ask it to start a timer or log past work, and choose which actions need your approval.",
+    "icon": "Plug",
+    "featured": true,
+    "action": "assistants"
+  },
+  {
+    "id": "hour-budgets",
+    "title": "Stay within your project budgets",
+    "description": "Set an hour limit and see time remaining as you work. Choose when to get alerts, flag extra hours for review or cap billable time.",
+    "icon": "Gauge"
   },
   {
     "id": "project-report-details",
-    "title": "Explore time and budgets by project",
-    "description": "Expand a project in Reports to see individual entries in Day, or check budget progress and alert thresholds in Week and Month. Choose Hide chart for more room."
+    "title": "Explore interactive reports",
+    "description": "Switch between bars and lines in Week or Month. Compare tracked and billable hours, check project budgets and earnings, or expand a project in Day to see its entries.",
+    "icon": "ChartColumn"
+  },
+  {
+    "id": "six-month-trends",
+    "title": "See six months of trends",
+    "description": "Compare months and select a slice of the project mix chart to see how much of your time went to that project.",
+    "icon": "ChartPie"
+  },
+  {
+    "id": "billing-export",
+    "title": "Share hours with or without earnings",
+    "description": "Export a billing CSV with charges, or hide financial amounts to share hours only.",
+    "icon": "FileDown"
+  },
+  {
+    "id": "entry-corrections",
+    "title": "Correct time entries more easily",
+    "description": "When an edit would overlap another entry or end in the future, preview an earlier start or use the longest duration that fits.",
+    "icon": "Clock3"
+  },
+  {
+    "id": "hours-only",
+    "title": "Keep billing controls out of the way",
+    "description": "If no active project is billable, you’ll see hours, budgets and time exports without rates or earnings.",
+    "icon": "EyeOff"
+  },
+  {
+    "id": "large-histories",
+    "title": "Work faster with large histories",
+    "description": "Timers, reports, backups and CSV previews are faster when you have lots of time entries.",
+    "icon": "Zap"
   },
   {
     "id": "release-highlights",
@@ -20,7 +74,8 @@
     "title": "Track time from chat",
     "description": "Ask your assistant to start a timer or log past work. You choose which actions need your approval.",
     "icon": "Plug",
-    "action": "assistants"
+    "action": "assistants",
+    "archive": true
   },
   {
     "id": "upgrade-copy",

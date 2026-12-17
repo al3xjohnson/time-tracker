@@ -1,5 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  Wallet,
+  Gauge,
+  ChartColumn,
+  ChartPie,
+  FileDown,
+  Clock3,
+  EyeOff,
+  Zap,
   ArrowRight,
   ChevronLeft,
   ChevronRight,
@@ -19,7 +27,16 @@ import { compact, Heading, type Page, type UI } from './shared';
 import { BackupDestination } from './Backups';
 import { Bot } from './Integrations';
 
+import { selectHighlights } from './highlightSelection';
 const icons = {
+  Wallet,
+  Gauge,
+  ChartColumn,
+  ChartPie,
+  FileDown,
+  Clock3,
+  EyeOff,
+  Zap,
   Sparkles,
   History,
   Plug,
@@ -38,7 +55,9 @@ type Entry = {
   title: string;
   description: string;
   icon?: keyof typeof icons;
-  action?: Destination;
+  action?: Destination | 'projects';
+  featured?: boolean;
+  includePrevious?: boolean;
   archive?: boolean;
 };
 
@@ -111,6 +130,25 @@ function TimerExample() {
   );
 }
 
+function BillingExample() {
+  return (
+    <div className="news-art" aria-hidden="true">
+      <div className="news-bill">
+        <div>
+          <Layers />
+          Studio <small>Billable</small>
+        </div>
+        <div className="mono">
+          <Clock3 /> 3h 30m × $80/hr
+        </div>
+        <div>
+          Earnings <b className="mono">$280.00</b>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function Highlights({ ui }: { ui: UI }) {
   const [releaseIndex, setReleaseIndex] = useState<number | null>(null);
   const history = releaseIndex !== null;
@@ -120,11 +158,11 @@ export function Highlights({ ui }: { ui: UI }) {
   const backLabel = 'Back to What’s new';
   // Keep catch-up stable while the dot clears, then restore the overview on the next visit.
   const [previous] = useState(() => (ui.highlights.unread ? ui.highlights.since : undefined));
-  const since = releases.findIndex((item) => item.version === previous);
-  const recent = since > 0 ? releases.slice(0, since) : releases.filter((item) => !item.archive);
-  // Keep setup actions together, ahead of informational changes.
-  const [featured, ...others] = recent.sort((a, b) => Number(!!b.action) - Number(!!a.action));
-
+  const { banners, rows, carried, earlier, since, carry } = selectHighlights(
+    releases,
+    previous,
+    history ? versions[releaseIndex] : undefined,
+  );
   useLayoutEffect(() => {
     const panel = section.current!;
     if (destination) {
@@ -146,18 +184,21 @@ export function Highlights({ ui }: { ui: UI }) {
     if (!action) return null;
     const index = releases.indexOf(item);
     const label =
-      action === 'assistants'
-        ? ui.state.clients?.length
-          ? 'Manage assistants'
-          : 'Connect an assistant'
-        : ui.backupConfigured
-          ? 'Manage backups'
-          : 'Set up backups';
+      action === 'projects'
+        ? 'Open Projects'
+        : action === 'assistants'
+          ? ui.state.clients?.length
+            ? 'Manage assistants'
+            : 'Connect an assistant'
+          : ui.backupConfigured
+            ? 'Manage backups'
+            : 'Set up backups';
     return (
       <button
         className={primary ? 'primary' : 'outline'}
         data-highlight={index}
         onClick={() => {
+          if (action === 'projects') return ui.go('projects');
           returnTo.current = index;
           setDestination(action);
         }}
@@ -182,6 +223,42 @@ export function Highlights({ ui }: { ui: UI }) {
     );
   }
 
+  const cards = (
+    <>
+      {banners.map((featured) => (
+        <div className="news-feature" key={featured.id}>
+          <div className="news-copy">
+            <div className="news-label">
+              <featured.icon />
+              {featured.action === 'assistants'
+                ? 'Integrations · AI agents'
+                : featured.action === 'projects'
+                  ? 'Featured · Project billing'
+                  : 'Featured'}
+              {carry && ' · ' + featured.version}
+            </div>
+            <h2>{featured.title}</h2>
+            <p>{featured.description}</p>
+            {!history && action(featured, true)}
+          </div>
+          {featured.action === 'assistants' && <TimerExample />}
+          {featured.action === 'projects' && <BillingExample />}
+        </div>
+      ))}
+      {carry && (
+        <h2 className="news-earlier">
+          {versions[0] === 'Unreleased' ? 'Unreleased' : 'New in ' + versions[0]}
+        </h2>
+      )}
+      {rows.map(row)}
+      {carried.length > 0 && (
+        <>
+          <h2 className="news-earlier">More from {carried[0].version}</h2>
+          {carried.map(row)}
+        </>
+      )}
+    </>
+  );
   return (
     <div ref={section} className="news">
       {destination === 'assistants' ? (
@@ -249,34 +326,30 @@ export function Highlights({ ui }: { ui: UI }) {
               </button>
             ))}
           </div>
-          <div aria-live="polite">
-            {releases.filter((item) => item.version === versions[releaseIndex]).map(row)}
-          </div>
+          <div aria-live="polite">{cards}</div>
         </>
       ) : (
         <>
           <Heading
             title="What’s new"
-            sub={since > 0 ? 'Highlights since version ' + previous : 'Recent highlights in Clockstitch'}
+            sub={
+              since > 0 && !(carry && since === 1)
+                ? 'Highlights since version ' + previous
+                : 'Recent highlights in Clockstitch'
+            }
           >
             <button className="ghost" onClick={() => setReleaseIndex(0)}>
               <History />
               Release history
             </button>
           </Heading>
-          <div className="news-feature">
-            <div className="news-copy">
-              <div className="news-label">
-                <featured.icon />
-                {featured.action === 'assistants' ? 'Integrations' : 'Featured'}
-              </div>
-              <h2>{featured.title}</h2>
-              <p>{featured.description}</p>
-              {action(featured, true)}
-            </div>
-            {featured.action === 'assistants' && <TimerExample />}
-          </div>
-          {others.map(row)}
+          {cards}
+          {earlier.length > 0 && (
+            <>
+              <h2 className="news-earlier">From earlier releases</h2>
+              {earlier.map(row)}
+            </>
+          )}
         </>
       )}
     </div>

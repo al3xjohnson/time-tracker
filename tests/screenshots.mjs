@@ -149,10 +149,10 @@ try {
   await show('settings', 2100);
   await go('What’s new');
   await size();
-  await show('whats-new');
+  await show('whats-new', 2400);
   await go('Release history');
   await size();
-  await show('release-history');
+  await show('release-history', 2400);
   await go('Settings');
   await size();
   await p.locator('.csv-help summary').click();

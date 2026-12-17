@@ -289,6 +289,11 @@ try {
           .locator('main,.news,.news-row,.news-feature,.news-copy')
           .evaluateAll((nodes) => nodes.every((n) => n.scrollWidth <= n.clientWidth + 1)),
       );
+      assert((await p.locator('.news-feature').count()) <= 2);
+      await go('Open Projects');
+      await p.getByRole('heading', { name: 'Projects', exact: true }).waitFor();
+      await go('Settings');
+      await go('What’s new');
       await p.getByRole('button', { name: 'Connect an assistant' }).press('Enter');
       await p.getByLabel('Assistant', { exact: true }).and(p.locator(':focus')).waitFor();
       assert.equal(await p.getByLabel('Permissions', { exact: true }).inputValue(), 'ask');
@@ -317,7 +322,12 @@ try {
         await choice.press('Enter');
         const title = original.get(version);
         if (title) await p.getByRole('heading', { name: title }).waitFor();
-        else await p.locator('.news-row h2').first().waitFor();
+        else await p.locator('.news-row h2, .news-feature h2').first().waitFor();
+        if (version === '0.10.0') {
+          assert.equal(await p.locator('.news-feature').count(), 2);
+          assert.equal(await p.locator('.news-feature button').count(), 0);
+          assert.equal(await p.locator('.news-row').count(), 8);
+        }
         assert.equal(await choice.getAttribute('aria-pressed'), 'true');
         assert.equal(await p.locator('.news-row :is(button, a)').count(), 0, 'Read-only release ' + version);
         assert.equal(await p.locator('.news-versions [aria-pressed="true"]').count(), 1);

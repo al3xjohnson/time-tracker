@@ -8,7 +8,7 @@ Open **Settings → What’s new** or **Help → What’s new** for highlights a
 
 A dot on Settings means there are unread highlights. Opening What’s new clears it on this computer. A backup warning takes priority over the dot. You can still open What’s new from Settings.
 
-After an update, your first visit shows highlights since the version you last read. Reopen What’s new to see the full overview and current setup shortcuts.
+After an update, your first visit shows highlights since the version you last read. It may also show featured items and tips labeled with their earlier version. Reopen What’s new to see the full overview and current setup shortcuts.
 
 ## Skipping versions
 

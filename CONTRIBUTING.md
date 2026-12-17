@@ -28,7 +28,9 @@ For example, the following entry would add a shortcut to the existing backup set
 }
 ```
 
-The optional `action` accepts `copies` or `assistants`. Omit it for informational entries. The optional `icon` defaults to `Sparkles`. Leave [highlight-history.json](src/ui/highlight-history.json) to the [release workflow](RELEASING.md#release-notes).
+Use `"featured": true` on up to two highlights per release. They appear as banners in catalog order. Without featured entries the release uses ordinary rows. To keep the previous release’s banners and highlights for one more overview, set `"includePrevious": true` on one new entry instead. This leaves version history and unread tracking independent of the overview.
+
+The optional `action` accepts `projects`, `copies` or `assistants`. Omit it for informational entries. The optional `icon` defaults to `Sparkles`. Leave [highlight-history.json](src/ui/highlight-history.json) to the [release workflow](RELEASING.md#release-notes).
 
 **Reviewers** compare the decision with the diff. Verify the ID is new for a new feature and unchanged for an edit. Check any affected shortcut from **What’s new**, including when a feature is renamed or removed. Confirm **Release history** stays read-only. Use `npm start` to preview pending entries under **Unreleased**. The PR quality job runs `npm run test:upgrades` with all stable tags to check the catalog against published history before merging.
 

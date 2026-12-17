@@ -2647,6 +2647,64 @@ select {
     border-radius: 15px;
     background: linear-gradient(106deg, light-dark(#f4f5ff, #252842) 12%, light-dark(#e4e5ff, #38346c));
   }
+  .news-feature + .news-feature {
+    margin-top: 16px;
+  }
+  .news-feature + .news-earlier {
+    border-top: none;
+  }
+  .news-earlier {
+    border-top: 1px solid var(--line);
+    padding-top: 26px;
+    font-size: 19px;
+    letter-spacing: -0.03em;
+  }
+  .news-bill {
+    position: relative;
+    width: min(86%, 268px);
+    margin-block: 16px;
+    padding: 19px 21px;
+    border: 1px solid light-dark(#c6c5ea, #676399);
+    background: light-dark(#fff, #242640);
+    border-radius: 16px;
+    box-shadow: 0 16px 32px #15133026;
+    color: light-dark(#252741, #f3f4ff);
+    font-size: 15px;
+    font-weight: 750;
+    > div {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      color: var(--brand);
+    }
+    small {
+      margin-left: auto;
+      color: var(--good);
+      background: color-mix(in srgb, currentColor 10%, transparent);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 11px;
+    }
+    > .mono {
+      font-size: 14px;
+      margin: 17px 0;
+    }
+    > div:last-child {
+      border-top: 1px solid var(--line);
+      padding-top: 12px;
+      font-size: 13px;
+      justify-content: space-between;
+    }
+    b {
+      color: var(--good);
+      font-size: 22px;
+      letter-spacing: -0.04em;
+    }
+  }
   .news-copy {
     flex: 1;
     padding: 28px 0 28px 32px;
@@ -2682,7 +2740,7 @@ select {
     place-items: center;
     position: relative;
     align-self: stretch;
-    width: 49%;
+    width: 45%;
     color: light-dark(#6764df, #b3aeff);
     background: radial-gradient(ellipse at 55% 63%, light-dark(#bbbdff80, #5e53c68a), transparent 66%);
   }
