@@ -1,4 +1,7 @@
 {
+  "0.10.1": [
+    "project-colors-and-icons"
+  ],
   "0.10.0": [
     "project-billing",
     "assistant-setup",
