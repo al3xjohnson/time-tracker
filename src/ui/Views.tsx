@@ -1,5 +1,16 @@
 import { flushSync } from 'react-dom';
-import { memo, useLayoutEffect, useRef, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 import { ArrowUpRight, Clock3 } from 'lucide-react';
 import type { LiveMeter } from '../budget';
 import type { Charge } from '../ledger';
@@ -107,8 +118,12 @@ const ProjectRow = memo(function ProjectRow({
   failed,
   now,
   columns,
+  order,
+  dragging,
 }: Pick<UI, 'open' | 'toggle' | 'act' | 'billingEnabled'> & {
   p: Project;
+  order?: Reorder;
+  dragging?: boolean;
   setArchived: (value: boolean) => void;
   time: number;
   active: boolean;
@@ -124,7 +139,28 @@ const ProjectRow = memo(function ProjectRow({
   const policy = policies.at(p.id, dateKey(now));
   const edit = () => open({ kind: 'project', project: p });
   return (
-    <div className={'project entry ' + columns} style={style(p.color)}>
+    <div
+      ref={order && ((el) => order.register(p.id, el))}
+      className={'project entry ' + columns + (dragging ? ' dragging' : '')}
+      style={style(p.color)}
+    >
+      {order && (
+        <button
+          type="button"
+          className="drag-handle"
+          title="Drag to reorder"
+          aria-label={'Move ' + p.name}
+          aria-keyshortcuts="ArrowUp ArrowDown"
+          onPointerDown={(e) => order.grab(p.id, e)}
+          onPointerMove={order.move}
+          onPointerUp={order.drop}
+          onPointerCancel={order.cancel}
+          onLostPointerCapture={order.cancel}
+          onKeyDown={(e) => order.key(p.id, e)}
+        >
+          {icons.grip}
+        </button>
+      )}
       <div className="project-identity">
         <Name p={p} onClick={edit} />
         <small>{archived ? 'Archived' : span(time) + ' today'}</small>
@@ -142,19 +178,10 @@ const ProjectRow = memo(function ProjectRow({
         {!archived && (
           <button
             className="iconbutton"
-            title={(p.pinned ? 'Unpin ' : 'Pin ') + p.name}
-            onClick={() =>
-              act({
-                kind: 'update',
-                id: p.id,
-                name: p.name,
-                color: p.color,
-                icon: p.icon,
-                pinned: !p.pinned,
-              })
-            }
+            title={'Archive ' + p.name}
+            onClick={() => open({ kind: 'archive', project: p })}
           >
-            {p.pinned ? icons.unpin : icons.pin}
+            {icons.archive}
           </button>
         )}
         <button className="iconbutton" onClick={edit} title={'Edit ' + p.name}>
@@ -176,16 +203,114 @@ const ProjectRow = memo(function ProjectRow({
     </div>
   );
 });
+type Reorder = {
+  register: (id: number, el: HTMLDivElement | null) => void;
+  grab: (id: number, e: PointerEvent<HTMLButtonElement>) => void;
+  move: (e: PointerEvent<HTMLButtonElement>) => void;
+  drop: () => void;
+  cancel: () => void;
+  key: (id: number, e: KeyboardEvent<HTMLButtonElement>) => void;
+};
+// Drag a handle, or use the arrow keys on it, to reorder active projects.
+// The new order shows at once and is saved when the pointer is released.
+function useReorder(projects: Project[], act: UI['act']) {
+  const [preview, setPreview] = useState<number[]>();
+  const [dragging, setDragging] = useState<number>();
+  const rows = useRef(new Map<number, HTMLDivElement>());
+  const drag = useRef<{ id: number; start: number[]; ids: number[] }>(undefined);
+  // A committed or rejected order arrives as a new project list.
+  useEffect(() => {
+    if (!drag.current) setPreview(undefined);
+  }, [projects]);
+  const save = async (start: number[], ids: number[]) => {
+    if (ids.join() === start.join()) return setPreview(undefined);
+    setPreview(ids);
+    if (!(await act({ kind: 'reorder', ids }))) setPreview(undefined);
+  };
+  const order: Reorder = {
+    register(id, el) {
+      if (el) rows.current.set(id, el);
+      else rows.current.delete(id);
+    },
+    grab(id, e) {
+      if (e.button !== 0 || drag.current) return;
+      e.preventDefault();
+      e.currentTarget.focus();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const start = projects.map((p) => p.id);
+      drag.current = { id, start, ids: start };
+      setDragging(id);
+    },
+    move(e) {
+      const d = drag.current;
+      if (!d) return;
+      const rest = d.ids.filter((id) => id !== d.id);
+      const at = rest.filter((id) => {
+        const box = rows.current.get(id)?.getBoundingClientRect();
+        return box && box.top + box.height / 2 < e.clientY;
+      }).length;
+      const ids = rest.toSpliced(at, 0, d.id);
+      if (ids.join() === d.ids.join()) return;
+      d.ids = ids;
+      setPreview(ids);
+      rows.current.get(d.id)?.scrollIntoView({ block: 'nearest' });
+    },
+    drop() {
+      const d = drag.current;
+      if (!d) return;
+      drag.current = undefined;
+      setDragging(undefined);
+      void save(d.start, d.ids);
+    },
+    cancel() {
+      if (!drag.current) return;
+      drag.current = undefined;
+      setDragging(undefined);
+      setPreview(undefined);
+    },
+    key(id, e) {
+      const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+      if (!step || drag.current) return;
+      e.preventDefault();
+      const start = (preview ?? projects.map((p) => p.id)).slice();
+      const from = start.indexOf(id);
+      const to = from + step;
+      if (from < 0 || to < 0 || to >= start.length) return;
+      void save(start, start.toSpliced(from, 1).toSpliced(to, 0, id));
+    },
+  };
+  const latest = useRef(order);
+  useLayoutEffect(() => {
+    latest.current = order;
+  });
+  // Stable callbacks keep memoized rows from re-rendering on every timer tick.
+  const [stable] = useState<Reorder>(() => ({
+    register: (id, el) => latest.current.register(id, el),
+    grab: (id, e) => latest.current.grab(id, e),
+    move: (e) => latest.current.move(e),
+    drop: () => latest.current.drop(),
+    cancel: () => latest.current.cancel(),
+    key: (id, e) => latest.current.key(id, e),
+  }));
+  const shown = useMemo(() => {
+    if (!preview || preview.length !== projects.length) return projects;
+    const byId = new Map(projects.map((p) => [p.id, p]));
+    const list = preview.map((id) => byId.get(id));
+    return list.every(Boolean) ? (list as Project[]) : projects;
+  }, [preview, projects]);
+  return { order: stable, shown, dragging };
+}
 export function Projects({ ui }: { ui: UI }) {
   const { state, now, open, billingEnabled } = ui;
   const act = useRowAction(ui.act);
   const [archived, setArchived] = useState(
     () => !!state.projects.length && state.projects.every((p) => p.archived),
   );
-  const projects = useMemo(
+  const all = useMemo(
     () => (archived ? state.projects.filter((p) => p.archived) : ordered(state.projects)),
     [archived, state.projects],
   );
+  const { order, shown: projects, dragging } = useReorder(all, act);
   const columns = 'project-columns' + (billingEnabled ? '' : ' tracking-only');
   const meters = useProjectMeters(ui.budgets);
   const today = dayStart(now);
@@ -225,6 +350,8 @@ export function Projects({ ui }: { ui: UI }) {
           loading={!ui.budgets}
           failed={ui.budgets?.failed}
           active={!!live(state, p)}
+          order={archived || projects.length < 2 ? undefined : order}
+          dragging={dragging === p.id}
         />
       ))}
       {!projects.length && <Empty>{archived ? 'No archived projects' : 'No active projects'}</Empty>}

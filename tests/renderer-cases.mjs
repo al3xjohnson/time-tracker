@@ -115,15 +115,15 @@ try {
     await nextFrame();
   }
   let state = initial;
-  async function update(changes, { skip = false, changed, project } = {}) {
+  async function update(changes, { skip = false, changed, project, projects } = {}) {
     state = { ...state, ...changes, revision: state.revision + (skip ? 2 : 1) };
     await app.evaluate((_, state) => {
       globalThis.fixture.state = state;
     }, state);
     await push(
       'state',
-      skip || changed || project
-        ? { revision: state.revision, pending: null, changed: changed ?? [], project }
+      skip || changed || project || projects
+        ? { revision: state.revision, pending: null, changed: changed ?? [], project, projects }
         : state,
     );
     await page.locator('[data-revision="' + state.revision + '"]').waitFor();
@@ -623,20 +623,34 @@ try {
   console.log('Duration previews, exact time validation and stale edits passed');
 
   await go('Projects');
-  // A second click on the same project can precede the first acknowledgement.
-  const studio = state.projects.find((p) => p.name === 'Studio');
-  const unpinned = { ...studio, pinned: false };
-  const replace = (project) => state.projects.map((p) => (p.id === project.id ? project : p));
-  await page.getByTitle('Unpin Studio', { exact: true }).click();
-  await update({ projects: replace(unpinned) }, { project: unpinned });
-  await page.getByTitle('Pin Studio', { exact: true }).click();
-  const unpin = await reply('actions', {});
-  const repin = await reply('actions', {});
-  assert.equal(unpin.action.pinned, false);
-  assert.equal(repin.action.pinned, true);
-  assert.equal(repin.revision, unpin.revision + 1);
-  await update({ projects: replace(studio) }, { project: studio });
-  await page.getByTitle('Unpin Studio', { exact: true }).waitFor();
+  // A second move of the same project can precede the first acknowledgement.
+  const handle = page.getByRole('button', { name: 'Move Studio', exact: true });
+  const order = () =>
+    page.evaluate(() => [...document.querySelectorAll('.project .name')].map((el) => el.textContent));
+  await handle.waitFor();
+  const studioOrder = await order();
+  const away = studioOrder.indexOf('Studio') ? 'ArrowUp' : 'ArrowDown';
+  await handle.press(away);
+  await page.waitForFunction((names) => {
+    const now = [...document.querySelectorAll('.project .name')].map((el) => el.textContent);
+    return now.join() !== names.join();
+  }, studioOrder);
+  const ids = (names) => names.map((name) => state.projects.find((p) => p.name === name).id);
+  const [{ action: first }] = await pending('actions');
+  assert.equal(first.kind, 'reorder');
+  assert.notDeepEqual(first.ids, ids(studioOrder));
+  // The committed order arrives before the first acknowledgement.
+  const placed = (list) => state.projects.map((p) => ({ ...p, position: list.indexOf(p.id) }));
+  const unmoved = state.projects;
+  const committed = placed(first.ids);
+  await update({ projects: committed }, { projects: committed });
+  await handle.press(away === 'ArrowUp' ? 'ArrowDown' : 'ArrowUp');
+  const moved = await reply('actions', {});
+  const back = await reply('actions', {});
+  assert.deepEqual(back.action.ids, ids(studioOrder));
+  assert.equal(back.revision, moved.revision + 1);
+  await update({ projects: unmoved }, { projects: unmoved });
+  assert.deepEqual(await order(), studioOrder);
 
   await go('Archived');
   await go('Restore');
@@ -813,7 +827,8 @@ try {
           check('Start ' + name);
           if (screen === 'Projects') {
             check(name);
-            check('Unpin ' + name);
+            check('Archive ' + name);
+            check('Move ' + name);
             check('Edit ' + name);
           }
         }

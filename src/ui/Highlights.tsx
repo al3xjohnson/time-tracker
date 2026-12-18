@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Wallet,
+  ArrowDownUp,
   Gauge,
   ChartColumn,
   ChartPie,
@@ -30,6 +31,7 @@ import { Bot } from './Integrations';
 import { selectHighlights } from './highlightSelection';
 const icons = {
   Wallet,
+  ArrowDownUp,
   Gauge,
   ChartColumn,
   ChartPie,
@@ -158,7 +160,7 @@ export function Highlights({ ui }: { ui: UI }) {
   const backLabel = 'Back to What’s new';
   // Keep catch-up stable while the dot clears, then restore the overview on the next visit.
   const [previous] = useState(() => (ui.highlights.unread ? ui.highlights.since : undefined));
-  const { banners, rows, carried, earlier, since, carry } = selectHighlights(
+  const { banners, rows, carried, earlier, since, primary } = selectHighlights(
     releases,
     previous,
     history ? versions[releaseIndex] : undefined,
@@ -235,7 +237,7 @@ export function Highlights({ ui }: { ui: UI }) {
                 : featured.action === 'projects'
                   ? 'Featured · Project billing'
                   : 'Featured'}
-              {carry && ' · ' + featured.version}
+              {!history && featured.version !== versions[0] && ' · ' + featured.version}
             </div>
             <h2>{featured.title}</h2>
             <p>{featured.description}</p>
@@ -245,18 +247,18 @@ export function Highlights({ ui }: { ui: UI }) {
           {featured.action === 'projects' && <BillingExample />}
         </div>
       ))}
-      {carry && (
+      {carried.length > 0 && rows.length > 0 && (
         <h2 className="news-earlier">
           {versions[0] === 'Unreleased' ? 'Unreleased' : 'New in ' + versions[0]}
         </h2>
       )}
       {rows.map(row)}
-      {carried.length > 0 && (
-        <>
-          <h2 className="news-earlier">More from {carried[0].version}</h2>
-          {carried.map(row)}
-        </>
-      )}
+      {[...new Set(carried.map((item) => item.version))].map((version) => (
+        <Fragment key={version}>
+          <h2 className="news-earlier">{version === 'Unreleased' ? 'Unreleased' : 'New in ' + version}</h2>
+          {carried.filter((item) => item.version === version).map(row)}
+        </Fragment>
+      ))}
     </>
   );
   return (
@@ -333,7 +335,7 @@ export function Highlights({ ui }: { ui: UI }) {
           <Heading
             title="What’s new"
             sub={
-              since > 0 && !(carry && since === 1)
+              since >= primary.length
                 ? 'Highlights since version ' + previous
                 : 'Recent highlights in Clockstitch'
             }

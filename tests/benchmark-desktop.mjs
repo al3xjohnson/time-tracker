@@ -114,15 +114,11 @@ async function exercise(mini) {
     }
     await click('Day', named('Day'), () => find('input[type=date]') && find('.reporthead'));
     await click('Projects', named('Projects'), () => find('.groupname.project-columns'));
+    await click('Archive confirmation', find('[title="Archive Project 1"]'), () => find('dialog[open]'));
     await click(
-      'Unpin',
-      find('[title="Unpin Project 1"]'),
-      () => find('.entry .name')?.title === 'Edit Project 2',
-    );
-    await click(
-      'Pin',
-      find('[title="Pin Project 1"]'),
-      () => find('.entry .name')?.title === 'Edit Project 1',
+      'Cancel archive',
+      [...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent === 'Cancel'),
+      () => !find('dialog[open]'),
     );
     await click('Settings', named('Settings'), () => find('.appearance'));
     await click('Timers', named('Timers'), () => find(selector));

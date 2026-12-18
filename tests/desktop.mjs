@@ -182,10 +182,9 @@ try {
   assert.equal(await button('Add time').count(), 0);
   await click('New project');
   assert.equal(await page.getByLabel('Project name').evaluate((el) => document.activeElement === el), true);
-  assert.equal(await page.getByLabel('Pin to top').isVisible(), false);
   const projectDialog = page.getByRole('dialog', { name: 'New project' });
-  await projectDialog.locator('summary').filter({ hasText: 'Color, icon and pin' }).click();
-  await projectDialog.getByLabel('Pin to top').check();
+  await projectDialog.locator('summary').filter({ hasText: 'Color and icon' }).click();
+  assert.equal(await page.getByLabel('Pin to top').count(), 0);
   await snap('new-project');
   await page.keyboard.press('Escape');
   await click('Timers');
@@ -734,15 +733,17 @@ try {
   assert.equal(await page.evaluate((key) => localStorage.getItem(key), newsKey), '0.6.0');
   await click('What’s new');
   assert.equal(await button('Settings').getAttribute('aria-current'), 'page');
-  await wait('Highlights since version 0.6.0');
+  // 0.6.0 shares the current major version, so the page keeps every 0.x highlight
+  // instead of a catch-up list. Unread archived items still appear once.
+  await wait('Recent highlights in Clockstitch');
   await wait('Catch up on past releases');
   await wait('Update on your schedule');
   await wait('Connect multiple assistants');
-  assert.equal(await button('Set up backups').count(), 0);
+  assert.equal(await button('Set up backups').count(), 1);
   await button('Settings').locator('.news-dot').waitFor({ state: 'detached' });
   await click('Connect an assistant');
   await click('Cancel');
-  await wait('Highlights since version 0.6.0');
+  await wait('Connect multiple assistants');
   await button('Connect an assistant').and(page.locator(':focus')).waitFor();
   await click('Settings');
   await click('What’s new');
@@ -769,9 +770,32 @@ try {
   await click('Stop Mat Draft');
   await count(0);
   await click('Projects');
-  await page.getByTitle('Pin Homelab').click();
+  // Keyboard reordering moves Homelab up one place and keeps focus on its handle.
+  const handle = page.getByRole('button', { name: 'Move Homelab', exact: true });
+  await handle.waitFor();
+  const names = () =>
+    page.evaluate(() => [...document.querySelectorAll('.project .name')].map((el) => el.textContent));
+  const before = await names();
+  const homelab = before.indexOf('Homelab');
+  assert(homelab > 0, 'Homelab can move up');
+  await handle.press('ArrowUp');
+  await page.waitForFunction(
+    (i) => document.querySelectorAll('.project .name')[i - 1]?.textContent === 'Homelab',
+    homelab,
+  );
+  await handle.and(page.locator(':focus')).waitFor();
+  assert.deepEqual(await names(), before.toSpliced(homelab, 1).toSpliced(homelab - 1, 0, 'Homelab'));
+  await page.getByTitle('Archive Homelab', { exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Archive Homelab?' })
+    .getByRole('button', { name: 'Cancel' })
+    .click();
   await page.getByTitle('Edit Homelab', { exact: true }).first().click();
   await click('Archive');
+  await page
+    .getByRole('dialog', { name: 'Archive Homelab?' })
+    .getByRole('button', { name: 'Archive', exact: true })
+    .click();
   await click('Archived');
   await click('Restore');
   await click('Time entries');
@@ -918,7 +942,7 @@ try {
   assert.equal(await page.evaluate(() => window.stopNotices), 0);
   assert.ok((await data()).entries.some((e) => e.note === note && e.end !== null));
   console.log('Onboarding, week navigation, Projects controls and save while stopping OK');
-  console.log('Switch, pin, archive, restore, manual entry and delete OK');
+  console.log('Switch, reorder, archive confirmation, restore, manual entry and delete OK');
   console.log('Restart persistence and stop-all OK');
   await click('Timers');
   await click('Start Coverling');

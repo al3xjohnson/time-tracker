@@ -47,8 +47,8 @@ import {
   Wallet,
   Clock3,
   HardDrive,
-  Pin,
-  PinOff,
+  Archive,
+  GripVertical,
   ChevronLeft,
   ChevronRight,
   Timer,
@@ -116,7 +116,8 @@ export type Editor =
   | { kind: 'add'; projectId?: number; date: number }
   | { kind: 'session'; entry: Entry; externallyStopped?: boolean; date: number }
   | { kind: 'stopAll' }
-  | { kind: 'delete'; id: number };
+  | { kind: 'delete'; id: number }
+  | { kind: 'archive'; project: Project };
 export type UI = {
   billingEnabled: boolean;
   loadReport: (query: BillingQuery) => Promise<BillingReport>;
@@ -275,8 +276,8 @@ function createIcons() {
     stop: <Square />,
     add: icon(Plus),
     edit: icon(Pencil),
-    pin: icon(Pin),
-    unpin: icon(PinOff),
+    archive: icon(Archive),
+    grip: icon(GripVertical, 2.2),
     next: icon(ChevronRight, 2),
     highlights: icon(Sparkles),
     appearance: [
