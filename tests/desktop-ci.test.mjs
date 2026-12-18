@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
 import { requireAttestationJob } from '../scripts/release-policy.mjs';
+import { scope } from '../scripts/ci-scope.mjs';
 
 const plan = (input) =>
   spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/installer-plan.mjs', import.meta.url))], {
@@ -49,5 +50,44 @@ test('a successful lightweight run cannot qualify as a release build', () => {
   assert.throws(() => requireAttestationJob([quality]), /attest/);
   for (const conclusion of ['skipped', 'cancelled', 'failure', null]) {
     assert.throws(() => requireAttestationJob([quality, { ...attest, conclusion }]), /attest/);
+  }
+});
+
+test('pull requests run the installer tier only when labeled or when packaging changes', () => {
+  const pr = (changed, extra = {}) => scope({ event: 'pull_request', changed, ...extra });
+  assert.deepEqual(pr(['src/timer.ts']), { desktop: true, installers: false });
+  assert.deepEqual(pr(['src/timer.ts'], { fullCi: true }), { desktop: true, installers: true });
+  assert.deepEqual(pr(['src/timer.ts'], { draft: true }), { desktop: false, installers: false });
+  assert.deepEqual(pr(['README.md', 'docs/a.md', 'site/index.html']), { desktop: false, installers: false });
+  assert.deepEqual(pr(['skills/clockstitch/SKILL.md']), { desktop: true, installers: false });
+  for (const file of [
+    'package.json',
+    'package-lock.json',
+    'scripts/installers/mac.mjs',
+    'src/install-update.ts',
+    'src/updates.ts',
+    'tests/windows-lifecycle.mjs',
+    '.github/workflows/desktop.yml',
+  ]) {
+    assert.deepEqual(pr([file], { draft: true }), { desktop: true, installers: true }, file);
+  }
+  assert.deepEqual(pr(null), { desktop: true, installers: true });
+});
+
+test('main pushes build installers only for a release and manual runs check everything', () => {
+  assert.deepEqual(scope({ event: 'push', changed: ['src/a.ts'], release: 'false' }), {
+    desktop: true,
+    installers: false,
+  });
+  assert.deepEqual(scope({ event: 'push', changed: ['README.md'], release: 'true' }), {
+    desktop: false,
+    installers: true,
+  });
+  assert.deepEqual(scope({ event: 'push', changed: null, release: 'false' }), {
+    desktop: true,
+    installers: false,
+  });
+  for (const event of ['workflow_dispatch', 'workflow_call']) {
+    assert.deepEqual(scope({ event, changed: [] }), { desktop: true, installers: true });
   }
 });
