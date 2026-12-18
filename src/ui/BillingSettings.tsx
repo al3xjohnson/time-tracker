@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, History } from 'lucide-react';
 import { dateKey, defaultAt, rounded, termsAt } from '../billing';
-import type { AlertDelivery } from '../budget';
+import type { AlertDelivery, AlertPermission } from '../budget';
 import { defaultThresholds, ThresholdPicker } from './ThresholdPicker';
 import {
   billingChangeSchema,
@@ -430,31 +430,71 @@ function overageHint({ overage, basis }: BudgetDraft, billable: boolean) {
   return billable ? 'Flags extra time for review. Billing continues.' : 'Flags extra time for review.';
 }
 
-function TestAlert() {
-  const [result, setResult] = useState<AlertDelivery | 'sending'>();
-  async function send() {
-    setResult('sending');
+const alertMessages = {
+  checking: 'Checking notification permission…',
+  sending: 'Sending…',
+  allowed: '',
+  'first-use': 'Click Test alert so Windows can register Clockstitch and check notification settings.',
+  disabled:
+    'Notifications are off for Clockstitch. Turn them on in system settings, then click Test alert. In-app alerts still work.',
+  quiet: 'Notification banners are off. Turn on banners for Clockstitch, then click Test alert.',
+  unknown: 'Couldn’t check notification permission. Try a test alert or check system settings.',
+  sent: 'Test alert sent. If it didn’t appear, check notification settings and Focus or Do Not Disturb.',
+  unavailable:
+    'Desktop alert unavailable. Check your system notification settings. In-app alerts still work.',
+  unconfirmed: 'Delivery unconfirmed. Check your notifications and system settings.',
+  manual: 'Open Notifications in system settings and allow notifications for Clockstitch.',
+};
+
+function DesktopAlerts({ enabled, change }: { enabled: boolean; change: (enabled: boolean) => void }) {
+  const [result, setResult] = useState<AlertPermission | AlertDelivery | 'checking' | 'sending' | 'manual'>();
+  const request = useRef(0);
+  async function run(test: boolean) {
+    const id = ++request.current;
+    setResult(test ? 'sending' : 'checking');
     try {
-      setResult(await api.testBudgetAlert());
+      const status = await (test ? api.testBudgetAlert() : api.checkAlertPermission());
+      if (request.current === id) setResult(status);
     } catch {
-      setResult('unavailable');
+      if (request.current === id) setResult(test ? 'unavailable' : 'unknown');
     }
   }
+  async function settings() {
+    const id = ++request.current;
+    const opened = await api.openNotificationSettings().catch(() => false);
+    if (!opened && request.current === id) setResult('manual');
+  }
+  const busy = result === 'checking' || result === 'sending';
   return (
-    <>
-      <button type="button" className="tlink" onClick={send} disabled={result === 'sending'}>
-        {result === 'sending' ? 'Sending…' : 'Test alert'}
-      </button>
-      {result && result !== 'sending' && (
-        <small role="status">
-          {result === 'sent'
-            ? 'Test alert sent. Check your notifications.'
-            : result === 'unavailable'
-              ? 'Desktop alert unavailable. Check your system notification settings. In-app alerts still work.'
-              : 'Delivery unconfirmed. Check your notifications and system settings.'}
-        </small>
+    <div className="desktop-alerts">
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) => {
+            const checked = e.target.checked;
+            change(checked);
+            if (checked) void run(false);
+            else {
+              request.current++;
+              setResult(undefined);
+            }
+          }}
+        />
+        Send desktop alerts
+      </label>
+      {enabled && (
+        <button type="button" className="tlink" onClick={() => run(true)} disabled={busy}>
+          Test alert
+        </button>
       )}
-    </>
+      {enabled && result && alertMessages[result] && <small role="status">{alertMessages[result]}</small>}
+      {enabled && result && !busy && result !== 'allowed' && (
+        <button type="button" className="tlink" onClick={settings}>
+          Open notification settings
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -604,17 +644,7 @@ function BudgetFields({
         onCustom={onCustom}
         onChange={(thresholds, pending) => change({ ...value, thresholds }, pending)}
       />
-      <div className="desktop-alerts">
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={value.desktop}
-            onChange={(e) => update({ desktop: e.target.checked })}
-          />
-          Send desktop alerts
-        </label>
-        {value.desktop && <TestAlert />}
-      </div>
+      <DesktopAlerts enabled={value.desktop} change={(desktop) => update({ desktop })} />
     </>
   );
 }

@@ -14,7 +14,7 @@ export const projectFields = {
     .trim()
     .min(1)
     .max(64)
-    .refine((n) => !/\p{Cc}/u.test(n)),
+    .refine((n) => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(n)),
   color: z
     .number()
     .int()
@@ -43,6 +43,7 @@ export const schema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('create'),
     ...projectFields,
+    pinned: projectFields.pinned.optional(),
     start: z.boolean(),
     mode,
     billing: billingChangeSchema.optional(),
@@ -51,9 +52,12 @@ export const schema = z.discriminatedUnion('kind', [
     kind: z.literal('update'),
     id,
     ...projectFields,
+    pinned: projectFields.pinned.optional(),
     billing: billingChangeSchema.optional(),
   }),
   z.strictObject({ kind: z.literal('archive'), id, archived: z.boolean() }),
+  // Every active project, top to bottom.
+  z.strictObject({ kind: z.literal('reorder'), ids: z.array(id).min(1).max(100000) }),
   z.strictObject({ kind: z.literal('start'), id, mode }),
   z.strictObject({ kind: z.literal('stop'), id }),
   z.strictObject({ kind: z.literal('stopAll') }),
@@ -75,7 +79,7 @@ export const schema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('answer'),
     request: z.string(),
-    decision: z.enum(['deny', 'allow', 'parallel', 'switch']),
+    decision: z.enum(['deny', 'disconnect', 'allow', 'parallel', 'switch']),
   }),
 ]);
 export type Action = z.infer<typeof schema>;

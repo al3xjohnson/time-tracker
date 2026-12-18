@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from 'csv-parse/sync';
+import { stringify } from 'csv-stringify/sync';
 import { schema } from '../src/validation';
 import { dayStart, addDays, type Data, type Entry, type State, type Project } from '../src/model';
 import { initialTerms, emptyBilling, exact, type BillingTerms, type Budget } from '../src/billing-model';
@@ -18,7 +19,7 @@ import {
 import { minute } from '../src/duration';
 import { historyStart, ledger } from '../src/ledger';
 import { report, reportRows, loadPeriod, type BillingQuery } from '../src/billing-report';
-import { billingCsv, reportCsv } from '../src/billing-csv';
+import { billingCsv, reportCsv, reportCsvBlocks } from '../src/billing-csv';
 import {
   budgetAlerts,
   budgetTime,
@@ -202,6 +203,17 @@ test('weekly bars agree with daily reports across midnight, overrides, holds, ca
     }
   }
   assert.deepEqual(report(data, month, stamped).week, []);
+});
+
+test('entries minutes apart on opposite sides of local midnight stay on separate days', () => {
+  const midnight = new Date(2026, 11, 15).getTime();
+  const data = fixture([entry(midnight - 7 * minute, 5), entry(midnight + minute, 3, 2)], {
+    budget: null,
+    rounding: exact,
+  });
+  const { week } = report(data, { day: midnight, period: 'week' }, addDays(midnight, 1));
+  assert.equal(week[0].billable, 5 * minute);
+  assert.equal(week[1].billable, 3 * minute);
 });
 
 test('a weekly bar spans the full local day even through daylight saving changes', () => {
@@ -1037,6 +1049,43 @@ test('monitor discards stale work, retries errors, stops on close and handles da
   assert.equal(loads, 4);
 });
 
+test('monitor backs off exponentially on repeated failures and ledger guards against huge spans', async () => {
+  const state: State = { ...fixture(calls), revision: 1, pending: null };
+  const delays: (number | undefined)[] = [];
+  let fail = true;
+  const monitor = new BudgetMonitor({
+    snapshot: () => state,
+    clock: () => now,
+    claim: (keys) => keys,
+    publish: () => {},
+    schedule: (ms) => delays.push(ms),
+    load: async () => (fail ? undefined : loadMeters(meterStore(state), now)),
+  });
+  await monitor.tick();
+  await monitor.tick();
+  await monitor.tick();
+  assert.deepEqual(delays, [5000, 10000, 20000]);
+  fail = false;
+  await monitor.tick();
+  assert.equal(delays.at(-1), 5000);
+  // Non-budgeted projects skip pre-chargeFrom history while huge multi-project spans trip maxPieces.
+  const huge = fixture(
+    Array.from({ length: 30 }, (_, i) => ({
+      id: i + 1,
+      projectId: i + 1,
+      start: 0,
+      end: now,
+      note: '',
+    })),
+    { budget: { ...allowance, period: 'lifetime' } },
+  );
+  huge.projects = Array.from({ length: 30 }, (_, i) => project(i + 1));
+  huge.billing!.policies = huge.projects.map((p) =>
+    policy({ ...terms, budget: { ...allowance, period: 'lifetime' } }, p.id),
+  );
+  assert.throws(() => ledger(huge, 0, now, now), /exceeds supported limit/);
+});
+
 test('Billing views follow active, effective policies without changing history', () => {
   const data = fixture([]);
   assert.equal(hasBillableProject({ projects: data.projects }, now), false);
@@ -1084,6 +1133,63 @@ test('time-only budgets across midnight omit the previous billable alert and pre
   const after = report(data, { period: 'day', day: stop }, stop).totals;
   assert.deepEqual([before.tracked, after.tracked], [5 * minute, 5 * minute]);
   assert.deepEqual([before.billable, after.billable], [30 * minute, 0]);
+});
+
+test('report CSV streams quoted and private data across block boundaries', () => {
+  const name = '=SUM("A,B")';
+  const data = fixture(
+    Array.from({ length: 1024 }, (_, i) => entry(day + i * minute, 1, i + 1)),
+    {
+      rate: 60,
+      rounding: exact,
+      budget: null,
+    },
+  );
+  data.projects[0].name = name;
+  const blocks = [...reportCsvBlocks(data, month, now, false)];
+  assert.deepEqual(
+    blocks.map((text) => text.split('\r\n').length - 1),
+    [512, 512, 1],
+  );
+  const text = blocks.join('');
+  assert.equal(text.split('\uFEFF').length, 2);
+  assert.ok(text.startsWith('\uFEFF"Project","Local date"'));
+  const hours = 0.0166666667;
+  const expected = stringify(
+    data.entries.map(({ id }) => [
+      "'" + name,
+      dateKey(day),
+      id,
+      'entry',
+      hours,
+      hours,
+      hours,
+      hours,
+      '',
+      0,
+      '',
+      60,
+      'USD',
+      '1.00',
+      '0.00',
+    ]),
+    { record_delimiter: 'windows', quoted_string: true },
+  );
+  assert.equal(text.slice(text.indexOf('\r\n') + 2), expected);
+  assert.doesNotMatch(text, /Private details/);
+  const privateCsv = [...reportCsvBlocks(data, month, now, true)].join('');
+  assert.doesNotMatch(privateCsv, /USD|Hourly rate|Estimated amount|Pending amount|Private details/);
+  const timeOnly = [...reportCsvBlocks(data, month, now, false, true)].join('');
+  assert.equal(
+    timeOnly,
+    stringify(
+      [
+        ['Project', 'Local date', 'Tracked hours'],
+        ["'" + name, dateKey(day), 17.0666666667],
+      ],
+      { bom: true, record_delimiter: 'windows', quoted_string: true },
+    ),
+  );
 });
 
 test('Time-only report CSV totals match the local work days and contain no historical charges', () => {

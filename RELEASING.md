@@ -48,11 +48,11 @@ If main or the previous release changes, start a new run to publish. Installer a
 
 #### What’s new in the app
 
-[Feature PRs](CONTRIBUTING.md#reviewing-whats-new) add unversioned entries to [highlights.json](src/ui/highlights.json). Both **Verify only** and **Publish** run [stage-release.mjs](scripts/stage-release.mjs) to compare those IDs with [highlight-history.json](src/ui/highlight-history.json) from the latest stable tag. For tags predating this file, the checked-in history covers versions 0.5.0 through 0.9.0.
+[Feature PRs](CONTRIBUTING.md#reviewing-whats-new) add unversioned entries to [highlights.json](src/ui/highlights.json). Both **Verify only** and **Publish** run [stage-release.mjs](scripts/stage-release.mjs) to compare those IDs with [highlight-history.json](src/ui/highlight-history.json) from the latest stable tag. For tags predating this file, the checked-in history supplies the baseline. When the previous tag is v0.10.0, the planner retains its two published IDs and fills in the missing v0.10.0 features from that baseline. Subsequent tags carry the corrected ledger.
 
-The workflow groups every new ID under the computed version in catalog order. The summary previews the new entries and setup actions. The same version assignments ship offline in the tested app. Existing IDs keep their original release even when the copy or setup shortcut changes. With no new IDs, the workflow preserves the history and the unread marker.
+The workflow groups every new ID under the computed version in catalog order. The summary previews the new entries and setup actions. The same version assignments ship offline in the tested app. Existing IDs keep their original release even when the copy or setup shortcut changes. The What’s new overview starts a new page only for a major version. Minor and patch releases add their highlights to the page for the current major version, so 0.x releases stay together until 1.0.0. With no new IDs, the workflow preserves the history and the unread marker.
 
-Before approval, check the preview for missing features, duplicates and outdated actions. Correct any problems in the catalog on main and start a new run. A preview or failed run never consumes pending IDs. There is no manual version assignment or cleanup after publishing.
+Compare the changelog with the catalog, including separate features from the same PR. Before approval, check the preview for missing features, duplicates and outdated actions. Correct any problems in the catalog on main and start a new run. A preview or failed run never consumes pending IDs. There is no manual version assignment or cleanup after publishing.
 
 #### GitHub release notes
 

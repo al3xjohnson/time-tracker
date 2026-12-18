@@ -13,10 +13,11 @@ const exe = windows + '\\Clockstitch.exe';
 test('Windows Grok setup calls the local helper with a private, read-only check', () => {
   const { prompt, helper, mcp } = assistantSetup(false, base, exe, windows, code, 'grok');
   const expected =
-    String.raw`& 'C:\Users\O''Brien\My Apps\Clockstitch\resources\clockstitch.cmd' --profile ` +
+    String.raw`& { $env:ELECTRON_RUN_AS_NODE='1'; & 'C:\Users\O''Brien\My Apps\Clockstitch\Clockstitch.exe' 'C:\Users\O''Brien\My Apps\Clockstitch\resources\connector.cjs' @args | Write-Output; if ($LASTEXITCODE) { throw 'Clockstitch helper failed.' } } --profile ` +
     profileId(code);
   assert.equal(prompt.split('\n')[1], expected + ' check');
   assert.equal(helper, expected + ' status');
+  assert.doesNotMatch(JSON.stringify({ prompt, helper, mcp }), /clockstitch\.cmd/i);
   assert.match(prompt, /Windows PC \(PowerShell\)/);
   assert.match(prompt, /Do not use the cloud computer/);
   assert.ok(!JSON.stringify({ prompt, helper, mcp }).includes(code));
@@ -41,7 +42,7 @@ test('default Windows setup uses the local app directory without disclosing the 
   assert.doesNotMatch(prompt, /Test User/);
   assert.equal(
     prompt.split('\n')[1],
-    String.raw`& "$env:LOCALAPPDATA\Programs\Clockstitch Time Tracker\App\resources\clockstitch.cmd" --profile ` +
+    String.raw`& { $env:ELECTRON_RUN_AS_NODE='1'; & "$env:LOCALAPPDATA\Programs\Clockstitch Time Tracker\App\Clockstitch.exe" "$env:LOCALAPPDATA\Programs\Clockstitch Time Tracker\App\resources\connector.cjs" @args | Write-Output; if ($LASTEXITCODE) { throw 'Clockstitch helper failed.' } } --profile ` +
       profileId(code) +
       ' check',
   );

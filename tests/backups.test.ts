@@ -80,6 +80,7 @@ test('backup checksums match format 1 across empty, exact and partial batches', 
       settings.sundayStart,
     ]);
     assert.equal(saved.checksum, createHash('sha256').update(original).digest('hex'));
+    assert.deepEqual(readBackup(join(b.folder, saved.file)).data.entries, entries);
   };
   check();
   for (const count of [1024, 1025]) {
@@ -95,6 +96,37 @@ test('backup checksums match format 1 across empty, exact and partial batches', 
       })),
     });
     check();
+  }
+});
+
+test('a CSV instant stop can share the start of a timer in either insertion order', (t) => {
+  const { store, b, project, clock, advance, state } = fixture(t);
+  project('Studio');
+  const start = new Date(clock()).toISOString();
+  function instant(note: string) {
+    const csv = 'Project,Start,End,Note,Running\nStudio,' + start + ',' + start + ',' + note + ',0';
+    const plan = planImport(
+      csv,
+      { projects: store.projects(), entries: store.importEntries.bind(store) },
+      clock(),
+    );
+    assert.equal(plan.entries.length, 1);
+    store.append(plan);
+  }
+  instant('Before');
+  store.commit({ kind: 'start', id: 1 });
+  instant('After');
+  for (const running of [true, false]) {
+    advance(hour);
+    if (!running) store.commit({ kind: 'stop', id: 1 });
+    const before = store.snapshot().entries;
+    assert.equal(before.length, 3);
+    const saved = b.create('manual');
+    assert.deepEqual(readBackup(join(b.folder, saved.file)).data.entries, before);
+    const preview = b.select(saved.file, state());
+    assert.deepEqual(preview.running, running ? ['Studio'] : []);
+    b.restore(preview.token, true, state());
+    assert.deepEqual(store.snapshot().entries, before);
   }
 });
 
@@ -244,6 +276,33 @@ test('restore stops captured timers at copy time, revokes access, and leaves a r
   }
 });
 
+test('a locked temporary file cannot hide a committed restore from the desktop', async (t) => {
+  const { b, dir, project, store, state, svc } = fixture(t);
+  project('Original');
+  const saved = b.create('manual');
+  project('Later');
+  const { token } = b.select(saved.file, state());
+  const remove = fs.rmSync;
+  const lock: typeof remove = (path, options) => {
+    if (String(path).includes('.Clockstitch-restore-')) throw Error('file busy');
+    remove(path, options);
+  };
+  const locked = t.mock.method(fs, 'rmSync', lock);
+  syncBuiltinESMExports();
+  try {
+    await restore(svc, b, token, false);
+  } finally {
+    locked.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(store.snapshot().projects.length, 1);
+  assert.deepEqual(state().projects, store.snapshot().projects);
+  const partials = () => readdirSync(dir).filter((file) => file.endsWith('.partial'));
+  assert.equal(partials().length, 1);
+  b.clearInterrupted();
+  assert.deepEqual(partials(), []);
+});
+
 test('rejects invalid files, path traversal, tampering and file replacement without changing live data', async (t) => {
   const { b, dir, file, project, state, svc, store, advance } = fixture(t);
   project('Original');
@@ -261,6 +320,10 @@ test('rejects invalid files, path traversal, tampering and file replacement with
   const alternate = b.create('manual');
   copyFileSync(join(b.folder, alternate.file), external);
   await assert.rejects(restore(svc, b, preview.token, false), /file changed/);
+  assert.deepEqual(
+    readdirSync(dir).filter((f) => f.endsWith('.partial')),
+    [],
+  );
   const copy = new DatabaseSync(path);
   try {
     copy.exec("UPDATE projects SET name='Altered'");
@@ -324,6 +387,59 @@ test('blocked safety backup and failed transaction leave current data intact, au
     /UNIQUE/,
   );
   assert.deepEqual(store.snapshot(), current);
+});
+
+test('restore streams the same verified rows across a concurrent change to the backup', (t) => {
+  const { dir, store, b, project, external, state } = fixture(t);
+  project('Original');
+  // The file must exceed SQLite's page cache. Otherwise a second scan of
+  // a changed file can appear consistent by reusing only cached pages.
+  const entries = Array.from({ length: 8193 }, (_, i) => ({
+    id: i + 1,
+    projectId: 1,
+    start: 2 * i,
+    end: 2 * i + 1,
+    note: 'Original ' + i + 'x'.repeat(350),
+    ...(i === 0 ? { billableMinutes: 0 } : {}),
+  }));
+  store.replace({ ...store.snapshot(), entries }, startTime, true);
+  const file = join(external, 'restore.sqlite');
+  copyFileSync(join(b.folder, b.create('manual').file), file);
+  const writer = new DatabaseSync(file);
+  try {
+    store.commit({ kind: 'delete', id: 1 });
+    const preview = b.preview(file, state());
+    assert.equal(preview.sessions, entries.length);
+    const create = b.create.bind(b);
+    t.mock.method(b, 'create', (kind: Parameters<typeof create>[0]) => {
+      writer.exec("UPDATE sessions SET note='Changed' WHERE id=1");
+      return create(kind);
+    });
+    t.mock.method(store, 'snapshot', () => assert.fail('restore must not retain a full snapshot'));
+    b.restore(preview.token, true, state());
+    assert.equal(writer.prepare('SELECT note FROM sessions WHERE id=1').get()!.note, 'Changed');
+    assert.deepEqual({ ...store.entry(1) }, entries[0]);
+    assert.deepEqual({ ...store.entry(entries.length) }, entries.at(-1));
+    assert.deepEqual(
+      readdirSync(dir).filter((f) => f.endsWith('.partial')),
+      [],
+    );
+    assert.equal(store.current().entries.length, 0);
+  } finally {
+    writer.close();
+  }
+});
+
+test('an interrupted session stream rolls back the whole replacement', (t) => {
+  const { store, project } = fixture(t);
+  project('Preserve', true);
+  const before = store.snapshot();
+  function* interrupted() {
+    yield { id: 1, projectId: 1, start: 1, end: 2, note: 'Partial', billableMinutes: 0 };
+    throw Error('Lost read');
+  }
+  assert.throws(() => store.replace({ ...before, entries: interrupted() }, startTime, true), /Lost read/);
+  assert.deepEqual(store.snapshot(), before);
 });
 
 test('retention covers the latest ten plus a daily snapshot on each of thirty active days', () => {
@@ -391,7 +507,9 @@ test('startup recovery preserves damaged SQLite files and ignores other startup 
     recoverDatabase(destination, backup, () => 'cancel'),
     false,
   );
+  assert.deepEqual(readdirSync(destination), ['clockstitch.sqlite']);
   assert.throws(() => recoverDatabase(destination, live, () => 'stop'), /intact/);
+  assert.deepEqual(readdirSync(destination), ['clockstitch.sqlite']);
   assert.equal(readFileSync(live, 'utf8'), 'damaged data');
   writeFileSync(live + '-wal', 'preserve wal');
   writeFileSync(live + '-shm', 'preserve shm');
@@ -565,9 +683,23 @@ test('Header integrity, schema and row invariants are independently enforced', a
     "UPDATE projects SET name=''",
     'UPDATE projects SET archived=1',
     'UPDATE sessions SET projectId=987',
+    'UPDATE sessions SET id=0',
+    'UPDATE sessions SET start=-1',
+    'UPDATE sessions SET start=start-0.5',
+    'UPDATE sessions SET end=8640000000000001',
+    'UPDATE sessions SET note=zeroblob(1)',
+    // Non-overlapping sessions can still reuse an ID in a file without a primary key.
+    `CREATE TABLE moved AS SELECT * FROM sessions; DROP TABLE sessions;
+     ALTER TABLE moved RENAME TO sessions;
+     INSERT INTO sessions SELECT id,projectId,start-1,start,note FROM sessions`,
     'ALTER TABLE sessions ADD COLUMN extra TEXT',
     "UPDATE sessions SET note=printf('%0501d',1)",
     'INSERT INTO sessions(projectId,start,end) SELECT projectId,start-60000,start+1 FROM sessions',
+    'INSERT INTO sessions(projectId,start,end) SELECT projectId,start,start+1 FROM sessions',
+    `UPDATE sessions SET end=start+10;
+     INSERT INTO sessions(projectId,start,end) SELECT projectId,start,start+1 FROM sessions`,
+    `UPDATE sessions SET end=start+10;
+     INSERT INTO sessions(projectId,start,end) SELECT projectId,start+5,start+5 FROM sessions`,
     'PRAGMA ignore_check_constraints=ON;UPDATE sessions SET end=start-1',
   ]) {
     const backup = b.create('manual');
@@ -594,6 +726,7 @@ test('Header integrity, schema and row invariants are independently enforced', a
     } finally {
       db.close();
     }
+    assert.throws(() => b.preview(file, state()), /intact/, sql);
     assert.throws(() => readBackup(file), /intact/, sql);
   }
   const snapshot = b.create('manual');
@@ -680,7 +813,7 @@ test('the app and connector use a dedicated Clockstitch profile or the explicit 
 });
 
 test('backup discovery and interrupted backup cleanup only manage Clockstitch files', (t) => {
-  const { b, auto, project, state } = fixture(t);
+  const { b, dir, auto, project, state } = fixture(t);
   project('Existing timer', true);
   assert.ok(auto());
   const current = b.status().items[0].file;
@@ -692,7 +825,10 @@ test('backup discovery and interrupted backup cleanup only manage Clockstitch fi
   const folder = current.replace('-auto-', '-manual-');
   mkdirSync(join(b.folder, folder));
   mkdirSync(join(b.folder, '.' + folder + '.partial'));
+  const restoreFolder = join(dir, '.Clockstitch-restore-950a0afb-93db-4e6e-b004-a25383fc17f2.partial');
+  mkdirSync(restoreFolder);
   b.clearInterrupted();
+  assert.ok(statSync(restoreFolder).isDirectory());
   assert.ok(statSync(join(b.folder, '.' + folder + '.partial')).isDirectory());
   assert.deepEqual(
     b.status().items.map((i) => i.file),
@@ -1085,6 +1221,51 @@ test('retention preserves damaged and mislabeled files even after they expire', 
   assert.equal(readFileSync(join(b.folder, damaged), 'utf8'), 'corrupt');
   assert.equal(readBackup(join(b.folder, mislabeled)).kind, 'manual');
   assert.equal(b.status().items.length, 13);
+});
+
+test('readBackup rejects WAL-mode files, sidecars, symlinks, expression indexes, generated columns and unsafe CHECKs', (t) => {
+  const { b, dir, project } = fixture(t);
+  project('Safe');
+  const makeCopy = (name: string) => {
+    const file = join(dir, name);
+    copyFileSync(join(b.folder, b.create('manual').file), file);
+    return file;
+  };
+  // WAL-mode SQLite file and sibling sidecars
+  const walFile = makeCopy('wal.sqlite');
+  const walDb = new DatabaseSync(walFile);
+  walDb.exec('PRAGMA journal_mode=WAL;');
+  walDb.close();
+  assert.throws(() => readBackup(walFile), /intact/);
+  const sidecarFile = makeCopy('sidecar.sqlite');
+  writeFileSync(sidecarFile + '-wal', 'fake');
+  assert.throws(() => readBackup(sidecarFile), /intact/);
+  rmSync(sidecarFile + '-wal');
+  assert.equal(readBackup(sidecarFile).data.projects[0].name, 'Safe');
+  assert.deepEqual(
+    readdirSync(dir).filter((f) => f.startsWith('sidecar.sqlite-')),
+    [],
+  );
+  // Symlink rejected
+  const link = join(dir, 'link.sqlite');
+  symlinkSync(sidecarFile, link);
+  assert.throws(() => readBackup(link), /intact/);
+  // Expression index, generated column, custom CHECK, double-space virtual table
+  for (const sql of [
+    'CREATE INDEX evil ON projects(lower(name))',
+    'CREATE  VIRTUAL TABLE fts USING fts5(x)',
+    'ALTER TABLE projects ADD COLUMN gen TEXT GENERATED ALWAYS AS (name) VIRTUAL',
+    'CREATE TABLE p2(id INTEGER PRIMARY KEY, name TEXT CHECK(length(name)>0), color INT, icon INT, pinned INT, archived INT); INSERT INTO p2 SELECT * FROM projects; DROP TABLE projects; ALTER TABLE p2 RENAME TO projects',
+  ]) {
+    const f = makeCopy('bad-' + Math.random().toString(16).slice(2) + '.sqlite');
+    const db = new DatabaseSync(f, { enableForeignKeyConstraints: false });
+    try {
+      db.exec(sql);
+    } finally {
+      db.close();
+    }
+    assert.throws(() => readBackup(f), /intact/, sql);
+  }
 });
 
 test('restore preserves every legacy color and icon pair and the expanded range', async (t) => {

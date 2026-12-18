@@ -10,6 +10,7 @@ import { LocalBridge } from '../src/bridge';
 import { Tracker } from '../src/store';
 import { Service } from '../src/service';
 import { parseCommand, validAddress } from '../src/commands';
+import { sanitizeLabel } from '../src/model';
 
 test('CLI validates addresses and exact arguments before connecting', async () => {
   const suffix = 'a'.repeat(36);
@@ -39,6 +40,9 @@ test('CLI validates addresses and exact arguments before connecting', async () =
     await assert.rejects(parseCommand(args), /Usage/);
   await assert.rejects(parseCommand(['start', '1', 'extra']), /Unexpected arguments/);
   await assert.rejects(parseCommand(['create', 'hello\nworld']), /Invalid input/);
+  for (const badName of ['\u200B', 'Billing\u200B', 'Demo\u202E', 'Line1\u2028Line2', 'Line1\u2029Line2'])
+    await assert.rejects(parseCommand(['create', badName]), /Invalid input/);
+  assert.equal(sanitizeLabel('Billing\u202E\u200B\u2028Demo'), 'Billing Demo');
   await assert.rejects(parseCommand(['create', 'Project A', 'extra']), /Unexpected arguments/);
 });
 
@@ -139,6 +143,7 @@ test('an interrupted message and a late listen callback cannot revive a disabled
   const tool = t.mock.method(service, 'tool');
   bridge.sync(true);
   const server = listen.mock.calls[0].result!;
+  assert.equal(server.maxConnections, 32);
   server.emit('connection', socket);
   socket.emit('data', '{"token":');
   assert.equal(socket.destroyed, false);

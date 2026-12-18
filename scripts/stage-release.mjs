@@ -102,8 +102,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
         (pending.length
           ? pending
               .map(
-                ({ title, description, action }) =>
-                  '- ' + title + ' — ' + description + (action ? ' (setup: ' + action + ')' : ''),
+                ({ title, description, action, featured }) =>
+                  '- ' +
+                  (featured ? '**Featured** ' : '') +
+                  title +
+                  ' — ' +
+                  description +
+                  (action ? ' (setup: ' + action + ')' : ''),
               )
               .join('\n')
           : 'No new highlights. The unread indicator stays unchanged.') +

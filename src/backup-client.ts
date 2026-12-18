@@ -23,26 +23,36 @@ export class BackupClient {
   readonly folder: string;
   private worker?: Worker;
   private next = 0;
-  private pending = new Map<number, (r: WorkerReply) => void>();
+  private pending = new Map<number, { resolve: (r: WorkerReply) => void; timer?: NodeJS.Timeout }>();
   constructor(
     private dir: string,
     private workerPath = join(__dirname, 'backup-worker.cjs'),
+    private timeoutMs = 30_000,
   ) {
     this.folder = join(dir, 'Backups');
   }
   private launch() {
-    const worker = new Worker(this.workerPath, { workerData: this.dir });
+    const worker = new Worker(this.workerPath, {
+      workerData: this.dir,
+      resourceLimits: { maxOldGenerationSizeMb: 512 },
+    });
     this.worker = worker;
     worker.on('message', ({ id, reply }: Response) => {
-      this.pending.get(id)?.(reply);
+      const item = this.pending.get(id);
+      if (!item) return;
+      if (item.timer) clearTimeout(item.timer);
       this.pending.delete(id);
+      item.resolve(reply);
     });
     worker.on('error', (err) => console.error('Backup worker', err.message));
     worker.on('exit', () => {
       if (this.worker !== worker) return;
       this.worker = undefined;
       const error = 'The backup process stopped. Check your backups and try again.';
-      for (const finish of this.pending.values()) finish({ error, status: { items: [], warning: error } });
+      for (const item of this.pending.values()) {
+        if (item.timer) clearTimeout(item.timer);
+        item.resolve({ error, status: { items: [], warning: error } });
+      }
       this.pending.clear();
     });
     return worker;
@@ -54,10 +64,18 @@ export class BackupClient {
     const worker = this.worker ?? this.launch();
     const id = ++this.next;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, resolve);
+      const timer =
+        this.timeoutMs > 0
+          ? setTimeout(() => {
+              if (this.worker === worker) void worker.terminate();
+            }, this.timeoutMs)
+          : undefined;
+      timer?.unref();
+      this.pending.set(id, { resolve, timer });
       try {
         worker.postMessage({ id, job } satisfies Request);
       } catch (e) {
+        if (timer) clearTimeout(timer);
         this.pending.delete(id);
         reject(e);
       }

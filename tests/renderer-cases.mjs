@@ -115,12 +115,17 @@ try {
     await nextFrame();
   }
   let state = initial;
-  async function update(changes, skip = false) {
+  async function update(changes, { skip = false, changed, project, projects } = {}) {
     state = { ...state, ...changes, revision: state.revision + (skip ? 2 : 1) };
     await app.evaluate((_, state) => {
       globalThis.fixture.state = state;
     }, state);
-    await push('state', skip ? { revision: state.revision, pending: null, changed: [] } : state);
+    await push(
+      'state',
+      skip || changed || project || projects
+        ? { revision: state.revision, pending: null, changed: changed ?? [], project, projects }
+        : state,
+    );
     await page.locator('[data-revision="' + state.revision + '"]').waitFor();
   }
   async function pending(queue) {
@@ -277,7 +282,7 @@ try {
 
   // Simulate losing a state event. The renderer must refresh the full snapshot.
   const since = Date.parse('2026-07-13T00:00');
-  await update({ projects: [], entries: [], since }, true);
+  await update({ projects: [], entries: [], since }, { skip: true });
   await page.getByText(/stays in your system tray/).waitFor();
   await update({ projects, entries });
   await go('Add time');
@@ -295,6 +300,8 @@ try {
   const archived = projects.map((p) => ({ ...p, archived: p.id === 1 }));
   await update({ projects: archived, entries: entries.slice(1) });
   await see('Choose an active project.');
+  assert.equal(await dialog.locator('select[name=project] option[value="1"]').count(), 0);
+  assert.equal(await hours.inputValue(), '1');
   await go('Cancel');
   await reply('history', []);
   await go('Stop all');
@@ -308,6 +315,14 @@ try {
   const editLive = page.getByTitle('Edit Studio time entry');
   await editLive.click();
   const original = await start.inputValue();
+  // A rename in the other window must refresh the choices without losing the draft.
+  const liveNote = dialog.locator('textarea');
+  await liveNote.fill('Review changes');
+  await update({ projects: projects.map((p) => (p.id === 2 ? { ...p, name: 'Field work' } : p)) });
+  assert.equal(await dialog.locator('select[name=project] option[value="2"]').textContent(), 'Field work');
+  assert.equal(await liveNote.inputValue(), 'Review changes');
+  assert.equal(await start.inputValue(), original);
+  await update({ projects });
   await start.fill('');
   await go('Save & stop');
   assert.equal(await start.evaluate((field) => field.validity.valueMissing), true);
@@ -322,16 +337,58 @@ try {
   assert.equal((await reply('actions', {})).action.end, 'now');
   await gone(dialog);
   await update({ entries });
-  await go('Stop Research');
-  await update({ entries: entries.map((e) => (e.id === 2 ? { ...e, end: now } : e)) });
-  await go('Stop Studio');
-  const first = await reply('actions', {});
-  await go('Stop Studio');
-  const second = await reply('actions', {});
-  assert.deepEqual([first.action.id, second.action.id], [2, 1]);
-  assert.equal(first.revision + 1, second.revision);
-  assert.deepEqual(await pending('actions'), []);
+  // Exercise both a full snapshot and a committed timer patch arriving
+  // before the first click's acknowledgement.
+  const stoppedResearch = entries.map((e) => (e.id === 2 ? { ...e, end: now } : e));
+  for (const changed of [undefined, [stoppedResearch[1]]]) {
+    await go('Stop Research');
+    await update({ entries: stoppedResearch }, { changed });
+    await page.getByRole('button', { name: 'Start Research', exact: true }).waitFor();
+    await go('Stop Studio');
+    const first = await reply('actions', {});
+    await go('Stop Studio');
+    const second = await reply('actions', {});
+    assert.deepEqual([first.action.id, second.action.id], [2, 1]);
+    assert.equal(first.revision + 1, second.revision);
+    assert.deepEqual(await pending('actions'), []);
+    await update({ entries });
+  }
+  // Showing Stop all must not move Start or Stop away from the pointer.
+  const firstTimer = page.locator('.timerow .action').first();
+  const timerTop = () => firstTimer.evaluate((el) => el.getBoundingClientRect().top);
+  const runningTop = await timerTop();
+  const finished = entries.map((e) => (e.end === null ? { ...e, end: now } : e));
+  await go('Stop all');
+  await dialog.getByRole('button', { name: 'Stop all', exact: true }).click();
+  await update({ entries: finished }, { changed: finished.filter((_, i) => entries[i].end === null) });
+  await gone(dialog);
+  assert.equal(await timerTop(), runningTop);
+
+  // An acknowledgement for an earlier dialog must not close its replacement.
+  await go('New project');
+  const pendingName = dialog.getByLabel('Project name');
+  await pendingName.fill('New draft');
+  assert.equal((await reply('actions', {})).action.kind, 'stopAll');
+  assert.equal(await pendingName.count(), 1, 'Late Stop all acknowledgement dismissed the new project');
+  assert.equal(await pendingName.inputValue(), 'New draft');
+  await page.keyboard.press('Escape');
+  await gone(dialog);
   await update({ entries });
+  assert.equal(await timerTop(), runningTop);
+
+  // A timer can commit before its acknowledgement. A later draft belongs
+  // to a different action and must survive that reply.
+  await go('Stop Research');
+  await update({ entries: stoppedResearch }, { changed: [stoppedResearch[1]] });
+  await editLive.click();
+  await liveNote.fill('Draft after stopping Research');
+  assert.equal((await reply('actions', {})).action.id, 2);
+  assert.equal(await liveNote.count(), 1, 'Late timer acknowledgement dismissed the editor');
+  assert.equal(await liveNote.inputValue(), 'Draft after stopping Research');
+  await page.keyboard.press('Escape');
+  await gone(dialog);
+  await update({ entries });
+
   await go('Reports');
   await go('Week');
   await page.getByTitle('Choose week').click();
@@ -566,6 +623,35 @@ try {
   console.log('Duration previews, exact time validation and stale edits passed');
 
   await go('Projects');
+  // A second move of the same project can precede the first acknowledgement.
+  const handle = page.getByRole('button', { name: 'Move Studio', exact: true });
+  const order = () =>
+    page.evaluate(() => [...document.querySelectorAll('.project .name')].map((el) => el.textContent));
+  await handle.waitFor();
+  const studioOrder = await order();
+  const away = studioOrder.indexOf('Studio') ? 'ArrowUp' : 'ArrowDown';
+  await handle.press(away);
+  await page.waitForFunction((names) => {
+    const now = [...document.querySelectorAll('.project .name')].map((el) => el.textContent);
+    return now.join() !== names.join();
+  }, studioOrder);
+  const ids = (names) => names.map((name) => state.projects.find((p) => p.name === name).id);
+  const [{ action: first }] = await pending('actions');
+  assert.equal(first.kind, 'reorder');
+  assert.notDeepEqual(first.ids, ids(studioOrder));
+  // The committed order arrives before the first acknowledgement.
+  const placed = (list) => state.projects.map((p) => ({ ...p, position: list.indexOf(p.id) }));
+  const unmoved = state.projects;
+  const committed = placed(first.ids);
+  await update({ projects: committed }, { projects: committed });
+  await handle.press(away === 'ArrowUp' ? 'ArrowDown' : 'ArrowUp');
+  const moved = await reply('actions', {});
+  const back = await reply('actions', {});
+  assert.deepEqual(back.action.ids, ids(studioOrder));
+  assert.equal(back.revision, moved.revision + 1);
+  await update({ projects: unmoved }, { projects: unmoved });
+  assert.deepEqual(await order(), studioOrder);
+
   await go('Archived');
   await go('Restore');
   await reply('actions', { error: 'Cannot restore this project' });
@@ -681,6 +767,30 @@ try {
     await update({ pending: null });
     await gone(dialog);
   }
+  // An assistant can be disconnected before the reply reaches this window.
+  // A denied request must never be announced as a successful timer change.
+  await update({
+    pending: {
+      id: 'disconnect',
+      source: 'Work',
+      expires: now + 30000,
+      op: 'stop',
+      projectId: projects[0].id,
+    },
+  });
+  await go('Deny & disconnect');
+  await update({ pending: null, clients: [] });
+  await gone(dialog);
+  assert.deepEqual((await reply('actions', {})).action, {
+    kind: 'answer',
+    request: 'disconnect',
+    decision: 'disconnect',
+  });
+  await nextFrame();
+  assert.equal(
+    await page.locator('[role="status"] .toast').innerText(),
+    'Request denied and assistant disconnected',
+  );
   console.log('Assistant undo and entry request confirmations passed');
 
   // Check Chromium's accessibility tree before scrolling or focusing a row.
@@ -717,7 +827,8 @@ try {
           check('Start ' + name);
           if (screen === 'Projects') {
             check(name);
-            check('Unpin ' + name);
+            check('Archive ' + name);
+            check('Move ' + name);
             check('Edit ' + name);
           }
         }

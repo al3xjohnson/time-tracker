@@ -74,6 +74,51 @@ test('billing worker reads historical terms and enforces export privacy at write
   assert.doesNotMatch(readFileSync(file, 'utf8'), /Private note|135|USD|rate|amount/i);
 });
 
+test('historical worker reports preserve the live window and refresh it after external edits', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-window-'));
+  const store = new Tracker(databasePath(dir));
+  const client = new BackupClient(dir, join(import.meta.dirname, 'backup-worker.mjs'));
+  t.after(async () => {
+    await client.terminate();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  store.commit({ kind: 'create', name: 'Client', color: 0, icon: 0, pinned: false, start: false });
+  const recent = new Date();
+  recent.setDate(recent.getDate() - 1);
+  recent.setHours(12, 0, 0, 0);
+  const older = new Date(2020, 1, 5, 12).getTime();
+  function save(start: number, minutes: number, id?: number) {
+    store.commit({ kind: 'save', projectId: 1, id, start, end: start + minutes * 60000, note: '' });
+  }
+  save(older, 20);
+  save(recent.getTime(), 10);
+  async function minutes(day: number) {
+    const reply = await client.run({ kind: 'billing-report', query: { day, period: 'day' } });
+    return reply.report!.totals.tracked / 60000;
+  }
+  assert.equal(await minutes(recent.getTime()), 10);
+  assert.equal(await minutes(older), 20);
+  assert.equal(await minutes(recent.getTime()), 10);
+  save(recent.getTime(), 15, 2);
+  assert.equal(await minutes(recent.getTime()), 15);
+
+  // PRAGMA data_version only changes for writes by other connections.
+  // The worker itself commits imports and restores.
+  const file = join(dir, 'import.csv');
+  const iso = (offset: number) => new Date(recent.getTime() + offset * 60000).toISOString();
+  writeFileSync(file, 'Project,Start,End\nClient,' + iso(60) + ',' + iso(65));
+  assert.equal((await client.run({ kind: 'csv-read', file })).transfer?.sessions, 1);
+  const imported = await client.run({ kind: 'csv-commit' });
+  assert.equal(await minutes(recent.getTime()), 20);
+  const before = imported.status!.items.find((i) => i.kind === 'import')!;
+  const revision = 1;
+  const { preview } = await client.run({ kind: 'preview', file: before.file, revision });
+  const restored = await client.run({ kind: 'restore', token: preview!.token, revision, resume: false });
+  assert.equal(restored.restored, true);
+  assert.equal(await minutes(recent.getTime()), 15);
+});
+
 test(
   'Worker exit resolves every pending job and respawns on the next request',
   { timeout: 10000 },
@@ -109,6 +154,28 @@ test(
       client.run({ kind: 'preview', file: (() => {}) as unknown as string, revision: 1 }),
       /cloned/,
     );
+  },
+);
+
+test(
+  'BackupClient terminates a hung worker after its timeout and respawns cleanly',
+  { timeout: 10000 },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'clockstitch-timeout-'));
+    const file = join(dir, 'hang.cjs');
+    const client = new BackupClient(dir, file, 500);
+    t.after(async () => {
+      await client.terminate();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    writeFileSync(file, "const {parentPort}=require('node:worker_threads');parentPort.on('message',()=>{});");
+    const timedOut = await client.run({ kind: 'list' });
+    assert.match(timedOut.error!, /process stopped/);
+    writeFileSync(
+      file,
+      "const {parentPort}=require('node:worker_threads');parentPort.on('message',({id})=>parentPort.postMessage({id,reply:{status:{items:[],warning:''}}}))",
+    );
+    assert.deepEqual((await client.run({ kind: 'list' })).status, { items: [], warning: '' });
   },
 );
 
@@ -173,6 +240,14 @@ test(
       store.snapshot().projects.map((p) => p.name),
       ['Original'],
     );
+    await checkAutomatic();
+
+    // The shared reporting window excludes notes. A note-only edit must
+    // still change the automatic backup and its verified checksum.
+    const end = Date.now();
+    store.commit({ kind: 'save', projectId: 1, start: end - 60000, end, note: 'Original note' });
+    await checkAutomatic();
+    store.commit({ kind: 'save', ...store.snapshot().entries[0], note: 'Revised note' });
     await checkAutomatic();
 
     const manual = await client.run({ kind: 'create' });

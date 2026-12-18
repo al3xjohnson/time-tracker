@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { hasBillableProject, monthStart, type Period } from '../billing';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { CircleArrowUp, RotateCw, TriangleAlert } from 'lucide-react';
 import {
@@ -23,6 +24,7 @@ import {
   pages,
   destinations,
   Brand,
+  icons,
   api,
   compact,
   loadWeek,
@@ -67,6 +69,7 @@ function useBackupIndicator() {
   }, []);
   return { backupWarning, backupConfigured };
 }
+const pageIcons = new Map(Object.entries(pages).map(([key, [, Icon]]) => [key, <Icon />]));
 const Navigation = memo(function Navigation({
   page,
   go,
@@ -76,7 +79,7 @@ const Navigation = memo(function Navigation({
 }: Pick<UI, 'page' | 'go'> & { count: number; highlights: boolean; backupWarning: string }) {
   const current = page === 'day' ? 'history' : page === 'bot' || page === 'highlights' ? 'settings' : page;
   function link(page: Page) {
-    const [label, Icon] = pages[page];
+    const [label] = pages[page];
     const selected = current === page;
     const unread = page === 'settings' && highlights && !backupWarning;
     const description = unread
@@ -96,7 +99,7 @@ const Navigation = memo(function Navigation({
         className={'navitem' + (selected ? ' chosen' : '')}
         onClick={() => go(page)}
       >
-        {page === 'settings' && backupWarning ? <TriangleAlert className="danger" /> : <Icon />}
+        {page === 'settings' && backupWarning ? <TriangleAlert className="danger" /> : pageIcons.get(page)}
         <span>{label}</span>
         {unread && <i className="news-dot" aria-hidden="true" />}
         {page === 'timers' && count > 0 && (
@@ -280,7 +283,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const loadReport = useReportLoader(state, today);
   const [undo, setUndo] = useState<{ entry: Entry; revision: number; count: number }>();
   const stopping = useRef<number | null>(null);
-  const submitting = useRef<number | null>(null);
+  const submitting = useRef<{ revision: number; kind: Action['kind'] } | null>(null);
   useEffect(() => {
     let current = initial;
     const update = (message: StateUpdate) => {
@@ -293,7 +296,19 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         // A full snapshot can replace the whole database, including the
         // meaning of existing project and entry IDs.
         if (!('changed' in message)) setHistory([]);
-        setState(next);
+        // Apply timer and project changes immediately so another click sees
+        // the committed revision while the acknowledgement is in flight.
+        const pending = submitting.current;
+        if (
+          'changed' in message &&
+          pending?.revision === next.revision - 1 &&
+          (pending.kind === 'start' ||
+            pending.kind === 'stop' ||
+            pending.kind === 'stopAll' ||
+            pending.kind === 'update')
+        ) {
+          flushSync(() => setState(next));
+        } else setState(next);
       }
     };
     const off = api.subscribe(update);
@@ -323,7 +338,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         )
           return null;
       }
-      if (current?.kind === 'stopAll' || current?.kind === 'delete') return null;
+      if (current?.kind === 'stopAll' || current?.kind === 'delete' || current?.kind === 'archive')
+        return null;
       return current;
     });
     setConflict((old) => (old?.revision === state.revision ? old : null));
@@ -380,7 +396,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       if (p === 'timers' || !['history', 'reports', 'day'].includes(page)) setPast(null);
       if (p === 'settings') visitPreferences((n) => n + 1);
       setPage(p);
-      document.querySelector('.main')?.scrollTo(0, 0);
+      if (p === page) document.querySelector('.main')?.scrollTo(0, 0);
     },
     [page],
   );
@@ -396,8 +412,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   async function send(a: Action, revision = state.revision) {
     // The committed state can arrive before the previous IPC call returns.
     // Suppress duplicate clicks only while showing the same revision.
-    if (submitting.current === revision) return false;
-    submitting.current = revision;
+    if (submitting.current?.revision === revision) return false;
+    submitting.current = { revision, kind: a.kind };
     const stopId = a.kind === 'save' && a.end === 'now' ? a.id : undefined;
     if (stopId) stopping.current = stopId;
     setError('');
@@ -408,7 +424,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         else notify(r.error);
         return false;
       }
-      if (a.kind !== 'answer') close();
+      // The committed revision may already have let the user open a new editor.
+      if (editor && a.kind !== 'answer') setEditor((current) => (current === editor ? null : current));
       if (a.kind === 'create') {
         go('timers');
         notify(a.start ? 'Project created and timer started' : 'Project created');
@@ -444,7 +461,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           import: 'CSV import approved',
           export: 'CSV export approved',
         };
-        if (a.decision === 'deny') notify('Request denied');
+        if (a.decision === 'disconnect') notify('Request denied and assistant disconnected');
+        else if (a.decision === 'deny') notify('Request denied');
         else notify(messages[state.pending.op]);
       }
       return true;
@@ -452,7 +470,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       notify('Could not save. Please reopen Clockstitch.');
       return false;
     } finally {
-      if (submitting.current === revision) submitting.current = null;
+      if (submitting.current?.revision === revision) submitting.current = null;
       if (stopId && stopping.current === stopId) stopping.current = null;
     }
   }
@@ -566,6 +584,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const Screen = screens[page];
   return (
     <div data-revision={state.revision} className={'td ' + (compact ? 'tray' : 'list')}>
+      {icons.definitions}
       {compact ? (
         <Timers ui={ui} />
       ) : (

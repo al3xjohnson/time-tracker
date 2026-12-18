@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   DatabaseBackup,
@@ -339,7 +339,13 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
           {!!preview.running.length && (
             <div className="stack backup-running">
               <p className="dialogcopy">
-                <b>Running in the backup</b> · {preview.running.join(', ')}
+                <b>Running in the backup</b> ·{' '}
+                {preview.running.map((name, i) => (
+                  <Fragment key={i}>
+                    {i > 0 && ', '}
+                    <bdi>{name}</bdi>
+                  </Fragment>
+                ))}
               </p>
               <p>By default these entries end at the backup time.</p>
               <label className="check">

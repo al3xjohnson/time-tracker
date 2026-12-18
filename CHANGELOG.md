@@ -4,7 +4,9 @@
 
 ### Added
 
+- Find project billing and assistant setup in What’s new. Browse the expanded 0.10.0 highlights alongside the newest changes.
 - Choose from 12 colors and 24 icons, preview your selection beside the project name and see it in the mini timer. New projects suggest a color unused by active projects when available. (#48)
+- Drag projects into any order in **Projects**, or focus a project’s handle and use the arrow keys. Timers, the mini timer and number shortcuts follow the same order. This replaces pinning: pinned projects stay at the top until you move them.
 - See tracked hours, budgets and time exports without billing controls when no active project is billable. Enable billing in a project to reveal rates, earnings and billing exports.
 - Choose a rate, currency and rounding rule for each billable project. Set effective dates, preview billable time and override individual charges without changing your time entries.
 - Set an hour budget, see remaining time while a timer runs and choose whether to warn, flag extra hours for review or cap billable hours.
@@ -16,6 +18,8 @@
 
 ### Changed
 
+- Archive a project from its row in **Projects**. Clockstitch asks you to confirm before archiving, and a restored project returns at the bottom of the list.
+- What’s new adds each minor release’s highlights to the current page. Only a major release starts a new page.
 - See one tracked total in Timers, Timeline and Reports. A note explains any overlapping time. **View today’s report** opens Day directly.
 - Use one project list in **Week** and **6-month trend**. Preview a date on the chart while keeping the list on the selected report. Choose **Top 5** to restore the default chart selection.
 - Select a slice in **Project mix** to expand that project in the list. The list now shows percentages alongside the hours and budgets.

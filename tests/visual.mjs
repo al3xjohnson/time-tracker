@@ -184,7 +184,7 @@ try {
       await open('main', width, width === 404 ? 640 : 850, theme);
       await click(page, 'New project');
       await page.getByLabel('Project name').fill('Northwind Labs');
-      await page.getByText('Color, icon and pin', { exact: true }).click();
+      await page.getByText('Color and icon', { exact: true }).click();
       const picker = page.locator('.iconpicker');
       assert.equal(await picker.locator('button').count(), 24);
       assert.equal(await page.locator('.swatch').count(), 12);

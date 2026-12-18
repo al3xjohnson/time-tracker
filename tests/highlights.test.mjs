@@ -8,6 +8,12 @@ const history = { '0.9.0': ['timer'] };
 
 test('the renderer receives validated highlights, with published entries even in a preview', () => {
   const rows = JSON.parse(highlightDefines().__CLOCKSTITCH_HIGHLIGHTS__);
+  const backfill = rows.filter((row) => row.version === '0.10.0');
+  assert.equal(backfill.length, 10);
+  assert.deepEqual(
+    backfill.filter((row) => row.featured).map((row) => row.id),
+    ['project-billing', 'assistant-setup'],
+  );
   assert.equal(rows.find((row) => row.id === 'chat-timers').version, '0.9.0');
   assert.equal(rows.find((row) => row.id === 'parallel-projects').version, '0.5.0');
   assert.equal(rows.filter((row) => row.id === 'release-highlights').length, 1);
@@ -61,4 +67,22 @@ test('release preparation rejects missing, duplicate, malformed and manually ver
   assert.throws(() => planHighlights([first], history, 'v1.0.0'), /version/);
   assert.throws(() => planHighlights([{ ...first, archive: true }], history), /current highlight/);
   assert.throws(() => planHighlights([first], {}), /history/);
+});
+
+test('zero, one or two banners per release, never three or mixed carry-over', () => {
+  const featured = { ...second, featured: true };
+  const other = { ...featured, id: 'other' };
+  const old = { ...first, featured: true };
+  assert.equal(planHighlights([old, featured, other], history).pending.length, 2);
+  assert.throws(
+    () => planHighlights([old, featured, other, { ...featured, id: 'third' }], history),
+    /at most two/i,
+  );
+  assert.throws(
+    () => planHighlights([old, featured, { ...other, includePrevious: true }], history),
+    /invalid highlight/i,
+  );
+  for (const field of ['featured']) {
+    assert.throws(() => planHighlights([first, { ...second, [field]: 1 }], history), /invalid highlight/i);
+  }
 });

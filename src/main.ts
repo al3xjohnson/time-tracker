@@ -23,6 +23,8 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import {
+  closeSync,
+  openSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -34,6 +36,8 @@ import {
   renameSync,
   existsSync,
 } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { promises as originalFs } from 'node:original-fs';
@@ -44,14 +48,23 @@ import { Service } from './service';
 import { LocalBridge } from './bridge';
 import { BackupClient } from './backup-client';
 import { BudgetMonitor } from './budget-monitor';
-import type { AlertDelivery } from './budget';
+import type { AlertDelivery, AlertPermission } from './budget';
 import { billingQuerySchema, reportExportSchema } from './billing-model';
 import { dateKey, hasBillableProject } from './billing';
 import { InstallError, ManualInstallError, Updates, releases } from './updates';
 import { macUpdate, windowsUpdate } from './install-update';
 import { publicKeys } from './update-key.json';
 import { isDamagedDatabase, recoverDatabase } from './recovery';
-import type { DataPatch, State, StateUpdate, Setup, BackupTask, BackupReply, TransferResult } from './model';
+import {
+  sanitizeLabel,
+  type DataPatch,
+  type State,
+  type StateUpdate,
+  type Setup,
+  type BackupTask,
+  type BackupReply,
+  type TransferResult,
+} from './model';
 
 const mac = process.platform === 'darwin';
 const override = process.env.CLOCKSTITCH_DATA_DIR;
@@ -101,6 +114,23 @@ function hideMini() {
 }
 const themeColor = () => (nativeTheme.shouldUseDarkColors ? '#131722' : '#f6f7fb');
 const boundsFile = join(dir, 'window-state.json');
+function saveMainBounds(w: BrowserWindow) {
+  const state = JSON.stringify({ ...w.getNormalBounds(), maximized: w.isMaximized() });
+  // Readers opened before the rename must keep the previous complete snapshot.
+  const temp = boundsFile + '.' + randomUUID() + '.tmp';
+  const fd = openSync(temp, 'wx', 0o600);
+  try {
+    try {
+      writeFileSync(fd, state);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, boundsFile);
+  } catch (error) {
+    unlinkSync(temp);
+    throw error;
+  }
+}
 function loadMainBounds() {
   const fallback = { width: 1056, height: 754 };
   try {
@@ -343,9 +373,7 @@ function windowFor(compact: boolean) {
       saveBoundsTimer = setTimeout(() => {
         if (w.isDestroyed() || w.isMinimized() || w.isFullScreen()) return;
         try {
-          writeFileSync(boundsFile, JSON.stringify({ ...w.getNormalBounds(), maximized: w.isMaximized() }), {
-            mode: 0o600,
-          });
+          saveMainBounds(w);
         } catch {
           /* Ignore transient filesystem errors. */
         }
@@ -657,13 +685,13 @@ function recoverOnLaunch() {
   });
   if (!files?.length) return false;
   return recoverDatabase(dir, files[0], (source) => {
-    const { projects, entries } = source.data;
-    const running = entries.filter((e) => e.end === null).length;
+    const { projects } = source.data;
+    const running = source.running.size;
     const result = dialog.showMessageBoxSync({
       type: 'warning',
       message: 'Restore the backup from ' + new Date(source.created).toLocaleString() + '?',
       detail: [
-        projects.length + ' projects · ' + entries.length + ' time entries',
+        projects.length + ' projects · ' + source.sessions + ' time entries',
         'Clockstitch will keep the damaged database files in a new Recovery folder inside ' +
           dir +
           ' and restore your data with local connector access off.',
@@ -689,6 +717,7 @@ function enableUpdates() {
     publicKeys,
     windows: !mac,
     cache: join(dir, 'Updates'),
+    floorFile: join(dir, 'update-floor.json'),
     change(status) {
       if (quitting || main.isDestroyed()) return;
       main.webContents.send('update-status', status);
@@ -752,6 +781,82 @@ function enableUpdates() {
     setInterval(check, 6 * 3600000).unref();
   }
 }
+const notificationId = 'app.clockstitch.timetracker';
+let permissionCheck: Promise<AlertPermission> | undefined;
+
+async function nativePermission(): Promise<AlertPermission> {
+  try {
+    if (process.platform === 'darwin') {
+      if (!app.isPackaged) return 'unknown';
+      // The native module must run under the same identity as Electron's notifications.
+      const check = createRequire(process.execPath)(
+        join(process.resourcesPath, 'notification-permission.node'),
+      );
+      return await new Promise<AlertPermission>((resolve) => {
+        const timeout = setTimeout(() => resolve('unknown'), 30000);
+        timeout.unref();
+        check((status: AlertPermission) => {
+          clearTimeout(timeout);
+          resolve(status);
+        });
+      });
+    }
+    if (process.platform === 'win32' && app.isPackaged && process.env.SystemRoot) {
+      const { stdout } = await promisify(execFile)(
+        join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `$ErrorActionPreference = 'Stop'
+$n = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier('${notificationId}')
+try { $n.get_Setting().ToString() } catch {
+  if ($_.Exception.GetBaseException().HResult -ne 0x80070490) { throw }
+  'NoSenderRecord'
+}`,
+        ],
+        { windowsHide: true, timeout: 5000 },
+      );
+      const status = stdout.trim();
+      // Before the first toast Windows can return ERROR_NOT_FOUND even with a valid shortcut.
+      if (status === 'NoSenderRecord') return 'first-use';
+      if (status === 'Enabled') return 'allowed';
+      if (
+        ['DisabledForApplication', 'DisabledForUser', 'DisabledByGroupPolicy', 'DisabledByManifest'].includes(
+          status,
+        )
+      )
+        return 'disabled';
+    }
+  } catch {
+    // Policy can prevent the platform query. Keep a manual test available.
+  }
+  return 'unknown';
+}
+
+function checkAlertPermission() {
+  permissionCheck ??= nativePermission().finally(() => {
+    permissionCheck = undefined;
+  });
+  return permissionCheck;
+}
+
+async function testAlert(): Promise<AlertDelivery> {
+  const permission = await checkAlertPermission();
+  if (permission === 'disabled' || permission === 'quiet') return permission;
+  if (quitting) return 'unavailable';
+  const result = await desktopBudgetAlert(
+    'Clockstitch · Test alert',
+    'This test leaves your projects and timers unchanged.',
+    true,
+  );
+  if (result !== 'sent') return result;
+  // Only an explicit test may post a notification to establish the Windows sender.
+  const current = permission === 'first-use' ? await checkAlertPermission() : permission;
+  if (current === 'disabled' || current === 'quiet') return current;
+  return current === 'allowed' ? 'sent' : 'unconfirmed';
+}
+
 function desktopBudgetAlert(title: string, body: string, test = false): Promise<AlertDelivery> {
   return new Promise((resolve) => {
     // OS permission prompts can outlive the editor. Never block a save or a timer.
@@ -784,7 +889,7 @@ function desktopBudgetAlert(title: string, body: string, test = false): Promise<
 function boot() {
   registerAssets();
   app.on('child-process-gone', (_, details) => recordFailure(details.type + ' ' + details.reason));
-  app.setAppUserModelId('app.clockstitch.timetracker');
+  app.setAppUserModelId(notificationId);
   if (process.platform === 'win32' && app.isPackaged) {
     const link = join(
       app.getPath('appData'),
@@ -798,11 +903,11 @@ function boot() {
       const info = shell.readShortcutLink(link);
       if (
         info.target.toLowerCase() === process.execPath.toLowerCase() &&
-        info.appUserModelId !== 'app.clockstitch.timetracker'
+        info.appUserModelId !== notificationId
       )
         shell.writeShortcutLink(link, 'update', {
           target: process.execPath,
-          appUserModelId: 'app.clockstitch.timetracker',
+          appUserModelId: notificationId,
         });
     } catch {
       /* No Start menu shortcut, e.g. portable installation. */
@@ -871,7 +976,11 @@ function boot() {
       for (const alert of update.alerts) {
         if (!alert.desktop) continue;
         const project = service.snapshot().projects.find((p) => p.id === alert.projectId);
-        if (project) void desktopBudgetAlert(project.name + ' · Hour budget', alert.message);
+        if (project)
+          void desktopBudgetAlert(
+            (sanitizeLabel(project.name) || 'Project') + ' · Hour budget',
+            alert.message,
+          );
       }
       for (const w of [main, mini])
         if (w && !w.isDestroyed()) w.webContents.send('budget-update', { ...update, desktopUnavailable });
@@ -888,15 +997,33 @@ function boot() {
     if (!update) return;
     return { ...update, desktopUnavailable, alerts: initial ? update.alerts : [] };
   });
-  ipcMain.handle('test-budget-alert', (e) => {
+  function alertEditor(e: IpcMainInvokeEvent) {
     trusted(e);
     if (e.sender !== main.webContents || quitting) throw Error('Use the main window to test alerts.');
-    // Use fixed copy and keep test deliveries entirely outside the budget ledger.
-    testingAlert ??= desktopBudgetAlert(
-      'Clockstitch · Test alert',
-      'Desktop alerts are working. This test leaves your projects and timers unchanged.',
-      true,
-    ).finally(() => {
+  }
+  ipcMain.handle('check-alert-permission', (e) => {
+    alertEditor(e);
+    return checkAlertPermission();
+  });
+  ipcMain.handle('open-notification-settings', async (e) => {
+    alertEditor(e);
+    const url =
+      process.platform === 'darwin'
+        ? 'x-apple.systempreferences:com.apple.Notifications-Settings.extension'
+        : process.platform === 'win32'
+          ? 'ms-settings:notifications'
+          : null;
+    if (!url) return false;
+    try {
+      await shell.openExternal(url);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  ipcMain.handle('test-budget-alert', (e) => {
+    alertEditor(e);
+    testingAlert ??= testAlert().finally(() => {
       testingAlert = undefined;
     });
     return testingAlert;
@@ -987,9 +1114,15 @@ function boot() {
     const state = service.snapshot();
     return state.revision === knownRevision ? undefined : state;
   });
-  ipcMain.handle('history', (e, day, revision) => {
+  ipcMain.handle('history', (e, day, revision, format) => {
     trusted(e);
-    return service.history(day, revision);
+    const entries = service.history(day, revision);
+    if (format !== 'blocks' || !entries.length) return entries;
+    // Copy strings through the isolated preload instead of thousands of
+    // individual objects. Bound each string, even on busy weeks.
+    const blocks: string[] = [];
+    for (let i = 0; i < entries.length; i += 512) blocks.push(JSON.stringify(entries.slice(i, i + 512)));
+    return { blocks };
   });
   ipcMain.handle('edit-bounds', (e, projectId, entryId, start, end, revision) => {
     trusted(e);
@@ -1072,6 +1205,15 @@ function boot() {
     for (const w of [main, mini]) if (w && !w.isDestroyed()) w.setBackgroundColor(color);
   });
   enableUpdates();
+  const disconnectAllAssistants = () => {
+    const s = service.snapshot();
+    if (!s.clients?.length) return;
+    try {
+      service.dispatch(s.revision, { kind: 'disconnectAll' });
+    } catch {
+      /* Concurrent update or restore; user can retry. */
+    }
+  };
   tray = new Tray(trayImage(0));
   tray.on('click', () => showMini(true));
   tray.on('right-click', () =>
@@ -1080,6 +1222,12 @@ function boot() {
         { label: 'Open Clockstitch', click: () => showMain('timers') },
         { label: 'Time entries', click: () => showMain('history') },
         { label: 'Settings', click: () => showMain('settings') },
+        ...(service.snapshot().clients?.length
+          ? [
+              { type: 'separator' as const },
+              { label: 'Disconnect all assistants', click: disconnectAllAssistants },
+            ]
+          : []),
         { type: 'separator' },
         { label: 'Quit Clockstitch', click: () => app.quit() },
       ]),
@@ -1110,6 +1258,8 @@ function boot() {
               submenu: [
                 { label: 'Open timers', accelerator: 'CmdOrCtrl+1', click: () => showMain('timers') },
                 { label: 'Mini timer', accelerator: 'CmdOrCtrl+Shift+T', click: () => showMini() },
+                { type: 'separator' },
+                { label: 'Disconnect all assistants', click: disconnectAllAssistants },
               ],
             },
             { label: 'File', submenu: [{ role: 'close' }] },
@@ -1131,6 +1281,9 @@ function boot() {
                 { label: 'Open timers', accelerator: 'CmdOrCtrl+1', click: () => showMain('timers') },
                 { label: 'Mini timer', accelerator: 'CmdOrCtrl+Shift+T', click: () => showMini() },
                 { label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => showMain('settings') },
+                { type: 'separator' },
+                { label: 'Disconnect all assistants', click: disconnectAllAssistants },
+                { type: 'separator' },
                 { role: 'quit' },
               ],
             },

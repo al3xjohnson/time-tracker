@@ -88,7 +88,7 @@ try {
   await audit('Welcome');
   await go('Create your first project');
   await p.getByLabel('Project name').fill('Studio');
-  await p.getByText('Color, icon and pin', { exact: true }).click();
+  await p.getByText('Color and icon', { exact: true }).click();
   for (const swatch of await p.locator('input[name=color]').all()) await swatch.click();
   for (const icon of await p.locator('.iconpicker button').all()) await icon.click();
   await audit('New project');
@@ -198,11 +198,12 @@ try {
   await checkDateField(p, 'Jump to month');
   await p.keyboard.press('Escape');
   await click(await showMini(), 'Projects');
-  await p.getByTitle('Pin Studio').click();
-  const unpin = p.getByTitle('Unpin Studio');
-  await unpin.waitFor();
+  // A single project has nothing to reorder, so it shows no drag handle.
+  assert.equal(await p.getByRole('button', { name: 'Move Studio', exact: true }).count(), 0);
+  await p.getByTitle('Archive Studio', { exact: true }).click();
+  await audit('Archive project');
+  await p.getByRole('dialog', { name: 'Archive Studio?' }).getByRole('button', { name: 'Cancel' }).click();
   assert.equal(await p.locator('.project .name').filter({ hasText: 'Studio' }).innerText(), 'Studio');
-  await unpin.click();
   await p.getByTitle('Edit Studio', { exact: true }).last().click();
   await go('Cancel');
   await go('Archived');
@@ -289,6 +290,11 @@ try {
           .locator('main,.news,.news-row,.news-feature,.news-copy')
           .evaluateAll((nodes) => nodes.every((n) => n.scrollWidth <= n.clientWidth + 1)),
       );
+      assert((await p.locator('.news-feature').count()) <= 2);
+      await go('Open Projects');
+      await p.getByRole('heading', { name: 'Projects', exact: true }).waitFor();
+      await go('Settings');
+      await go('What’s new');
       await p.getByRole('button', { name: 'Connect an assistant' }).press('Enter');
       await p.getByLabel('Assistant', { exact: true }).and(p.locator(':focus')).waitFor();
       assert.equal(await p.getByLabel('Permissions', { exact: true }).inputValue(), 'ask');
@@ -317,7 +323,12 @@ try {
         await choice.press('Enter');
         const title = original.get(version);
         if (title) await p.getByRole('heading', { name: title }).waitFor();
-        else await p.locator('.news-row h2').first().waitFor();
+        else await p.locator('.news-row h2, .news-feature h2').first().waitFor();
+        if (version === '0.10.0') {
+          assert.equal(await p.locator('.news-feature').count(), 2);
+          assert.equal(await p.locator('.news-feature button').count(), 0);
+          assert.equal(await p.locator('.news-row').count(), 8);
+        }
         assert.equal(await choice.getAttribute('aria-pressed'), 'true');
         assert.equal(await p.locator('.news-row :is(button, a)').count(), 0, 'Read-only release ' + version);
         assert.equal(await p.locator('.news-versions [aria-pressed="true"]').count(), 1);
@@ -675,6 +686,21 @@ try {
   await checkUndo(p, audit);
   // Keep the real renderer and preload. Stub startup and delayed replies without changing OS login items.
   const setup = await p.evaluate(() => window.clockstitch.setup());
+  const win = await app.browserWindow(p);
+  // A scheduled backup can finish while the list is pending. Defer its
+  // notifications so only the test's warning can supersede that reply.
+  const resumeBackups = await win.evaluateHandle(({ webContents }) => {
+    const send = webContents.send;
+    const pending = [];
+    webContents.send = function (channel, ...args) {
+      if (channel === 'backups') pending.push(args);
+      else return send.call(this, channel, ...args);
+    };
+    return () => {
+      webContents.send = send;
+      for (const args of pending) webContents.send('backups', ...args);
+    };
+  });
   await app.evaluate(({ ipcMain }, setup) => {
     for (const channel of ['setup', 'login', 'transfer', 'backup']) ipcMain.removeHandler(channel);
     ipcMain.handle('setup', () => ({ ...setup, installed: true, login: false, existingProfile: true }));
@@ -691,7 +717,8 @@ try {
       (event) =>
         new Promise((resolve) => {
           globalThis.finishList = () => resolve({ status: { items: [], warning: '' } });
-          event.sender.send('backups', { items: [], warning: 'Newer backup warning' });
+          // Send directly to the requesting frame while worker updates are queued.
+          event.senderFrame.send('backups', { items: [], warning: 'Newer backup warning' });
         }),
     );
   }, setup);
@@ -718,15 +745,23 @@ try {
   await p.getByText('Imported 1 project and 2 entries.').waitFor();
   await go('Manage backups');
   await p.getByText('Newer backup warning').waitFor();
+  // Exercise the same ordering even if the 30-second check hasn't fired.
+  await win.evaluate((w) => w.webContents.send('backups', { items: [], warning: '' }));
   await app.evaluate(() => globalThis.finishList());
   await p.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
   assert.ok(await p.getByText('Newer backup warning').isVisible());
   assert.ok(await warning.isVisible());
-  const win = await app.browserWindow(p);
+  // Once delivered, the later status must clear the warning in both views.
+  await resumeBackups.evaluate((resume) => resume());
+  await resumeBackups.dispose();
+  await p.getByText('Automatic backups are on').waitFor();
+  await p.getByTitle('Settings · New release highlights').waitFor();
   await saveWindowCoverage(app);
+  // Electron can finish navigation before Playwright switches to the new document.
   await win.evaluate((w) => w.loadURL('about:blank'));
+  await p.waitForURL('about:blank', { timeout: actionTimeout });
   await assert.rejects(
     p.evaluate(() => window.clockstitch.get()),
     /Invalid sender/,

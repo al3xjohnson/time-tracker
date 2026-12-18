@@ -5,7 +5,19 @@ import type { BillingReport, BudgetPace, ProjectSummary } from '../billing-repor
 import type { Charge } from '../ledger';
 import { addDays, dayStart, summary, type Project } from '../model';
 import { OtherMonths, SeriesToggle, TrendAmount, type ProjectTrend } from './SeriesLegend';
-import { api, clock, dateLabel, duration, entryTime, span, Stats, style, Tile, type UI } from './shared';
+import {
+  api,
+  clock,
+  dateLabel,
+  duration,
+  entryTime,
+  span,
+  Stats,
+  style,
+  Tile,
+  icons,
+  type UI,
+} from './shared';
 import { budgetTime } from '../budget';
 import { MeterBar, money, moneyList, useReport } from './Billing';
 import { BudgetChart } from './BudgetChart';
@@ -154,6 +166,7 @@ export function ReportProject({
   children,
   project,
   trend,
+  mix,
   className,
   onExpand,
   periodStart = 0,
@@ -164,24 +177,34 @@ export function ReportProject({
   children: ReactNode;
   project: Project;
   trend?: ProjectTrend;
+  mix?: ProjectMix;
   className: string;
 }) {
   // Reuse the same project row while browsing dates. A disclosure belongs
   // to the period it was opened in, including for native keyboard toggles.
   const [openPeriod, setOpenPeriod] = useState<number>();
   const expanded = openPeriod === periodStart;
-  const row = useRef<HTMLDetailsElement>(null);
-  useLayoutEffect(() => {
-    // At the bottom of the viewport the entire disclosure can open offscreen.
-    // Keep the summary in view even when many entries make the row taller than the window.
-    if (!expanded || !row.current?.open) return;
-    const element = row.current;
-    const viewport = element.closest('main')!;
-    element.scrollIntoView({ block: element.offsetHeight > viewport.clientHeight ? 'start' : 'nearest' });
-  }, [expanded]);
+  const details = (
+    <details
+      name="report-projects"
+      open={expanded}
+      className={'project ' + className}
+      style={style(project.color)}
+      onToggle={(event) => {
+        if (event.target !== event.currentTarget) return;
+        setOpenPeriod(event.currentTarget.open ? periodStart : undefined);
+        onExpand?.(event.currentTarget.open);
+      }}
+    >
+      {heading}
+      {expanded && <Breakdown>{children}</Breakdown>}
+    </details>
+  );
+  // Preserve the disclosure when switching between the trend and mix.
+  if (!trend && !mix) return details;
   return (
     <div
-      className={trend ? 'project trend-row' : 'report-row'}
+      className={trend ? 'project trend-row' : undefined}
       style={trend ? style(project.color) : undefined}
       onPointerEnter={() => trend?.highlight(project.id)}
       onPointerLeave={() => trend?.highlight()}
@@ -191,21 +214,24 @@ export function ReportProject({
       onBlur={() => trend?.highlight()}
     >
       {trend && <SeriesToggle trend={trend} project={project} />}
-      <details
-        ref={row}
-        name="report-projects"
-        open={expanded}
-        className={'project ' + className}
-        style={style(project.color)}
-        onToggle={(event) => {
-          if (event.target !== event.currentTarget) return;
-          setOpenPeriod(event.currentTarget.open ? periodStart : undefined);
-          onExpand?.(event.currentTarget.open);
-        }}
-      >
-        {heading}
-        {expanded && <div className="project-breakdown">{children}</div>}
-      </details>
+      {details}
+    </div>
+  );
+}
+
+// Only the open disclosure needs a layout effect. Keep its summary in view
+// when the project has more entries than fit in the viewport.
+function Breakdown({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const row = ref.current!.closest('details');
+    if (!row?.open) return;
+    const viewport = row.closest('main')!;
+    row.scrollIntoView({ block: row.offsetHeight > viewport.clientHeight ? 'start' : 'nearest' });
+  }, []);
+  return (
+    <div ref={ref} className="project-breakdown">
+      {children}
     </div>
   );
 }
@@ -328,6 +354,7 @@ function ProjectLine({
       onExpand={onExpand}
       project={p}
       trend={trend}
+      mix={mix}
       heading={
         <summary
           className={trend ? 'trend-summary' : 'billing-line'}
@@ -400,7 +427,7 @@ function ProjectLine({
             ) : item.overages.length > 0 ? (
               <small>Overages · {item.overages.length}</small>
             ) : null}
-            <ChevronRight aria-hidden />
+            {icons.next}
           </span>
         </summary>
       }
@@ -874,7 +901,7 @@ export function BillingReportView({
                         <strong>{p.name}</strong>
                       </span>
                       <MeterBar meter={meter} name={p.name} now={ui.now} showBasis={ui.billingEnabled} />
-                      <ChevronRight aria-hidden />
+                      {icons.next}
                     </summary>
                   }
                 >

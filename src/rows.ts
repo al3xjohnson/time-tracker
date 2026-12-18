@@ -1,4 +1,4 @@
-import type { DatabaseSync, SQLOutputValue, StatementSync, SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, StatementSync, SQLInputValue } from 'node:sqlite';
 import { hasBillingTables, readBilling } from './billing-store';
 import type { Data, Entry, Project, Settings } from './model';
 
@@ -10,64 +10,89 @@ const initial: Settings = {
 
 const withOverrides = `, billing_overrides.minutes AS billableMinutes
   FROM sessions LEFT JOIN billing_overrides ON billing_overrides.entryId=sessions.id`;
-export const selectEntries = 'SELECT sessions.*' + withOverrides;
-export const selectTimes = "SELECT id, projectId, start, end, '' AS note" + withOverrides;
+const sessionColumns = ['id', 'projectId', 'start', 'end', 'note'];
+export const sessionFields = sessionColumns.join(', ');
+const fields = sessionColumns.map((name) => 'sessions.' + name).join(', ');
+const sessions = 'SELECT ' + fields + ' FROM sessions';
+export const selectEntries = 'SELECT ' + fields + withOverrides;
+export const selectTimes =
+  "SELECT sessions.id, sessions.projectId, sessions.start, sessions.end, '' AS note" + withOverrides;
 
-export function projectRow(row: Record<string, SQLOutputValue>) {
-  return { ...row, pinned: !!row.pinned, archived: !!row.archived } as Project;
+// The projections above fix tuple order. Backup verification checks the
+// complete table schema before using these same decoders.
+type Fields = [number, number, number, number | null, string, (number | null)?];
+function asEntry([id, projectId, start, end, note, minutes]: Fields) {
+  const row: Entry = { id, projectId, start, end, note };
+  if (minutes != null) row.billableMinutes = minutes;
+  return row;
 }
-
-// Full backups validate and serialize every entry. Convert SQLite tuples
-// to records with a consistent field order and the same null prototype as
-// StatementSync.all(). Keep unfamiliar columns visible to strict validation.
-export function readEntries(statement: StatementSync, params: Record<string, SQLInputValue> = {}) {
-  const fields = ['id', 'projectId', 'start', 'end', 'note'];
-  const columns = statement.columns();
-  const overrides = columns.length === fields.length + 1 && columns.at(-1)?.name === 'billableMinutes';
-  if (
-    (!overrides && columns.length !== fields.length) ||
-    fields.some((name, i) => columns[i]?.name !== name)
-  ) {
-    const entries = statement.all(params);
-    for (const entry of entries) {
-      if (entry.billableMinutes === null) delete entry.billableMinutes;
-    }
-    return entries as Entry[];
-  }
+// Report queries specify the exact fields and omit notes. These objects
+// stay in the calculation, so they can keep their ordinary JS prototype.
+export function readTimes(statement: StatementSync, params: Record<string, SQLInputValue>) {
   statement.setReturnArrays(true);
-  const rows = statement.all(params) as unknown as [
-    number,
-    number,
-    number,
-    number | null,
-    string,
-    (number | null)?,
-  ][];
-  return rows.map(([id, projectId, start, end, note, minutes]) => {
-    const row: Entry = { id, projectId, start, end, note };
-    if (minutes != null) row.billableMinutes = minutes;
-    Object.setPrototypeOf(row, null);
-    return row;
-  });
+  return (statement.all(params) as unknown as Fields[]).map(asEntry);
 }
 
-export function readProjects(db: DatabaseSync) {
-  return db.prepare('SELECT * FROM projects ORDER BY id').all().map(projectRow);
+// Preserve the null prototype of StatementSync.all() for live snapshots.
+export function readEntries(statement: StatementSync, params: Record<string, SQLInputValue> = {}) {
+  statement.setReturnArrays(true);
+  return (statement.all(params) as unknown as Fields[]).map(
+    (fields) => Object.setPrototypeOf(asEntry(fields), null) as Entry,
+  );
 }
 
-export function readData(db: DatabaseSync, since?: number): Data {
-  const projects = readProjects(db);
+export function* streamEntries(
+  statement: StatementSync,
+  params: Record<string, SQLInputValue> = {},
+): Iterable<Entry> {
+  statement.setReturnArrays(true);
+  for (const fields of statement.iterate(params) as unknown as Iterable<Fields>) yield asEntry(fields);
+}
+
+export const selectProjects =
+  'SELECT id, name, color, icon, pinned, archived, position FROM projects ORDER BY id';
+// Backup formats 1 and 2 predate project order. Keep their rows, and therefore
+// their checksums, exactly as older builds wrote them.
+const selectUnordered = 'SELECT id, name, color, icon, pinned, archived FROM projects ORDER BY id';
+export function readProjects(statement: StatementSync): Project[] {
+  statement.setReturnArrays(true);
+  const rows = statement.all() as unknown as [number, string, number, number, number, number, number?][];
+  return rows.map(([id, name, color, icon, pinned, archived, position]) => ({
+    id,
+    name,
+    color,
+    icon,
+    pinned: !!pinned,
+    archived: !!archived,
+    ...(position !== undefined && { position }),
+  }));
+}
+export function hasProjectOrder(db: DatabaseSync) {
+  return !!db.prepare("SELECT 1 FROM pragma_table_info('projects') WHERE name='position'").get();
+}
+// True when the stored order is the one older builds derive from pins and IDs.
+export function naturalOrder(db: DatabaseSync) {
+  const ids = (by: string) =>
+    db
+      .prepare('SELECT id FROM projects ORDER BY ' + by)
+      .all()
+      .map((row) => row.id)
+      .join();
+  return ids('position, id') === ids('pinned DESC, id');
+}
+// Expose positions only for a custom order. Plain profiles then keep the same
+// data, and the same backup format and checksum, as before reordering existed.
+export function readProjectList(db: DatabaseSync) {
+  const custom = hasProjectOrder(db) && !naturalOrder(db);
+  return readProjects(db.prepare(custom ? selectProjects : selectUnordered));
+}
+
+export function readProfile(db: DatabaseSync) {
+  const projects = readProjectList(db);
   const hasBilling = hasBillingTables(db);
-  const select = hasBilling ? selectEntries : 'SELECT * FROM sessions';
-  const entries =
-    since === undefined
-      ? readEntries(db.prepare(select + ' ORDER BY start DESC,id DESC'))
-      : readEntries(db.prepare(select + ' WHERE end IS NULL OR end>=:since ORDER BY start DESC,id DESC'), {
-          since,
-        });
   const settings = { ...initial };
   let hideAmounts = false;
-  for (const row of db.prepare('SELECT * FROM preferences').all()) {
+  for (const row of db.prepare('SELECT key, value FROM preferences').all()) {
     if (row.key === 'hideAmounts') {
       if (!hasBilling || (row.value !== 0 && row.value !== 1)) throw Error('Invalid billing preference.');
       hideAmounts = !!row.value;
@@ -76,11 +101,23 @@ export function readData(db: DatabaseSync, since?: number): Data {
       settings[row.key as keyof Settings] = !!row.value;
   }
   const billing = hasBilling && readBilling(db, hideAmounts);
-  return {
-    projects,
-    entries,
-    settings,
-    ...(billing && { billing }),
-    ...(since === undefined ? {} : { since }),
-  };
+  return { data: { projects, settings, ...(billing && { billing }) }, hasBilling };
+}
+export function snapshotRows(db: DatabaseSync, order: 'history' | 'id' = 'history') {
+  const { data, hasBilling } = readProfile(db);
+  const hasOverrides = hasBilling && !!db.prepare('SELECT 1 FROM billing_overrides LIMIT 1').get();
+  const select = hasOverrides ? selectEntries : sessions;
+  const by = order === 'id' ? 'id' : 'start DESC,id DESC';
+  return { data, entries: streamEntries(db.prepare(select + ' ORDER BY ' + by)), hasOverrides };
+}
+export function readData(db: DatabaseSync, since?: number): Data {
+  const { data, hasBilling } = readProfile(db);
+  const select = hasBilling ? selectEntries : sessions;
+  const entries =
+    since === undefined
+      ? readEntries(db.prepare(select + ' ORDER BY start DESC,id DESC'))
+      : readEntries(db.prepare(select + ' WHERE end IS NULL OR end>=:since ORDER BY start DESC,id DESC'), {
+          since,
+        });
+  return { ...data, entries, ...(since === undefined ? {} : { since }) };
 }

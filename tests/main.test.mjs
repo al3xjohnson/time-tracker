@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
 import { join, win32 } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
 import { desktop } from './main-fixture.mjs';
+import { unpackWeek } from '../src/model.ts';
 import { profileId } from '../src/helper-profiles.ts';
 
 const connect = { kind: 'connect', name: 'Desktop' };
@@ -27,7 +28,10 @@ test('Windows startup isolates the browser cache and repairs only our own shortc
   invoke('copy', 'prompt', 1);
   assert.match(calls.copied, /Windows PC/);
   invoke('copy', 'helper', 1);
-  assert.match(calls.copied, /^& '.*clockstitch\.cmd' --profile [a-f0-9]{32} status$/);
+  assert.match(
+    calls.copied,
+    /^& \{ \$env:ELECTRON_RUN_AS_NODE='1'; & '.*Clockstitch\.exe' '.*connector\.cjs' @args \| Write-Output; if \(\$LASTEXITCODE\) \{ throw 'Clockstitch helper failed\.' \} \} --profile [a-f0-9]{32} status$/,
+  );
   assert.ok(calls.copied.endsWith('--profile ' + profile + ' status'));
   await assert.rejects(invoke('check-helper', 1), /Invalid local response/);
   assert.deepEqual(calls.helper.args, [
@@ -53,9 +57,26 @@ test('a second instance, unreadable initial snapshot and canceled recovery all s
   assert.equal(failed.calls.quits, 1);
   const canceled = await desktop(t, { failure: 'corrupt' });
   assert.deepEqual(canceled.calls.prompt.buttons, ['Cancel', 'Restore backup']);
+  assert.match(canceled.calls.prompt.detail, /0 projects · 0 time entries/);
   assert.doesNotMatch(canceled.calls.prompt.detail, /Running timers/);
   assert.equal(canceled.calls.quits, 1);
   assert.equal(canceled.windows.length, 0);
+});
+
+test('resizing replaces window state without modifying the previous snapshot', async (t) => {
+  const { main, paths, time } = await desktop(t);
+  const file = join(paths.userData, 'window-state.json');
+  const previous = JSON.stringify({ width: 800, height: 600, maximized: false });
+  writeFileSync(file, previous);
+  // A hard link records in-place changes without holding the destination open on Windows.
+  const snapshot = join(paths.userData, 'previous-window-state.json');
+  linkSync(file, snapshot);
+  main.getNormalBounds = () => ({ x: 0, y: 25, width: 833, height: 614 });
+  main.isMaximized = () => false;
+  main.emit('resize');
+  time.take(300)();
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ...main.getNormalBounds(), maximized: false });
+  assert.equal(readFileSync(snapshot, 'utf8'), previous);
 });
 
 for (const platform of ['darwin', 'win32']) {
@@ -125,6 +146,31 @@ test('window subscriptions transfer a second snapshot only if its revision chang
   act(connect);
   assert.deepEqual(invoke('snapshot', revision), invoke('snapshot'));
 });
+
+test('week transfers preserve entry order, notes and zero overrides across block boundaries', async (t) => {
+  const { invoke, calls } = await desktop(t);
+  const { revision } = invoke('snapshot');
+  assert.throws(() => invoke('history', 0, revision + 1, 'blocks'), /History changed/);
+  assert.deepEqual(unpackWeek(invoke('history', 0, revision, 'blocks')), []);
+  const entries = Array.from({ length: 1025 }, (_, i) => ({
+    id: i + 1,
+    projectId: 1,
+    start: 2050 - 2 * i,
+    end: 2051 - 2 * i,
+    note: 'Review 🕐, "quoted"\n' + i,
+    ...(i === 512 ? { billableMinutes: 0 } : {}),
+  }));
+  t.mock.method(calls.service, 'history', () => entries);
+  assert.deepEqual(invoke('history', 0, revision), entries);
+  const reply = invoke('history', 0, revision, 'blocks');
+  assert.ok('blocks' in reply, 'A busy week should cross the bridge in blocks.');
+  assert.deepEqual(
+    reply.blocks.map((block) => JSON.parse(block).length),
+    [512, 512, 1],
+  );
+  assert.deepEqual(unpackWeek(reply), entries);
+});
+
 test('late local bridge errors revoke access once and preserve disabled state', async (t) => {
   const { calls, act, invoke } = await desktop(t);
   act(connect);

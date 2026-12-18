@@ -1,4 +1,16 @@
 {
+  "0.10.0": [
+    "project-billing",
+    "assistant-setup",
+    "hour-budgets",
+    "project-report-details",
+    "six-month-trends",
+    "billing-export",
+    "entry-corrections",
+    "hours-only",
+    "large-histories",
+    "release-highlights"
+  ],
   "0.9.0": [
     "chat-timers",
     "upgrade-copy"

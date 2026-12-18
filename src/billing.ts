@@ -78,6 +78,18 @@ export function policyAt(data: BillingData | undefined, projectId: number, day: 
   return resolvePolicy(termsAt(data, projectId, day), data, day);
 }
 
+function effectiveSorted<T extends { effective: string }>(rows: T[] | undefined, day: string) {
+  if (!rows?.length) return undefined;
+  let low = 0,
+    high = rows.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (rows[mid].effective <= day) low = mid + 1;
+    else high = mid;
+  }
+  return rows[low - 1];
+}
+
 // Keep this index local to a calculation. A single report can resolve
 // thousands of dates against the same set of project policies.
 export function indexPolicies(data: BillingData | undefined) {
@@ -87,14 +99,24 @@ export function indexPolicies(data: BillingData | undefined) {
     changes.push(rule);
     byProject.set(rule.projectId, changes);
   }
+  for (const changes of byProject.values()) changes.sort((a, b) => a.effective.localeCompare(b.effective));
+  const defaults = data?.defaults.toSorted((a, b) => a.effective.localeCompare(b.effective));
   const history = (id: number) => byProject.get(id) ?? [];
-  const fallback = data?.defaults.length ? undefined : resolvePolicy(initialTerms, data, '');
+  // An explicit rounding rule is independent of the date. Inherited
+  // rounding can change on any effective date in the default history.
+  const resolved = new Map<BillingTerms, ReturnType<typeof resolvePolicy>>();
   return {
     history,
     at(id: number, day: string) {
-      const terms = effective(byProject.get(id), day)?.terms;
-      if (!terms && fallback) return fallback;
-      return resolvePolicy(terms ?? initialTerms, data, day);
+      const terms = effectiveSorted(byProject.get(id), day)?.terms ?? initialTerms;
+      if (!terms.rounding && defaults?.length)
+        return { ...terms, rounding: effectiveSorted(defaults, day)?.rounding ?? exact };
+      let policy = resolved.get(terms);
+      if (!policy) {
+        policy = { ...terms, rounding: terms.rounding ?? exact };
+        resolved.set(terms, policy);
+      }
+      return policy;
     },
   };
 }

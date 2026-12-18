@@ -2,6 +2,7 @@ import { projectDefaults } from './project-style';
 import { schema, toolSchema } from './validation';
 import { randomUUID } from 'node:crypto';
 import { minute, suggestRange } from './duration';
+import { budgetPeriod, dateKey, policyAt } from './billing';
 import type { Change } from './connections';
 import { Tracker } from './store';
 import {
@@ -38,6 +39,8 @@ export class Service {
   private connected = new Set<number>();
   private clients: Client[] = [];
   private activity: Activity[] = [];
+  private routineHits = new Map<number, number[]>();
+  private denied = new Map<number, { count: number; until: number }>();
   private data: Data;
   constructor(
     private store: Tracker,
@@ -116,7 +119,11 @@ export class Service {
       patch = undefined;
     }
     this.refreshConnections();
-    if (!this.clients.length) this.connected.clear();
+    if (!this.clients.length) {
+      this.connected.clear();
+      this.routineHits.clear();
+      this.denied.clear();
+    }
     this.revision++;
     this.onChange(this.snapshot(), patch);
   }
@@ -211,7 +218,17 @@ export class Service {
     if (a.kind === 'answer') {
       const p = this.pending;
       if (!p || p.request.id !== a.request) throw Error('Request is no longer active.');
+      if (a.decision === 'disconnect') {
+        const id = p.clientId;
+        this.cancel('Request denied and assistant disconnected. No change made.');
+        if (this.clients.some((c) => c.id === id)) this.apply({ kind: 'disconnect', id });
+        this.denied.delete(id);
+        this.routineHits.delete(id);
+        this.publish();
+        return;
+      }
       if (a.decision === 'deny' || p.request.expires <= this.clock() || !this.canRequest(p.clientId)) {
+        if (a.decision === 'deny' || p.request.expires <= this.clock()) this.recordDenial(p.clientId);
         this.cancel('Request denied or expired. No change made.');
         this.publish();
         return;
@@ -222,6 +239,7 @@ export class Service {
       const done = this.perform(p.request, false, a.decision, p.signal, p.clientId, p.requestKey);
       patch = done.patch;
       clientId = p.clientId;
+      this.denied.delete(clientId);
       this.pending = null;
       p.cleanup();
       p.resolve(done.result);
@@ -230,6 +248,29 @@ export class Service {
       this.cancel('Clockstitch changed while approval was pending. Request again.');
     }
     this.publish(patch, clientId);
+  }
+  private recordDenial(clientId: number) {
+    const count = (this.denied.get(clientId)?.count ?? 0) + 1;
+    const wait = count >= 5 ? Math.min(60_000, 5_000 * 2 ** (count - 5)) : 0;
+    this.denied.set(clientId, { count, until: this.clock() + wait });
+  }
+  private checkRoutineRate(clientId: number, now: number) {
+    const hits = (this.routineHits.get(clientId) ?? []).filter((t) => t > now - 60_000);
+    if (hits.length >= 60) throw Error('Too many automatic requests. Wait a moment before trying again.');
+    hits.push(now);
+    this.routineHits.set(clientId, hits);
+  }
+  private routineAddAllowed(projectId: number, day: number, now: number) {
+    const today = dayStart(now);
+    if (day < addDays(today, -14)) return false;
+    const billing = this.data.billing;
+    if (!billing) return true;
+    const { budget } = policyAt(billing, projectId, dateKey(day));
+    const period = budget ? budgetPeriod(budget, day, this.data.settings.sundayStart) : undefined;
+    if (!period) return true;
+    if (period.until <= today) return false;
+    const prefix = `${period.from}|${period.until}|`;
+    return !billing.reviews.some((r) => r.projectId === projectId && r.key.startsWith(prefix));
   }
   async tool(source: Source, input: Tool, signal: AbortSignal, connection?: unknown) {
     if (this.restoring) throw Error('Restore in progress. Try again shortly.');
@@ -297,6 +338,7 @@ export class Service {
       };
     }
     if (!this.canRequest(client.id)) throw Error('Change requests are disabled in Clockstitch.');
+    if (this.pending) throw Error('Another request is waiting for approval.');
     const base = { id: randomUUID(), source: client.name, expires: this.clock() + this.timeout };
     let request: Proposal;
     let requestKey: string | undefined;
@@ -332,7 +374,7 @@ export class Service {
         if (!range) throw Error('No free interval for this project on that date.');
         const overlap = entries.some((e) => e.start < range.end && (e.end ?? Infinity) > range.start);
         request = { ...base, op: 'add', projectId: a.id, ...range, overlap };
-        routine = !overlap;
+        routine = !overlap && this.routineAddAllowed(a.id, day, now);
       } else {
         const active = entries.filter((e) => e.end === null);
         const running = active.some((e) => e.projectId === a.id);
@@ -349,15 +391,19 @@ export class Service {
       if (!this.transfer) throw Error('File transfer is unavailable.');
       request = { ...base, ...a };
     }
-    if (this.pending) throw Error('Another request is waiting for approval.');
     if (routine && client.access === 'routine') {
+      this.checkRoutineRate(client.id, this.clock());
       const { result, patch } = this.perform(request, true, 'allow', signal, client.id, requestKey);
       this.publish(patch, client.id);
       return result;
     }
+    const wait = this.denied.get(client.id);
+    if (wait && wait.until > this.clock())
+      throw Error('Recent requests were denied. Wait a moment before asking again.');
     return new Promise((resolve, reject) => {
       const abort = () => {
         if (this.pending?.request !== request) return;
+        if (!signal.aborted) this.recordDenial(client.id);
         this.cancel(
           signal.aborted ? 'Client disconnected. No change made.' : 'Request expired. No change made.',
         );

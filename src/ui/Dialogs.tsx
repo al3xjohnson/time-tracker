@@ -1,7 +1,7 @@
 import { colors, symbolNames, projectDefaults } from '../project-style';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import { X, Clock3, CalendarDays, NotebookPen, TriangleAlert, ArrowRightLeft, Play } from 'lucide-react';
-import { type Choice, type Entry, dayStart, weekStart, ordered } from '../model';
+import { type Choice, type Entry, type Project, dayStart, weekStart, ordered } from '../model';
 import {
   minute,
   splitDuration,
@@ -86,12 +86,14 @@ export function ConfirmStart({
   source,
   choose,
   cancel,
+  disconnect,
 }: {
   ui: UI;
   name: string;
   source?: string;
   choose: (choice: Choice) => void;
   cancel: () => void;
+  disconnect?: () => void;
 }) {
   const active = running(ui.state);
   const names = useMemo(() => new Map(ui.state.projects.map((p) => [p.id, p.name])), [ui.state.projects]);
@@ -103,7 +105,7 @@ export function ConfirmStart({
           {active.map((e) => (
             <div key={e.id} className="spread">
               <b className="cut" title={names.get(e.projectId)}>
-                {names.get(e.projectId)}
+                <bdi>{names.get(e.projectId)}</bdi>
               </b>
               <small>
                 Since {e.start < dayStart(ui.now) ? dateLabel(e.start, true) + ' · ' : ''}
@@ -115,7 +117,9 @@ export function ConfirmStart({
       </div>
       <p className="dialogcopy">
         {source ? source + ' wants to start ' : 'Start '}
-        <b>{name}</b>
+        <b>
+          <bdi>{name}</bdi>
+        </b>
         {source ? '.' : '?'}{' '}
         {active.length > 1 ? 'Switching stops all running timers.' : 'Switching stops the current timer.'}
       </p>
@@ -131,6 +135,11 @@ export function ConfirmStart({
         <button className="ghost" data-initial onClick={cancel}>
           {source ? 'Deny' : 'Cancel'}
         </button>
+        {source && disconnect && (
+          <button className="ghost danger" onClick={disconnect}>
+            Deny &amp; disconnect
+          </button>
+        )}
       </div>
     </Dialog>
   );
@@ -139,10 +148,18 @@ export function RequestDialog({ ui }: { ui: UI }) {
   const r = ui.state.pending!;
   const name = 'projectId' in r ? ui.state.projects.find((x) => x.id === r.projectId)!.name : '';
   const time = (ms: number) => new Date(ms).toLocaleString();
-  const answer = (decision: Choice | 'allow' | 'deny') => ui.act({ kind: 'answer', request: r.id, decision });
+  const answer = (decision: Choice | 'allow' | 'deny' | 'disconnect') =>
+    ui.act({ kind: 'answer', request: r.id, decision });
   if (r.op === 'start' && running(ui.state).length)
     return (
-      <ConfirmStart ui={ui} name={name} source={r.source} choose={answer} cancel={() => answer('deny')} />
+      <ConfirmStart
+        ui={ui}
+        name={name}
+        source={r.source}
+        choose={answer}
+        cancel={() => answer('deny')}
+        disconnect={() => answer('disconnect')}
+      />
     );
   return (
     <Dialog
@@ -165,11 +182,19 @@ export function RequestDialog({ ui }: { ui: UI }) {
         {r.source} wants to {r.op}{' '}
         {r.op === 'create' ? (
           <>
-            the project <b>{r.name}</b>. Its timer will stay stopped.
+            the project{' '}
+            <b>
+              <bdi>{r.name}</bdi>
+            </b>
+            . Its timer will stay stopped.
           </>
         ) : r.op === 'add' || r.op === 'edit' || r.op === 'delete' ? (
           <>
-            a time entry for <b>{name}</b>.<br />
+            a time entry for{' '}
+            <b>
+              <bdi>{name}</bdi>
+            </b>
+            .<br />
             {time(r.start)} – {time(r.end)} ({span(r.end - r.start)}).
             {r.op === 'add' && r.overlap && (
               <>
@@ -192,7 +217,10 @@ export function RequestDialog({ ui }: { ui: UI }) {
           </>
         ) : name ? (
           <>
-            <b>{name}</b>.
+            <b>
+              <bdi>{name}</bdi>
+            </b>
+            .
           </>
         ) : (
           <>
@@ -207,6 +235,9 @@ export function RequestDialog({ ui }: { ui: UI }) {
       <div className="toolbar">
         <small>Expires in {Math.max(0, Math.ceil((r.expires - ui.now) / 1000))}s</small>
         <div className="right">
+          <button className="ghost danger" onClick={() => answer('disconnect')}>
+            Deny &amp; disconnect
+          </button>
           <button className="ghost" data-initial onClick={() => answer('deny')}>
             Deny
           </button>
@@ -234,6 +265,7 @@ function ProjectEditor({
   section: initial = 'details',
 }: Props & Extract<Editor, { kind: 'project' }>) {
   const [section, setSection] = useState(initial);
+  const [archiving, confirmArchive] = useState(false);
   const [name, setName] = useState(p?.name ?? '');
   const nameInput = useRef<HTMLInputElement>(null);
   const [billing, setBilling] = useState<BillingChange | null>();
@@ -256,7 +288,6 @@ function ProjectEditor({
       color,
       icon,
       name: name.trim(),
-      pinned: data.has('pinned'),
       ...(billing && { billing }),
     };
     ui.act(
@@ -298,7 +329,7 @@ function ProjectEditor({
             </label>
           )}
           <details className="customize" open={!!p}>
-            <summary>Color, icon and pin</summary>
+            <summary>Color and icon</summary>
             <fieldset>
               <legend>Color</legend>
               <div className="row project-colors">
@@ -337,10 +368,6 @@ function ProjectEditor({
                 ))}
               </div>
             </fieldset>
-            <label className="check">
-              <input type="checkbox" name="pinned" defaultChecked={p?.pinned} />
-              Pin to top
-            </label>
           </details>
         </BillingFields>
         <ErrorLine error={error} />
@@ -349,7 +376,9 @@ function ProjectEditor({
             <button
               type="button"
               className="ghost danger"
-              onClick={() => ui.act({ kind: 'archive', id: p.id, archived: !p.archived })}
+              onClick={() =>
+                p.archived ? ui.act({ kind: 'archive', id: p.id, archived: false }) : confirmArchive(true)
+              }
             >
               {p.archived ? 'Restore' : 'Archive'}
             </button>
@@ -364,6 +393,14 @@ function ProjectEditor({
           </div>
         </div>
       </form>
+      {archiving && p && (
+        <EditorDialog
+          editor={{ kind: 'archive', project: p }}
+          ui={ui}
+          close={() => confirmArchive(false)}
+          error={error}
+        />
+      )}
     </Dialog>
   );
 }
@@ -410,8 +447,18 @@ function DurationInputs({
   );
 }
 
+// Reuse the option elements while typing. Project edits replace the project list.
+function projectOptions(projects: Project[]) {
+  return projects.map((p) => (
+    <option key={p.id} value={p.id}>
+      {p.name}
+    </option>
+  ));
+}
+
 function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor, { kind: 'add' }>) {
-  const projects = ordered(ui.state.projects);
+  const projects = useMemo(() => ordered(ui.state.projects), [ui.state.projects]);
+  const options = useMemo(() => projectOptions(projects), [projects]);
   const [project, select] = useState(projectId ?? projects[0]?.id);
   const [hours, setHours] = useState('');
   const [minutes, setMinutes] = useState('');
@@ -502,11 +549,7 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
               setBillable(null);
             }}
           >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
+            {options}
           </select>
         </label>
         <DurationInputs
@@ -690,6 +733,10 @@ function SessionEditor({
   ) : null;
   const [openedAt] = useState(ui.now);
   const [project, setProject] = useState(e.projectId);
+  const options = useMemo(
+    () => projectOptions(ui.state.projects.filter((p) => !p.archived || p.id === e.projectId)),
+    [ui.state.projects, e.projectId],
+  );
   const [billable, setBillable] = useState<string | null>(e.billableMinutes?.toString() ?? null);
   const [explicit, setExplicit] = useState<TimeRange | null>();
   const invalidBillable = invalidMinutes(billable);
@@ -876,13 +923,7 @@ function SessionEditor({
               setError('');
             }}
           >
-            {ui.state.projects
-              .filter((p) => !p.archived || p.id === e.projectId)
-              .map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
+            {options}
           </select>
         </label>
         {exact ? (
@@ -1059,6 +1100,29 @@ export function EditorDialog(props: Props & { editor: Editor }) {
   if (editor.kind === 'project') return <ProjectEditor {...props} {...editor} />;
   if (editor.kind === 'add') return <AddEntry {...props} {...editor} />;
   if (editor.kind === 'session') return <SessionEditor {...props} {...editor} />;
+  if (editor.kind === 'archive') {
+    const { project } = editor;
+    return (
+      <Dialog title={'Archive ' + project.name + '?'} close={close}>
+        <p className="dialogcopy">
+          It moves to Archived and leaves Timers and the mini timer. Its time entries stay in reports and
+          exports. You can restore it at any time.
+        </p>
+        <ErrorLine error={error} />
+        <div className="right">
+          <button className="ghost" data-initial onClick={close}>
+            Cancel
+          </button>
+          <button
+            className="primary"
+            onClick={() => ui.act({ kind: 'archive', id: project.id, archived: true })}
+          >
+            Archive
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
   const stop = editor.kind === 'stopAll';
   return (
     <Dialog title={stop ? 'Stop all timers?' : 'Delete time entry?'} close={close}>
