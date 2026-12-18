@@ -23,8 +23,9 @@ const icons = [
   'Trash2',
   'Timer',
   'PanelTop',
+  'ArrowDownUp',
 ];
-const fields = ['id', 'title', 'description', 'icon', 'action', 'archive', 'featured', 'includePrevious'];
+const fields = ['id', 'title', 'description', 'icon', 'action', 'archive', 'featured'];
 const text = (s) => typeof s === 'string' && s.trim().length > 0 && s === s.trim() && !/[\r\n]/.test(s);
 
 // A stable ID belongs to its first release, even after copy edits or a shortcut change.
@@ -51,7 +52,6 @@ export function planHighlights(catalog, history, version) {
       (item.icon !== undefined && !icons.includes(item.icon)) ||
       (item.action !== undefined && !['assistants', 'copies', 'projects'].includes(item.action)) ||
       (item.featured !== undefined && typeof item.featured !== 'boolean') ||
-      (item.includePrevious !== undefined && typeof item.includePrevious !== 'boolean') ||
       (item.archive !== undefined && typeof item.archive !== 'boolean') ||
       Object.keys(item).some((field) => !fields.includes(field))
     )
@@ -94,8 +94,6 @@ export function planHighlights(catalog, history, version) {
     const entries = ids.map((id) => byId.get(id));
     if (entries.filter((item) => item.featured).length > 2)
       throw Error('At most two featured highlights per release: ' + release);
-    if (entries.some((item) => item.includePrevious) && entries.some((item) => item.featured))
-      throw Error('Choose new featured highlights or carry forward the previous release: ' + release);
   }
   const releases = Object.entries(groups).flatMap(([version, ids]) =>
     ids.map((id) => ({ ...byId.get(id), version })),

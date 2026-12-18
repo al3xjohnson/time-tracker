@@ -88,7 +88,7 @@ try {
   await audit('Welcome');
   await go('Create your first project');
   await p.getByLabel('Project name').fill('Studio');
-  await p.getByText('Color, icon and pin', { exact: true }).click();
+  await p.getByText('Color and icon', { exact: true }).click();
   for (const swatch of await p.locator('input[name=color]').all()) await swatch.click();
   for (const icon of await p.locator('.iconpicker button').all()) await icon.click();
   await audit('New project');
@@ -198,11 +198,12 @@ try {
   await checkDateField(p, 'Jump to month');
   await p.keyboard.press('Escape');
   await click(await showMini(), 'Projects');
-  await p.getByTitle('Pin Studio').click();
-  const unpin = p.getByTitle('Unpin Studio');
-  await unpin.waitFor();
+  // A single project has nothing to reorder, so it shows no drag handle.
+  assert.equal(await p.getByRole('button', { name: 'Move Studio', exact: true }).count(), 0);
+  await p.getByTitle('Archive Studio', { exact: true }).click();
+  await audit('Archive project');
+  await p.getByRole('dialog', { name: 'Archive Studio?' }).getByRole('button', { name: 'Cancel' }).click();
   assert.equal(await p.locator('.project .name').filter({ hasText: 'Studio' }).innerText(), 'Studio');
-  await unpin.click();
   await p.getByTitle('Edit Studio', { exact: true }).last().click();
   await go('Cancel');
   await go('Archived');

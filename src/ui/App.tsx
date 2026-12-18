@@ -338,7 +338,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         )
           return null;
       }
-      if (current?.kind === 'stopAll' || current?.kind === 'delete') return null;
+      if (current?.kind === 'stopAll' || current?.kind === 'delete' || current?.kind === 'archive')
+        return null;
       return current;
     });
     setConflict((old) => (old?.revision === state.revision ? old : null));

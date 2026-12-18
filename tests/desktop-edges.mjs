@@ -260,6 +260,10 @@ async function checkTrayAndPower(page) {
   await choose('Open Clockstitch');
   await page.getByTitle('Edit Local', { exact: true }).click();
   await click(page, 'Archive');
+  await page
+    .getByRole('dialog', { name: 'Archive Local?' })
+    .getByRole('button', { name: 'Archive', exact: true })
+    .click();
   await page.getByText('All projects archived').waitFor();
   await click(page, 'Manage projects');
   await page.getByRole('heading', { name: 'Projects' }).waitFor();

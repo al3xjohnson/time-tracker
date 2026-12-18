@@ -43,6 +43,7 @@ export const schema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('create'),
     ...projectFields,
+    pinned: projectFields.pinned.optional(),
     start: z.boolean(),
     mode,
     billing: billingChangeSchema.optional(),
@@ -51,9 +52,12 @@ export const schema = z.discriminatedUnion('kind', [
     kind: z.literal('update'),
     id,
     ...projectFields,
+    pinned: projectFields.pinned.optional(),
     billing: billingChangeSchema.optional(),
   }),
   z.strictObject({ kind: z.literal('archive'), id, archived: z.boolean() }),
+  // Every active project, top to bottom.
+  z.strictObject({ kind: z.literal('reorder'), ids: z.array(id).min(1).max(100000) }),
   z.strictObject({ kind: z.literal('start'), id, mode }),
   z.strictObject({ kind: z.literal('stop'), id }),
   z.strictObject({ kind: z.literal('stopAll') }),

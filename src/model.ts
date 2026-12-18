@@ -9,8 +9,11 @@ export type Project = {
   name: string;
   color: number;
   icon: number;
+  // Kept for older backups and CSV files. Position sets the list order.
   pinned: boolean;
   archived: boolean;
+  // Absent only in backups written before projects could be reordered.
+  position?: number;
 };
 export type Entry = {
   id: number;
@@ -91,6 +94,8 @@ export type DataPatch = {
   changed: Entry[];
   removed?: number;
   project?: Project;
+  // A reorder replaces every project's position at once.
+  projects?: Project[];
   setting?: Extract<Action, { kind: 'settings' }>;
 };
 export type StateUpdate = State | (Pick<State, 'revision' | 'pending' | 'activity'> & DataPatch);
@@ -116,9 +121,20 @@ function mergeEntries({ entries, since }: Data, { changed, removed }: DataPatch)
     (a, b) => b.start - a.start || b.id - a.id,
   );
 }
+// Reuse unchanged project objects so memoized rows skip rendering.
+function keepUnchanged(old: Project[], next: Project[]) {
+  const byId = new Map(old.map((p) => [p.id, p]));
+  const same = (a: Project, b: Project) =>
+    (Object.keys(a) as (keyof Project)[]).every((k) => a[k] === b[k]) &&
+    Object.keys(a).length === Object.keys(b).length;
+  return next.map((p) => {
+    const prior = byId.get(p.id);
+    return prior && same(prior, p) ? prior : p;
+  });
+}
 export function applyPatch<T extends Data>(data: T, patch: DataPatch): T {
   const { project, setting } = patch;
-  let projects = data.projects;
+  let projects = patch.projects ? keepUnchanged(data.projects, patch.projects) : data.projects;
   if (project) {
     // New ids are allocated by AUTOINCREMENT and belong at the end.
     const index = projects.findIndex((p) => p.id === project.id);
@@ -247,10 +263,13 @@ export function projectKey(name: string) {
 export function sanitizeLabel(text: string) {
   return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim();
 }
+// Profiles and backups from before drag-and-drop order fall back to pins, then creation order.
 export function ordered(projects: Project[]) {
   return projects
     .filter((p) => !p.archived)
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.id - b.id);
+    .sort(
+      (a, b) => (a.position ?? 0) - (b.position ?? 0) || Number(b.pinned) - Number(a.pinned) || a.id - b.id,
+    );
 }
 export function dayStart(t: number) {
   const d = new Date(t);

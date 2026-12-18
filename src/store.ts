@@ -1,14 +1,12 @@
 import { schema } from './validation';
 import { migrate } from './migrations';
 import {
-  projectRow,
   readData,
   readEntries,
   readProfile,
-  readProjects,
+  readProjectList,
   readTimes,
   selectEntries,
-  selectProjects,
   selectTimes,
   sessionFields,
   snapshotRows,
@@ -60,7 +58,7 @@ export class Tracker {
     this.db.close();
   }
   projects() {
-    return readProjects(this.stmt(selectProjects));
+    return readProjectList(this.db);
   }
   snapshot(): Data {
     return Tracker.readData(this.db);
@@ -135,7 +133,7 @@ export class Tracker {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const project = this.db.prepare(
-        'INSERT INTO projects(name,color,icon,pinned,archived) VALUES(?,?,?,?,?)',
+        'INSERT INTO projects(name,color,icon,pinned,archived,position) VALUES(?,?,?,?,?,(SELECT COALESCE(MAX(position)+1,0) FROM projects))',
       );
       for (const p of plan.projects) project.run(p.name, p.color, p.icon, +p.pinned, +p.archived);
       const entry = this.db.prepare(
@@ -156,9 +154,16 @@ export class Tracker {
         'DELETE FROM sessions; DELETE FROM projects; DELETE FROM preferences; DELETE FROM clients; DELETE FROM activity; DELETE FROM time_requests;',
       );
       const project = this.db.prepare(
-        'INSERT INTO projects(id,name,color,icon,pinned,archived) VALUES(?,?,?,?,?,?)',
+        'INSERT INTO projects(id,name,color,icon,pinned,archived,position) VALUES(?,?,?,?,?,?,?)',
       );
-      for (const p of data.projects) project.run(p.id, p.name, p.color, p.icon, +p.pinned, +p.archived);
+      // Older backups have no order. Keep the order they showed: pinned first, then by ID.
+      const fallback = new Map(
+        [...data.projects]
+          .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.id - b.id)
+          .map((p, i) => [p.id, i]),
+      );
+      for (const p of data.projects)
+        project.run(p.id, p.name, p.color, p.icon, +p.pinned, +p.archived, p.position ?? fallback.get(p.id)!);
       const session = this.db.prepare('INSERT INTO sessions(id,projectId,start,end,note) VALUES(?,?,?,?,?)');
       const override = this.db.prepare('INSERT INTO billing_overrides(entryId,minutes) VALUES(?,?)');
       for (const e of data.entries) {
@@ -358,21 +363,24 @@ export class Tracker {
         case 'create': {
           validateName(a.name);
           const row = run(
-            'INSERT INTO projects(name,color,icon,pinned) VALUES(?,?,?,?)',
+            'INSERT INTO projects(name,color,icon,pinned,position) VALUES(?,?,?,?,(SELECT COALESCE(MAX(position)+1,0) FROM projects))',
             a.name,
             a.color,
             a.icon,
-            +a.pinned,
+            +!!a.pinned,
           );
           projectId = Number(row.lastInsertRowid);
           if (a.billing) savePolicy(this.db, projectId, a.billing);
           if (a.start) start(projectId, a.mode);
           break;
         }
-        case 'update':
-          // Pin and appearance changes leave the unique name index untouched.
-          if (project(a.id).name === a.name) {
-            run('UPDATE projects SET color=?,icon=?,pinned=? WHERE id=?', a.color, a.icon, +a.pinned, a.id);
+        case 'update': {
+          // Appearance changes leave the unique name index untouched. Without a pin
+          // value, keep the stored one for older backups and CSV exports.
+          const old = project(a.id);
+          const pinned = a.pinned === undefined ? Number(old.pinned) : +a.pinned;
+          if (old.name === a.name) {
+            run('UPDATE projects SET color=?,icon=?,pinned=? WHERE id=?', a.color, a.icon, pinned, a.id);
           } else {
             validateName(a.name, a.id);
             run(
@@ -380,18 +388,38 @@ export class Tracker {
               a.name,
               a.color,
               a.icon,
-              +a.pinned,
+              pinned,
               a.id,
             );
           }
           if (a.billing) updatePolicy(this.db, a.id, a.billing, t);
           break;
+        }
         case 'archive':
           project(a.id);
           if (a.archived && get('SELECT id FROM sessions WHERE projectId=? AND end IS NULL', a.id))
             throw Error('Stop this timer before archiving the project.');
-          run('UPDATE projects SET archived=? WHERE id=?', +a.archived, a.id);
+          if (a.archived) run('UPDATE projects SET archived=1 WHERE id=?', a.id);
+          // A restored project returns at the bottom of the list.
+          else
+            run(
+              'UPDATE projects SET archived=0, position=(SELECT MAX(position)+1 FROM projects) WHERE id=?',
+              a.id,
+            );
           break;
+        case 'reorder': {
+          // Accept only the complete active list, so a stale window cannot hide a project.
+          const active = this.db
+            .prepare('SELECT id FROM projects WHERE archived=0')
+            .all()
+            .map((row) => Number(row.id));
+          const ids = new Set(a.ids);
+          if (ids.size !== a.ids.length || ids.size !== active.length || active.some((id) => !ids.has(id)))
+            throw Error('Your projects changed. Try moving the project again.');
+          const move = this.stmt('UPDATE projects SET position=? WHERE id=?');
+          a.ids.forEach((id, i) => move.run(i, id));
+          break;
+        }
         case 'start':
           start(a.id, a.mode);
           break;
@@ -499,8 +527,13 @@ export class Tracker {
       }
       // Only publish rows read inside the committing transaction. Undo,
       // restores, billing policy changes and client changes require a snapshot.
-      if (a.kind === 'archive' || ((a.kind === 'create' || a.kind === 'update') && !a.billing))
-        patch = { changed, project: projectRow(project(a.kind === 'create' ? projectId! : a.id)) };
+      // Project changes can switch between pin-based and custom order, so publish the whole list.
+      if (
+        a.kind === 'archive' ||
+        a.kind === 'reorder' ||
+        ((a.kind === 'create' || a.kind === 'update') && !a.billing)
+      )
+        patch = { changed, projects: readProjectList(this.db) };
       else if (a.kind === 'settings') patch = { changed, setting: a };
       else if (a.kind === 'delete') patch = { changed, removed: a.id };
       else if (a.kind === 'start' || a.kind === 'stop' || a.kind === 'stopAll' || a.kind === 'save')

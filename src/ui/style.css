@@ -761,12 +761,54 @@
     height: 32px;
     width: 32px;
   }
-  .entry .iconbutton:hover,
-  .pinned {
+  .entry .iconbutton:hover {
     color: var(--brand);
   }
-  .pinned svg {
-    fill: currentColor;
+  /* The handle sits in the page gutter so the row grid keeps its columns. */
+  .project.entry:has(> .drag-handle) {
+    position: relative;
+  }
+  .drag-handle {
+    position: absolute;
+    inset-inline-start: -26px;
+    top: 50%;
+    translate: 0 -50%;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 36px;
+    padding: 0;
+    border-radius: 6px;
+    color: var(--dim);
+    background: none;
+    box-shadow: none;
+    cursor: grab;
+    touch-action: none;
+    opacity: 0.45;
+    transition-property: opacity, color, background-color;
+  }
+  .project.entry:hover > .drag-handle,
+  .drag-handle:focus-visible {
+    opacity: 1;
+  }
+  .drag-handle:hover {
+    color: var(--ink);
+    background: var(--tint);
+  }
+  .project.entry.dragging {
+    background: var(--panel);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
+    border-radius: 10px;
+    z-index: 1;
+    > .drag-handle {
+      opacity: 1;
+      cursor: grabbing;
+      color: var(--brand);
+    }
+  }
+  :root:has(.project.entry.dragging) {
+    cursor: grabbing;
+    user-select: none;
   }
   .blank {
     display: grid;

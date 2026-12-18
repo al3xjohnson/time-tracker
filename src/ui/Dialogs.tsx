@@ -265,6 +265,7 @@ function ProjectEditor({
   section: initial = 'details',
 }: Props & Extract<Editor, { kind: 'project' }>) {
   const [section, setSection] = useState(initial);
+  const [archiving, confirmArchive] = useState(false);
   const [name, setName] = useState(p?.name ?? '');
   const nameInput = useRef<HTMLInputElement>(null);
   const [billing, setBilling] = useState<BillingChange | null>();
@@ -287,7 +288,6 @@ function ProjectEditor({
       color,
       icon,
       name: name.trim(),
-      pinned: data.has('pinned'),
       ...(billing && { billing }),
     };
     ui.act(
@@ -329,7 +329,7 @@ function ProjectEditor({
             </label>
           )}
           <details className="customize" open={!!p}>
-            <summary>Color, icon and pin</summary>
+            <summary>Color and icon</summary>
             <fieldset>
               <legend>Color</legend>
               <div className="row project-colors">
@@ -368,10 +368,6 @@ function ProjectEditor({
                 ))}
               </div>
             </fieldset>
-            <label className="check">
-              <input type="checkbox" name="pinned" defaultChecked={p?.pinned} />
-              Pin to top
-            </label>
           </details>
         </BillingFields>
         <ErrorLine error={error} />
@@ -380,7 +376,9 @@ function ProjectEditor({
             <button
               type="button"
               className="ghost danger"
-              onClick={() => ui.act({ kind: 'archive', id: p.id, archived: !p.archived })}
+              onClick={() =>
+                p.archived ? ui.act({ kind: 'archive', id: p.id, archived: false }) : confirmArchive(true)
+              }
             >
               {p.archived ? 'Restore' : 'Archive'}
             </button>
@@ -395,6 +393,14 @@ function ProjectEditor({
           </div>
         </div>
       </form>
+      {archiving && p && (
+        <EditorDialog
+          editor={{ kind: 'archive', project: p }}
+          ui={ui}
+          close={() => confirmArchive(false)}
+          error={error}
+        />
+      )}
     </Dialog>
   );
 }
@@ -1094,6 +1100,29 @@ export function EditorDialog(props: Props & { editor: Editor }) {
   if (editor.kind === 'project') return <ProjectEditor {...props} {...editor} />;
   if (editor.kind === 'add') return <AddEntry {...props} {...editor} />;
   if (editor.kind === 'session') return <SessionEditor {...props} {...editor} />;
+  if (editor.kind === 'archive') {
+    const { project } = editor;
+    return (
+      <Dialog title={'Archive ' + project.name + '?'} close={close}>
+        <p className="dialogcopy">
+          It moves to Archived and leaves Timers and the mini timer. Its time entries stay in reports and
+          exports. You can restore it at any time.
+        </p>
+        <ErrorLine error={error} />
+        <div className="right">
+          <button className="ghost" data-initial onClick={close}>
+            Cancel
+          </button>
+          <button
+            className="primary"
+            onClick={() => ui.act({ kind: 'archive', id: project.id, archived: true })}
+          >
+            Archive
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
   const stop = editor.kind === 'stopAll';
   return (
     <Dialog title={stop ? 'Stop all timers?' : 'Delete time entry?'} close={close}>

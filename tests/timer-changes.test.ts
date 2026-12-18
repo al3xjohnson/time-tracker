@@ -38,7 +38,7 @@ test('each edit patch reconstructs the committed live window, retaining unaffect
   assert.equal(view.entries[1].note, 'Edited');
   const entries = view.entries;
   const other = view.projects[1];
-  act({ kind: 'update', id: 1, name: 'South', icon: 2, color: 4, pinned: false });
+  act({ kind: 'update', id: 1, name: 'South', icon: 2, color: 4 });
   assert.equal(view.projects[1], other);
   act({ kind: 'archive', id: 1, archived: true });
   act({ kind: 'settings', key: 'sundayStart', value: true });

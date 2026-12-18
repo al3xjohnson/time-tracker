@@ -1,4 +1,4 @@
-import type { DatabaseSync, SQLOutputValue, StatementSync, SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, StatementSync, SQLInputValue } from 'node:sqlite';
 import { hasBillingTables, readBilling } from './billing-store';
 import type { Data, Entry, Project, Settings } from './model';
 
@@ -17,10 +17,6 @@ const sessions = 'SELECT ' + fields + ' FROM sessions';
 export const selectEntries = 'SELECT ' + fields + withOverrides;
 export const selectTimes =
   "SELECT sessions.id, sessions.projectId, sessions.start, sessions.end, '' AS note" + withOverrides;
-
-export function projectRow(row: Record<string, SQLOutputValue>) {
-  return { ...row, pinned: !!row.pinned, archived: !!row.archived } as Project;
-}
 
 // The projections above fix tuple order. Backup verification checks the
 // complete table schema before using these same decoders.
@@ -53,22 +49,46 @@ export function* streamEntries(
   for (const fields of statement.iterate(params) as unknown as Iterable<Fields>) yield asEntry(fields);
 }
 
-export const selectProjects = 'SELECT id, name, color, icon, pinned, archived FROM projects ORDER BY id';
-export function readProjects(statement: StatementSync) {
+export const selectProjects =
+  'SELECT id, name, color, icon, pinned, archived, position FROM projects ORDER BY id';
+// Backup formats 1 and 2 predate project order. Keep their rows, and therefore
+// their checksums, exactly as older builds wrote them.
+const selectUnordered = 'SELECT id, name, color, icon, pinned, archived FROM projects ORDER BY id';
+export function readProjects(statement: StatementSync): Project[] {
   statement.setReturnArrays(true);
-  const rows = statement.all() as unknown as [number, string, number, number, number, number][];
-  return rows.map(([id, name, color, icon, pinned, archived]) => ({
+  const rows = statement.all() as unknown as [number, string, number, number, number, number, number?][];
+  return rows.map(([id, name, color, icon, pinned, archived, position]) => ({
     id,
     name,
     color,
     icon,
     pinned: !!pinned,
     archived: !!archived,
+    ...(position !== undefined && { position }),
   }));
+}
+export function hasProjectOrder(db: DatabaseSync) {
+  return !!db.prepare("SELECT 1 FROM pragma_table_info('projects') WHERE name='position'").get();
+}
+// True when the stored order is the one older builds derive from pins and IDs.
+export function naturalOrder(db: DatabaseSync) {
+  const ids = (by: string) =>
+    db
+      .prepare('SELECT id FROM projects ORDER BY ' + by)
+      .all()
+      .map((row) => row.id)
+      .join();
+  return ids('position, id') === ids('pinned DESC, id');
+}
+// Expose positions only for a custom order. Plain profiles then keep the same
+// data, and the same backup format and checksum, as before reordering existed.
+export function readProjectList(db: DatabaseSync) {
+  const custom = hasProjectOrder(db) && !naturalOrder(db);
+  return readProjects(db.prepare(custom ? selectProjects : selectUnordered));
 }
 
 export function readProfile(db: DatabaseSync) {
-  const projects = readProjects(db.prepare(selectProjects));
+  const projects = readProjectList(db);
   const hasBilling = hasBillingTables(db);
   const settings = { ...initial };
   let hideAmounts = false;

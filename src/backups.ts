@@ -33,7 +33,7 @@ import {
   type State,
 } from './model';
 import type { Tracker } from './store';
-import { snapshotRows } from './rows';
+import { hasProjectOrder, naturalOrder, snapshotRows } from './rows';
 import { billingSchema, overrideSchema } from './billing-model';
 import { billingTables, hasBillingTables } from './billing-store';
 
@@ -45,6 +45,7 @@ const tableColumns: Record<string, readonly string[]> = {
   clockstitch_backup: ['version', 'created', 'kind', 'checksum'],
   preferences: ['key', 'value'],
   projects: ['id', 'name', 'color', 'icon', 'pinned', 'archived'],
+  orderedProjects: ['id', 'name', 'color', 'icon', 'pinned', 'archived', 'position'],
   sessions: ['id', 'projectId', 'start', 'end', 'note'],
   billing_defaults: ['effective', 'rounding'],
   billing_overrides: ['entryId', 'minutes'],
@@ -67,7 +68,14 @@ const isInstant = (n: unknown) =>
 const id = z.custom<number>(isId);
 const instant = z.custom<number>(isInstant);
 const content = z.strictObject({
-  projects: z.array(z.strictObject({ ...projectFields, id, archived: z.boolean() })),
+  projects: z.array(
+    z.strictObject({
+      ...projectFields,
+      id,
+      archived: z.boolean(),
+      position: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+    }),
+  ),
   billing: billingSchema.optional(),
   settings: z.strictObject({
     seconds: z.boolean(),
@@ -86,7 +94,9 @@ function hashRows(
 ) {
   // Plain profiles keep working with older builds. Never drop billing
   // history or an explicit override, including a zero-minute override.
-  const version = data.billing || hasOverrides ? 2 : 1;
+  // Format 3 adds a custom project order to format 2.
+  const ordered = data.projects.some((p) => p.position !== undefined);
+  const version = ordered ? 3 : data.billing || hasOverrides ? 2 : 1;
   // Preserve the format-1 and format-2 JSON byte stream, including the order and brackets
   // of its entries array, without allocating one string for the whole history.
   const hash = createHash('sha256');
@@ -122,6 +132,8 @@ function validator(data: Omit<Data, 'entries'>) {
   // A file can replace tables and remove primary and foreign key constraints.
   // Check uniqueness and references independently before offering a restore.
   if (projects.size !== data.projects.length) throw Error(invalid);
+  const positions = data.projects.filter((p) => p.position !== undefined).length;
+  if (positions && positions !== data.projects.length) throw Error(invalid);
   if (data.billing) {
     const { defaults, policies, reviews } = data.billing;
     if (
@@ -223,7 +235,7 @@ function readBackupHeader(file: string) {
     });
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;');
     const version = Number(db.prepare('PRAGMA user_version').get()?.user_version) || 1;
-    if (version !== 1 && version !== 2) throw Error(invalid);
+    if (version !== 1 && version !== 2 && version !== 3) throw Error(invalid);
     const expected = version === 1 ? baseTables : [...billingTables, ...baseTables];
     const listed = db
       .prepare(
@@ -246,12 +258,12 @@ function readBackupHeader(file: string) {
       }) ||
       expected.some((table) => {
         const cols = db!.prepare('PRAGMA table_xinfo(' + table + ')').all();
-        const want = tableColumns[table];
+        const want = tableColumns[table === 'projects' && version === 3 ? 'orderedProjects' : table];
         return cols.length !== want.length || cols.some((c, i) => c.name !== want[i] || c.hidden !== 0);
       }) ||
       db.prepare("SELECT 1 FROM preferences WHERE key IN ('connector','control') AND value<>0").get() ||
       db.prepare('SELECT 1 FROM preferences GROUP BY key HAVING COUNT(*)>1').get() ||
-      (version === 2 &&
+      (version >= 2 &&
         (db.prepare('SELECT 1 FROM billing_overrides GROUP BY entryId HAVING COUNT(*)>1').get() ||
           db
             .prepare(
@@ -610,6 +622,8 @@ export function saveLocalBackup(
           DELETE FROM preferences WHERE key IN ('connector','control');
           CREATE TABLE clockstitch_backup(version INTEGER, created INTEGER, kind TEXT, checksum TEXT);
         `);
+      // Keep the older format when the order is what older builds would show anyway.
+      if (hasProjectOrder(copy) && naturalOrder(copy)) copy.exec('ALTER TABLE projects DROP COLUMN position');
       // The UI may commit another change during VACUUM. Hash and validate
       // the exact standalone snapshot we are about to publish.
       const snapshot = scanBackup(copy, created, kind);

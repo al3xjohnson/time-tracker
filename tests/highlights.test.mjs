@@ -79,10 +79,10 @@ test('zero, one or two banners per release, never three or mixed carry-over', ()
     /at most two/i,
   );
   assert.throws(
-    () => planHighlights([old, featured, { ...other, featured: false, includePrevious: true }], history),
-    /carry forward/,
+    () => planHighlights([old, featured, { ...other, includePrevious: true }], history),
+    /invalid highlight/i,
   );
-  for (const field of ['featured', 'includePrevious']) {
+  for (const field of ['featured']) {
     assert.throws(() => planHighlights([first, { ...second, [field]: 1 }], history), /invalid highlight/i);
   }
 });

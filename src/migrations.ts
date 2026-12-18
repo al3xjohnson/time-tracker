@@ -91,6 +91,21 @@ const migrations = [
       `);
     },
   },
+  {
+    version: 6,
+    apply(db: DatabaseSync) {
+      // Drag-and-drop order replaces pins. Start from the order people already see:
+      // pinned projects first, then creation order. Earlier steps may run again on a current schema.
+      if (db.prepare("SELECT 1 FROM pragma_table_info('projects') WHERE name='position'").get()) return;
+      db.exec(`
+        ALTER TABLE projects ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+        UPDATE projects SET position=(
+          SELECT n FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY pinned DESC, id) - 1 AS n FROM projects) o
+          WHERE o.id=projects.id
+        );
+      `);
+    },
+  },
 ];
 
 export const schemaVersion = migrations.length;

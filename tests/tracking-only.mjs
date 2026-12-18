@@ -303,6 +303,11 @@ try {
   await go('Projects');
   await edit();
   await go('Archive');
+  await p
+    .getByRole('dialog', { name: 'Archive Studio?' })
+    .getByRole('button', { name: 'Archive', exact: true })
+    .click();
+  await p.getByRole('dialog', { name: 'Edit project' }).waitFor({ state: 'detached' });
   await close();
   await checkTime('after-archive');
   await go('Archived');
