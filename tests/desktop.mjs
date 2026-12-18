@@ -148,6 +148,10 @@ try {
     assert.equal(await button.getAttribute('aria-current'), 'page');
   };
   await currentPage('Timers');
+  const newsKey = 'clockstitch.highlights.seen';
+  assert.equal(await sidebar.locator('.news-dot').count(), 0, 'Fresh profiles start without a badge');
+  const initialNews = await page.evaluate((key) => localStorage.getItem(key), newsKey);
+  assert.match(initialNews, /^\d+\.\d+\.\d+$/, 'Only published versions advance the unread marker');
   assert.equal(await sidebar.getByRole('group', { name: 'Appearance' }).count(), 0);
   await click('Settings');
   const version = page.locator('main .setting').first().locator('.current-version');
@@ -178,10 +182,9 @@ try {
   assert.equal(await button('Add time').count(), 0);
   await click('New project');
   assert.equal(await page.getByLabel('Project name').evaluate((el) => document.activeElement === el), true);
-  assert.equal(await page.getByLabel('Pin to top').isVisible(), false);
   const projectDialog = page.getByRole('dialog', { name: 'New project' });
-  await projectDialog.locator('summary').filter({ hasText: 'Color, icon and pin' }).click();
-  await projectDialog.getByLabel('Pin to top').check();
+  await projectDialog.locator('summary').filter({ hasText: 'Color and icon' }).click();
+  assert.equal(await page.getByLabel('Pin to top').count(), 0);
   await snap('new-project');
   await page.keyboard.press('Escape');
   await click('Timers');
@@ -313,11 +316,26 @@ try {
           day: 'numeric',
           year: day.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
         });
+      const first = new Date(day);
       const from = label();
       day.setDate(day.getDate() + 6);
-      return from + ' – ' + label();
+      const year = new Date().getFullYear();
+      const compact = new Intl.DateTimeFormat(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: first.getFullYear() === year && day.getFullYear() === year ? undefined : 'numeric',
+      }).formatRange(first, day);
+      return { full: from + ' – ' + label(), compact };
     }, firstDay);
-    assert.equal(await page.locator('.weekrange span').textContent(), expected);
+    const week = page.getByTitle('Choose week');
+    assert.equal(await week.getAttribute('aria-description'), expected.full);
+    assert.equal(await week.textContent(), expected.compact);
+    const chart = page.getByRole('region', { name: 'Compare days' });
+    const bars = chart.locator('.trend-plot button');
+    await bars.first().waitFor();
+    assert.equal(await bars.count(), 7);
+    assert.ok((await bars.first().getAttribute('title')).startsWith(expected.full.split(' – ')[0]));
+    assert.equal(await chart.getByRole('group', { name: 'Weekly metric' }).count(), 0);
   };
   await page.getByTitle('Choose week').click();
   await page.getByLabel('Jump to month').fill('2024-12');
@@ -340,6 +358,29 @@ try {
   await click('This week');
   await page.locator('.reporthead').waitFor();
   assert.ok(await page.getByTitle('Next week').isDisabled());
+  const weekBars = page.locator('.week-chart .trend-plot button');
+  const todayBar = weekBars.and(page.locator('[aria-current=date]'));
+  await todayBar.waitFor();
+  assert.ok(
+    await weekBars.evaluateAll((nodes) => {
+      const index = nodes.findIndex((node) => node.hasAttribute('aria-current'));
+      return nodes.every((node, i) => node.disabled === i > index);
+    }),
+  );
+  // Time-only reports have the same style switch and day drill-down, with
+  // no billing controls and no future points added to the line.
+  const graphStyle = page.getByRole('group', { name: 'Graph style' });
+  await graphStyle.getByRole('button', { name: 'Bars', pressed: true }).waitFor();
+  await click('Lines');
+  const line = page.locator('.week-chart .trend-plot > svg > path');
+  const plottedDays = await weekBars.evaluateAll((days) => days.filter((day) => !day.disabled).length);
+  assert.equal((await line.getAttribute('d')).match(/[ML]/g)?.length, plottedDays);
+  await todayBar.click();
+  await page.getByRole('button', { name: 'Day', exact: true, pressed: true }).waitFor();
+  assert.equal(await page.locator('.week-chart').count(), 0);
+  await click('Week');
+  await graphStyle.getByRole('button', { name: 'Lines', pressed: true }).waitFor();
+  await click('Bars');
   await click('Settings');
   const sunday = (checked) => page.getByRole('switch', { name: 'Start weeks on Sunday', checked });
   await sunday(false).click();
@@ -471,20 +512,19 @@ try {
   await click('New project');
   await page.getByLabel('Project name').fill('Unsaved project');
   if (process.platform === 'win32') {
-    const cli = join(config.args[0], '..', 'clockstitch.cmd');
+    assert.equal(existsSync(join(config.args[0], '..', 'clockstitch.cmd')), false);
     const invoke = (args) =>
       promisify(execFile)(
-        process.env.ComSpec || 'cmd.exe',
-        ['/d', '/s', '/c', '""' + cli + '" ' + args + '"'],
+        config.command,
+        [config.args[0], '--profile', config.env.CLOCKSTITCH_PROFILE, ...args],
         {
-          env: { ...env, CLOCKSTITCH_PROFILE: config.env.CLOCKSTITCH_PROFILE },
-          windowsVerbatimArguments: true,
+          env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
           timeout: 10000,
         },
       );
-    const projects = JSON.parse((await invoke('projects')).stdout);
+    const projects = JSON.parse((await invoke(['projects'])).stdout);
     assert.equal(projects.projects.length, 5);
-    const creating = invoke('create "Wrapper Project"').then(
+    const creating = invoke(['create', 'Wrapper Project']).then(
       () => false,
       () => true,
     );
@@ -528,7 +568,7 @@ try {
   await waitForState((s) => !!s.clients, false);
   await off();
   await assert.rejects(helper('status'), /revoked/);
-  // Run the actual pasted command, including the installed PowerShell + .cmd path.
+  // Run the actual pasted command, including the installed PowerShell path.
   await click('Connect an assistant');
   await selector().selectOption('grok');
   assert.equal(await page.getByLabel('Assistant name').inputValue(), 'Grok Bot');
@@ -570,7 +610,11 @@ try {
   await page.getByLabel('Permissions for Grok Bot').selectOption('routine');
   await click('Allow routine changes');
   await waitForState((s) => s.clients[0].access, 'routine');
-  const recorded = await localCommand('add ' + project.id + ' 2024-04-15 30 grokTest1');
+  const localDate = (daysAgo) => {
+    const d = new Date(Date.now() - daysAgo * 86400000);
+    return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+  };
+  const recorded = await localCommand('add ' + project.id + ' ' + localDate(2) + ' 30 grokTest1');
   assert.equal(Date.parse(recorded.end) - Date.parse(recorded.start), 30 * 60000);
   assert.equal((await data()).activity[0].source, 'Grok Bot');
   await click('Recent activity');
@@ -640,7 +684,7 @@ try {
       arguments: { projectId: 1, date: '2024-04-17', minutes: 90, requestId: 'meeting' },
     };
     assert.equal((await second.callTool(add)).isError, true);
-    const logged = await paired('add', '1', '2024-04-16', '120', 'session1');
+    const logged = await paired('add', '1', localDate(3), '120', 'session1');
     assert.ok(logged.entryId);
     assert.equal((await data()).pending, null);
     await click('Recent activity');
@@ -675,12 +719,37 @@ try {
   assert((await call('running_timers')).isError);
   await client.close();
   client = null;
+  // Simulate an existing installation upgrading across several highlight releases.
+  await page.evaluate((key) => localStorage.setItem(key, '0.6.0'), newsKey);
   console.log('Local helper, packaged configuration, MCP read, denial, approval and revocation OK');
   await saveWindowCoverage(app);
   await app.close();
   app = null;
   await open();
   assert.equal((await page.evaluate(() => window.clockstitch.setup())).theme, 'dark');
+  await button('Settings').locator('.news-dot').waitFor();
+  await click('Settings');
+  await button('What’s new').locator('.news-dot').waitFor();
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), newsKey), '0.6.0');
+  await click('What’s new');
+  assert.equal(await button('Settings').getAttribute('aria-current'), 'page');
+  // 0.6.0 shares the current major version, so the page keeps every 0.x highlight
+  // instead of a catch-up list. Unread archived items still appear once.
+  await wait('Recent highlights in Clockstitch');
+  await wait('Catch up on past releases');
+  await wait('Update on your schedule');
+  await wait('Connect multiple assistants');
+  assert.equal(await button('Set up backups').count(), 1);
+  await button('Settings').locator('.news-dot').waitFor({ state: 'detached' });
+  await click('Connect an assistant');
+  await click('Cancel');
+  await wait('Connect multiple assistants');
+  await button('Connect an assistant').and(page.locator(':focus')).waitFor();
+  await click('Settings');
+  await click('What’s new');
+  await page.getByRole('heading', { name: 'What’s new' }).waitFor();
+  assert.equal(await button('Set up backups').count(), 1, 'Reopening restores current setup shortcuts');
+  await wait('Recent highlights in Clockstitch');
   await click('Settings');
   await page.getByRole('button', { name: 'Dark', pressed: true }).waitFor();
   await click('Timers');
@@ -701,15 +770,47 @@ try {
   await click('Stop Mat Draft');
   await count(0);
   await click('Projects');
-  await page.getByTitle('Pin Homelab').click();
+  // Keyboard reordering moves Homelab up one place and keeps focus on its handle.
+  const handle = page.getByRole('button', { name: 'Move Homelab', exact: true });
+  await handle.waitFor();
+  const names = () =>
+    page.evaluate(() => [...document.querySelectorAll('.project .name')].map((el) => el.textContent));
+  const before = await names();
+  const homelab = before.indexOf('Homelab');
+  assert(homelab > 0, 'Homelab can move up');
+  await handle.press('ArrowUp');
+  await page.waitForFunction(
+    (i) => document.querySelectorAll('.project .name')[i - 1]?.textContent === 'Homelab',
+    homelab,
+  );
+  await handle.and(page.locator(':focus')).waitFor();
+  assert.deepEqual(await names(), before.toSpliced(homelab, 1).toSpliced(homelab - 1, 0, 'Homelab'));
+  await page.getByTitle('Archive Homelab', { exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Archive Homelab?' })
+    .getByRole('button', { name: 'Cancel' })
+    .click();
   await page.getByTitle('Edit Homelab', { exact: true }).first().click();
   await click('Archive');
+  await page
+    .getByRole('dialog', { name: 'Archive Homelab?' })
+    .getByRole('button', { name: 'Archive', exact: true })
+    .click();
   await click('Archived');
   await click('Restore');
   await click('Time entries');
   await click('Add time');
-  assert.equal(await page.getByRole('dialog').locator('input').count(), 1);
+  // Start, day, note and billing overrides stay optional. The primary fields match Edit time.
+  assert.deepEqual(
+    await page
+      .getByRole('dialog')
+      .locator('input')
+      .evaluateAll((fields) => fields.map((el) => el.name)),
+    ['hours', 'minutes'],
+  );
+  await page.getByLabel('Minutes', { exact: true }).fill('30');
   await page.getByLabel('Hours', { exact: true }).fill('1.75');
+  assert.equal(await page.getByLabel('Minutes', { exact: true }).inputValue(), '');
   await snap('add-time');
   await click('Change day');
   const historical = new Date(Date.now() - 2 * 86400000);
@@ -731,21 +832,29 @@ try {
   await page.locator('input[name=end]').fill(day + 'T12:00:00');
   await snap('adjust-time');
   await click('Save');
-  await page.getByText('02:00:00', { exact: true }).waitFor();
+  const expectDuration = async (exact, readable) => {
+    const time = page.locator('.entry-time').and(page.getByTitle(exact, { exact: true }));
+    await time.waitFor();
+    assert.equal(await time.innerText(), readable);
+  };
+  await expectDuration('02:00:00', '2h 00m');
   await click('Reports');
   await click('Day');
   const totals = () => page.locator('.reporthead .stat strong').allTextContents();
   await page.locator('.reporthead').waitFor();
-  assert.deepEqual(await totals(), ['02:00:00', '02:00:00']);
+  assert.deepEqual(await totals(), ['2h 00m']);
+  assert.equal(await page.locator('.overlap-note').count(), 0);
+  assert.match(await page.locator('.reporthead').innerText(), /Tracked hours/);
   await click('Time entries');
   await page.getByText('Manual session').click();
   await click('Adjust times');
   await page.locator('input[name=start]').fill(day + 'T11:30:00');
   await click('Save');
-  await page.getByText('00:30:00', { exact: true }).waitFor();
+  await expectDuration('00:30:00', '0h 30m');
   await click('Reports');
   await page.locator('.reporthead').waitFor();
-  assert.deepEqual(await totals(), ['00:30:00', '00:30:00']);
+  assert.deepEqual(await totals(), ['0h 30m']);
+  assert.equal(await page.locator('.overlap-note').count(), 0);
   console.log('Past session edited from 1h 45m to 2h to 30m with exact report totals.');
   await click('Time entries');
   await page.getByText('Manual session').click();
@@ -780,7 +889,7 @@ try {
   await click('Add note');
   await page.getByLabel('Note (optional)').fill('Duration only');
   await page.locator('form button[type=submit]').click();
-  await page.getByText('01:30:00', { exact: true }).waitFor();
+  await expectDuration('01:30:00', '1h 30m');
   const durationRow = page.getByText('Duration only', { exact: true });
   await durationRow.click();
   assert.equal(await hours.inputValue(), '1');
@@ -792,12 +901,12 @@ try {
   const initialStart = await page.locator('input[name=start]').inputValue();
   await click('Use hours and minutes');
   await click('Save');
-  await page.getByText('02:00:00', { exact: true }).waitFor();
+  await expectDuration('02:00:00', '2h 00m');
   await durationRow.click();
   await hours.fill('0');
   await minutes.fill('45');
   await click('Save');
-  await page.getByText('00:45:00', { exact: true }).waitFor();
+  await expectDuration('00:45:00', '0h 45m');
   await durationRow.click();
   await click('Adjust times');
   assert.equal(await page.locator('input[name=start]').inputValue(), initialStart);
@@ -833,7 +942,7 @@ try {
   assert.equal(await page.evaluate(() => window.stopNotices), 0);
   assert.ok((await data()).entries.some((e) => e.note === note && e.end !== null));
   console.log('Onboarding, week navigation, Projects controls and save while stopping OK');
-  console.log('Switch, pin, archive, restore, manual entry and delete OK');
+  console.log('Switch, reorder, archive confirmation, restore, manual entry and delete OK');
   console.log('Restart persistence and stop-all OK');
   await click('Timers');
   await click('Start Coverling');
@@ -862,6 +971,12 @@ try {
   await button('Choose folder').waitFor();
   await click('Choose folder');
   await page.getByText(/Last copied to folder on/).waitFor();
+  await click('What’s new');
+  await click('Release history');
+  await click('Version 0.6.0');
+  await page.getByRole('heading', { name: 'Keep a second copy of your backups' }).waitFor();
+  assert.equal(await button('Manage backups').count(), 0);
+  await click('Settings');
   await click('Manage backups');
   await wait('Automatic backups are on');
   const backupItems = async () =>
@@ -957,6 +1072,12 @@ try {
   app = null;
   await open();
   await count(1);
+  assert.equal(
+    await button('Settings').locator('.news-dot').count(),
+    0,
+    'Read state survives restore and restart',
+  );
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), newsKey), initialNews);
   assert.equal((await data()).projects.length, 5);
   await off();
   assert.equal((await backupItems()).filter((item) => item.kind === 'safety').length, 3);
@@ -969,6 +1090,12 @@ try {
   const previous = (await backupItems()).find((item) => item.kind === 'auto').file;
   await click('Stop Coverling');
   await count(0);
+  await click('Settings');
+  await click('What’s new');
+  await click('Manage backups');
+  await button('Change folder').waitFor();
+  await click('Back to What’s new');
+  await button('Manage backups').and(page.locator(':focus')).waitFor();
   await click('Settings');
   await click('Manage backups');
   await page.getByRole('heading', { name: 'Local backups' }).waitFor();

@@ -1,6 +1,6 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -21,7 +21,6 @@ import { Tracker } from '../src/store';
 import { Service } from '../src/service';
 import { Backups, readBackup } from '../src/backups';
 import { exportCSV, planImport } from '../src/transfers';
-import { summary } from '../src/model';
 import type { CalendarAccount, CalendarStatus, ImportBatch, Meeting } from '../src/meetings';
 
 const minute = 60000;
@@ -184,7 +183,7 @@ test('Meeting decisions revalidate overlaps, stale time, project, billing and du
     to: a.end,
     note: 'Design sync',
     revision: 0,
-    billing: 'billable',
+    billable: true,
     confirmOverlap: false,
   };
   await run({ op: 'import' });
@@ -206,7 +205,6 @@ test('Meeting decisions revalidate overlaps, stale time, project, billing and du
         end: noon - 60 * minute,
         note: '',
         meeting: a.key,
-        billing: 'billable',
       }),
     /already logged/,
   );
@@ -220,7 +218,7 @@ test('Meeting decisions revalidate overlaps, stale time, project, billing and du
         ...ref(b),
         from: b.start,
         to: b.end,
-        billing: 'non-billable',
+        billable: false,
         projectId: 2,
         revision: 2,
       })
@@ -228,8 +226,14 @@ test('Meeting decisions revalidate overlaps, stale time, project, billing and du
     0,
   );
   const data = db.snapshot();
-  const billed = summary(data.entries, a.start + 5 * minute, b.end, clock.now).billed;
-  assert.deepEqual(billed, { billable: 25 * minute, 'non-billable': 30 * minute });
+  // Newest first. Only the meeting logged as non-billable carries an override.
+  assert.deepEqual(
+    data.entries.slice(0, 2).map((e) => [e.meeting, e.billableMinutes]),
+    [
+      [b.key, 0],
+      [a.key, undefined],
+    ],
+  );
   const file = new Backups(dir, db, () => clock.now).create('manual');
   const backup = readBackup(join(dir, 'Backups', file.file));
   assert.deepEqual(backup.data.entries, data.entries);
@@ -237,17 +241,14 @@ test('Meeting decisions revalidate overlaps, stale time, project, billing and du
   t.after(() => destination.close());
   destination.replace(backup.data, clock.now, false);
   assert.equal(destination.recordedMeeting(a.key), true);
-  assert.equal(destination.snapshot().entries[0].billing, 'non-billable');
+  assert.deepEqual(destination.snapshot().entries, data.entries);
   const csv = exportCSV(data, clock.now);
   assert.ok(!csv.includes(a.key));
   const imported = new Tracker(':memory:', () => clock.now);
   t.after(() => imported.close());
   imported.append(planImport(csv, imported.snapshot(), clock.now));
-  assert.deepEqual(
-    summary(imported.snapshot().entries, a.start + 5 * minute, b.end, clock.now).billed,
-    billed,
-  );
-  assert.throws(() => planImport(csv.replace('non-billable', 'wrong'), data, clock.now));
+  assert.equal(imported.snapshot().entries.length, data.entries.length);
+  assert.ok(imported.snapshot().entries.every((e) => e.meeting === undefined));
 });
 test('Restoring another tracker clears stale series choices and refreshes pending meetings', async (t) => {
   const { calendar, clock, db, run, service, publications, restart } = await setup(t);
@@ -261,7 +262,7 @@ test('Restoring another tracker clears stale series choices and refreshes pendin
     to: a.end,
     note: '',
     revision: 0,
-    billing: 'billable',
+    billable: true,
     confirmOverlap: false,
   });
   assert.equal(logged.status?.pending[0].projectId, 1);
@@ -277,18 +278,6 @@ test('Restoring another tracker clears stale series choices and refreshes pendin
   assert.equal(publications.at(-1)?.pending[0].key, b.key);
   assert.equal(publications.at(-1)?.pending[0].projectId, undefined);
   assert.equal((await restart()).status().pending[0].projectId, undefined);
-});
-
-test('CSV deduplication distinguishes conflicting billing labels from exact duplicates', async (t) => {
-  const { db } = await setup(t);
-  const header = 'Project,Start,End,Note,Billing\n';
-  const row = 'Studio,2026-12-01T10:00:00Z,2026-12-01T11:00:00Z,Planning,';
-  const billed = row + 'billable';
-  const other = row + 'non-billable';
-  assert.throws(() => planImport(header + billed + '\n' + other, db.snapshot(), noon), /billing/i);
-  db.append(planImport(header + billed, db.snapshot(), noon));
-  assert.equal(planImport(header + billed, db.snapshot(), noon).skipped, 1);
-  assert.throws(() => planImport(header + other, db.snapshot(), noon), /billing/i);
 });
 
 test('Version one databases preserve prior unclassified sessions', (t) => {
@@ -708,7 +697,7 @@ test('Preview cache upgrade is atomic and removes plaintext labels, remote IDs, 
   for (const text of [remote, name, label, title, identity]) assert.ok(!after.includes(text));
 });
 
-test('Synced backup copies keep billing labels and exclude pending invitations and credentials', async (t) => {
+test('Synced backup copies keep meeting links and exclude pending invitations and credentials', async (t) => {
   const { dir, db, run, clock, source } = await setup(t);
   const external = mkdtempSync(join(tmpdir(), 'cs-calendar-copy-'));
   t.after(() => rmSync(external, { recursive: true, force: true }));
@@ -728,7 +717,7 @@ test('Synced backup copies keep billing labels and exclude pending invitations a
         from: a.start,
         to: a.end,
         projectId: 1,
-        billing: 'billable',
+        billable: true,
         revision: 0,
         note: 'Approved note',
         confirmOverlap: false,
@@ -743,7 +732,7 @@ test('Synced backup copies keep billing labels and exclude pending invitations a
   const path = join(external, files[0]);
   const data = readBackup(path).data;
   assert.equal(data.entries.length, 1);
-  assert.equal(data.entries[0].billing, 'billable');
+  assert.equal(data.entries[0].meeting, a.key);
   const raw = readFileSync(path);
   assert.ok(!raw.includes(title));
   assert.ok(!raw.includes('work@example.test'));
@@ -925,7 +914,7 @@ test('Two accounts of each provider keep selections, secrets and projects isolat
     projectId: 2,
     from: event.start,
     to: event.end,
-    billing: 'billable',
+    billable: true,
     confirmOverlap: false,
     revision: 2,
     note: 'Override',
@@ -1200,4 +1189,67 @@ test('Throttling and policy 403s retain pending meetings until a confirmed loss 
     failure = undefined;
     await run({ op: 'disconnect', accountId: account.id });
   }
+});
+
+test('Backups use format 4 only for logged meetings and reject altered links', async (t) => {
+  const { db, dir, clock } = await setup(t);
+  const backups = new Backups(dir, db, () => clock.now);
+  const path = (file: string) => join(dir, 'Backups', file);
+  const format = (file: string) => {
+    const copy = new DatabaseSync(path(file), { readOnly: true });
+    const version = copy.prepare('PRAGMA user_version').get()!.user_version;
+    copy.close();
+    return version;
+  };
+  db.apply({ kind: 'save', projectId: 1, start: a.start, end: a.end, note: '' });
+  assert.equal(format(backups.create('manual').file), 1);
+  db.apply({ kind: 'save', projectId: 2, start: a.start, end: a.end, note: '', meeting: a.key });
+  clock.now += minute;
+  const { file } = backups.create('manual');
+  assert.equal(format(file), 4);
+  assert.deepEqual(readBackup(path(file)).data.entries, db.snapshot().entries);
+  // A custom project order travels with the links.
+  db.apply({
+    kind: 'reorder',
+    ids: db
+      .snapshot()
+      .projects.map((p) => p.id)
+      .reverse(),
+  });
+  clock.now += minute;
+  const ordered = backups.create('manual').file;
+  assert.equal(format(ordered), 4);
+  assert.deepEqual(readBackup(path(ordered)).data, db.snapshot());
+  const original = readFileSync(path(file));
+  for (const sql of [
+    `UPDATE meeting_links SET meeting='${'f'.repeat(64)}'`,
+    "UPDATE meeting_links SET meeting='private title'",
+    'DELETE FROM meeting_links',
+    'PRAGMA foreign_keys=OFF; UPDATE meeting_links SET entryId=999',
+    'DROP TABLE meeting_links',
+    `DROP TABLE meeting_links; CREATE TABLE meeting_links(entryId INTEGER, meeting TEXT);
+      INSERT INTO meeting_links VALUES(1,'${a.key}'),(2,'${a.key}')`,
+    'PRAGMA user_version=3; UPDATE clockstitch_backup SET version=3',
+  ]) {
+    const altered = join(dir, 'altered.sqlite');
+    writeFileSync(altered, original);
+    const copy = new DatabaseSync(altered);
+    copy.exec(sql);
+    copy.close();
+    assert.throws(() => readBackup(altered), /intact Clockstitch backup/, sql);
+  }
+});
+
+test('Editing keeps a meeting link and deleting frees the meeting for undo', async (t) => {
+  const { db } = await setup(t);
+  const save = { kind: 'save', projectId: 1, start: a.start, end: a.end, note: '' } as const;
+  db.apply({ ...save, meeting: a.key, billableMinutes: 0 });
+  const { id } = db.snapshot().entries[0];
+  db.apply({ ...save, id, note: 'Edited' });
+  assert.equal(db.entry(id)!.meeting, a.key);
+  assert.equal(db.entry(id)!.billableMinutes, 0);
+  db.apply({ kind: 'delete', id });
+  assert.equal(db.recordedMeeting(a.key), false);
+  db.apply({ ...save, meeting: a.key });
+  assert.equal(db.recordedMeeting(a.key), true);
 });

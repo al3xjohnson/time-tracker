@@ -1,15 +1,36 @@
+import { schema } from './validation';
 import { migrate } from './migrations';
-import { readData, entryRow } from './rows';
+import {
+  readData,
+  readEntries,
+  readProfile,
+  readProjectList,
+  readTimes,
+  selectEntries,
+  selectTimes,
+  sessionFields,
+  snapshotRows,
+  streamEntries,
+} from './rows';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { Connections, type Change } from './connections';
+import { Connections, requestDigest, type Change } from './connections';
+import { restoreBilling, saveDefault, savePolicy, updatePolicy, saveReview } from './billing-store';
 import type { ImportPlan } from './transfers';
-import { type Action, type Choice, type Data, type Entry, addDays, weekStart, schema } from './model';
+import { type Action, type Choice, type Data, type DataPatch, type Entry, addDays, weekStart } from './model';
+
+// A project cannot overlap itself. Check its last start before the cutoff
+// in the by_time index, preferring a positive duration to a tied instant
+// stop. Fetch the session itself only if it crosses the cutoff.
+const crossing = `WHERE id IN (
+  SELECT (SELECT CASE WHEN end>:until THEN id END FROM sessions
+    WHERE projectId=p.id AND start<:until ORDER BY start DESC, end DESC LIMIT 1)
+    FROM projects p WHERE EXISTS (SELECT 1 FROM sessions WHERE end>:until)
+)`;
 
 export class Tracker {
   private db: DatabaseSync;
   readonly connections: Connections;
   private statements = new Map<string, StatementSync>();
-  private maxSpan?: { version: unknown; span: number };
   constructor(
     file: string,
     private clock: () => number = Date.now,
@@ -18,7 +39,7 @@ export class Tracker {
     try {
       this.db.exec('PRAGMA busy_timeout=2000');
       migrate(this.db, file);
-      this.connections = new Connections(this.db);
+      this.connections = new Connections(this.db, (sql) => this.stmt(sql));
     } catch (e) {
       this.db.close();
       throw e;
@@ -36,10 +57,13 @@ export class Tracker {
     this.statements.clear();
     this.db.close();
   }
-  recordedMeeting(key: string) {
-    return !!this.stmt('SELECT 1 FROM sessions WHERE meeting=?').get(key);
+  projects() {
+    return readProjectList(this.db);
   }
-  overlaps(start: number, end: number) {
+  recordedMeeting(key: string) {
+    return !!this.stmt('SELECT 1 FROM meeting_links WHERE meeting=?').get(key);
+  }
+  overlappingProjects(start: number, end: number) {
     return this.stmt(
       'SELECT DISTINCT projectId FROM sessions WHERE start<? AND (end IS NULL OR end>?) AND (end IS NULL OR end>start)',
     )
@@ -49,8 +73,44 @@ export class Tracker {
   snapshot(): Data {
     return Tracker.readData(this.db);
   }
+  // A concurrent connection may continue editing the WAL. Read metadata,
+  // session rows and any opening balances at a single revision.
+  readTransaction<T>(read: () => T) {
+    this.db.exec('BEGIN');
+    try {
+      const result = read();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  readSnapshot<T>(consume: (rows: ReturnType<typeof snapshotRows>) => T) {
+    return this.readTransaction(() => consume(snapshotRows(this.db)));
+  }
+  readExport(consume: (rows: { projects: Data['projects']; entries: Iterable<Entry> }) => void) {
+    this.readTransaction(() => {
+      const projects = this.projects();
+      const entries = streamEntries(
+        this.stmt(`SELECT ${sessionFields} FROM sessions ORDER BY start DESC,id DESC`),
+      );
+      consume({ projects, entries });
+    });
+  }
   current(): Data {
     return Tracker.readData(this.db, this.currentSince());
+  }
+  // Reports and budget meters need times and overrides, never notes.
+  // Automatic backup checks read their checksum from the full snapshot.
+  reportData(since: number): Data {
+    const { data } = readProfile(this.db);
+    // The ledger sorts charges itself. Read the two disjoint end-time ranges directly.
+    const entries = readTimes(
+      this.stmt(`${selectTimes} WHERE end IS NULL UNION ALL ${selectTimes} WHERE end>=:since`),
+      { since },
+    );
+    return { ...data, entries, since };
   }
   currentSince() {
     return addDays(weekStart(this.clock()), -7);
@@ -58,30 +118,21 @@ export class Tracker {
   version() {
     return this.stmt('PRAGMA data_version').get()!.data_version;
   }
-  private closedMaxSpan() {
-    const version = this.version();
-    if (!this.maxSpan || this.maxSpan.version !== version) {
-      const row = this.stmt(
-        'SELECT COALESCE(MAX(end - start), 0) AS span FROM sessions WHERE end IS NOT NULL',
-      ).get();
-      // The aggregate returns one row even for an empty history. COALESCE supplies zero.
-      this.maxSpan = { version, span: Number(row!.span) };
-    }
-    return this.maxSpan.span;
-  }
   // Recent and still-running sessions are already in the live state. Only
   // fetch the remaining sessions intersecting the requested local week.
   history(day: number, since: number, sundayStart = false): Entry[] {
     if (!Number.isSafeInteger(day) || Math.abs(day) > 8.63e15) throw Error('Invalid date');
     const first = weekStart(day, sundayStart),
       until = addDays(first, 7);
-    const upper = Math.min(since, until + this.closedMaxSpan() + 1);
-    return this.stmt(
-      `SELECT * FROM sessions WHERE end>=? AND end<? AND start<?
-      ORDER BY start DESC,id DESC`,
-    )
-      .all(first, upper, until)
-      .map(entryRow);
+    return readEntries(
+      this.stmt(
+        `${selectEntries} WHERE end>=:first AND end<=:until AND end<:since AND start<:until
+       UNION ALL
+       ${selectEntries} ${crossing} AND end<:since
+       ORDER BY start DESC,id DESC`,
+      ),
+      { first, until, since },
+    );
   }
   static readData = readData;
   writeSnapshot(file: string) {
@@ -92,21 +143,20 @@ export class Tracker {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const project = this.db.prepare(
-        'INSERT INTO projects(name,color,icon,pinned,archived) VALUES(?,?,?,?,?)',
+        'INSERT INTO projects(name,color,icon,pinned,archived,position) VALUES(?,?,?,?,?,(SELECT COALESCE(MAX(position)+1,0) FROM projects))',
       );
       for (const p of plan.projects) project.run(p.name, p.color, p.icon, +p.pinned, +p.archived);
       const entry = this.db.prepare(
-        'INSERT INTO sessions(projectId,start,end,note,billing) VALUES((SELECT id FROM projects WHERE name=?),?,?,?,?)',
+        'INSERT INTO sessions(projectId,start,end,note) VALUES((SELECT id FROM projects WHERE name=?),?,?,?)',
       );
-      for (const e of plan.entries) entry.run(e.project, e.start, e.end, e.note, e.billing ?? null);
+      for (const e of plan.entries) entry.run(e.project, e.start, e.end, e.note);
       this.db.exec('COMMIT');
-      this.maxSpan = undefined;
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
     }
   }
-  replace(data: Data, at: number, resume: boolean): Data {
+  replace(data: Omit<Data, 'entries'> & { entries: Iterable<Entry> }, at: number, resume: boolean) {
     // Rebuild rows under our own schema. Never install schema, triggers or access grants from a backup.
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -114,30 +164,33 @@ export class Tracker {
         'DELETE FROM sessions; DELETE FROM projects; DELETE FROM preferences; DELETE FROM clients; DELETE FROM activity; DELETE FROM time_requests;',
       );
       const project = this.db.prepare(
-        'INSERT INTO projects(id,name,color,icon,pinned,archived) VALUES(?,?,?,?,?,?)',
+        'INSERT INTO projects(id,name,color,icon,pinned,archived,position) VALUES(?,?,?,?,?,?,?)',
       );
-      for (const p of data.projects) project.run(p.id, p.name, p.color, p.icon, +p.pinned, +p.archived);
-      const session = this.db.prepare(
-        'INSERT INTO sessions(id,projectId,start,end,note,billing,meeting) VALUES(?,?,?,?,?,?,?)',
+      // Older backups have no order. Keep the order they showed: pinned first, then by ID.
+      const fallback = new Map(
+        [...data.projects]
+          .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.id - b.id)
+          .map((p, i) => [p.id, i]),
       );
-      for (const e of data.entries)
-        session.run(
-          e.id,
-          e.projectId,
-          e.start,
-          e.end ?? (resume ? null : Math.max(at, e.start)),
-          e.note,
-          e.billing ?? null,
-          e.meeting ?? null,
-        );
+      for (const p of data.projects)
+        project.run(p.id, p.name, p.color, p.icon, +p.pinned, +p.archived, p.position ?? fallback.get(p.id)!);
+      const session = this.db.prepare('INSERT INTO sessions(id,projectId,start,end,note) VALUES(?,?,?,?,?)');
+      const override = this.db.prepare('INSERT INTO billing_overrides(entryId,minutes) VALUES(?,?)');
+      const link = this.db.prepare('INSERT INTO meeting_links(entryId,meeting) VALUES(?,?)');
+      for (const e of data.entries) {
+        session.run(e.id, e.projectId, e.start, e.end ?? (resume ? null : Math.max(at, e.start)), e.note);
+        if (e.billableMinutes !== undefined) override.run(e.id, e.billableMinutes);
+        if (e.meeting !== undefined) link.run(e.id, e.meeting);
+      }
       const pref = this.db.prepare('INSERT INTO preferences(key,value) VALUES(?,?)');
       pref.run('seconds', +data.settings.seconds);
       pref.run('shortcuts', +data.settings.shortcuts);
       pref.run('sundayStart', +data.settings.sundayStart);
-      const restored = this.snapshot();
+      restoreBilling(this.db, data);
+      // Confirm that the replacement can be loaded before committing. The
+      // main process reloads this same live window after the worker replies.
+      this.current();
       this.db.exec('COMMIT');
-      this.maxSpan = undefined;
-      return restored;
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
@@ -148,19 +201,139 @@ export class Tracker {
     return this.snapshot();
   }
   entry(id: number) {
-    const row = this.stmt('SELECT * FROM sessions WHERE id=?').get(id);
-    return row && entryRow(row);
+    return readEntries(this.stmt(selectEntries + ' WHERE id=:id'), { id }).at(0);
   }
-  entriesBetween(from: number, until: number) {
-    return this.stmt('SELECT * FROM sessions WHERE start<? AND (end IS NULL OR end>?)')
-      .all(until, from)
-      .map(entryRow);
+  entriesBetween(
+    from: number,
+    until: number,
+    options?: {
+      omitNotes: boolean;
+      prior?: { through: number; starts: ReadonlyMap<number, number>; visibleOnly: boolean };
+    },
+  ) {
+    const select = options?.omitNotes ? selectTimes : selectEntries;
+    const read = options?.omitNotes ? readTimes : readEntries;
+    const prior = options?.omitNotes ? options.prior : undefined;
+    // Read the whole chart, plus one indexed range for each project whose
+    // budget extends further back. A single statement sees one SQLite snapshot.
+    // Open timers and sessions crossing the boundary already belong to the chart.
+    const window = `${select} WHERE end IS NULL AND start<:until
+       UNION ALL
+       ${select} WHERE end>:from AND end<=:until AND start<:until
+       UNION ALL
+       ${select} ${crossing}`;
+    // Week and month charts include unused allowances. A day or a CSV
+    // only needs balances for projects with sessions in that view.
+    const chart = prior?.visibleOnly ? `WITH chart AS MATERIALIZED (${window}) SELECT * FROM chart` : window;
+    const earlier = prior
+      ? `
+       UNION ALL
+       SELECT s.id, s.projectId, s.start, s.end, '' AS note, o.minutes AS billableMinutes
+       FROM json_each(:starts) ranges CROSS JOIN sessions s
+       LEFT JOIN billing_overrides o ON o.entryId=s.id
+       WHERE s.projectId=CAST(ranges.key AS INTEGER) AND s.end>ranges.value AND s.end<=:from
+       ${prior.visibleOnly ? 'AND CAST(ranges.key AS INTEGER) IN (SELECT projectId FROM chart)' : ''}`
+      : '';
+    return read(
+      this.stmt(chart + earlier),
+      prior
+        ? { from: prior.through, until, starts: JSON.stringify(Object.fromEntries(prior.starts)) }
+        : { from, until },
+    );
   }
-  commit(input: Action, change?: Change): Entry[] | undefined {
+  // Tracked allowances only need elapsed time. Sum the intersecting
+  // completed intervals without returning individual rows to the worker.
+  // At most one earlier start can overlap the left boundary, so start the
+  // covering index scan at the preceding timestamp (including tied starts).
+  trackedUsage(starts: ReadonlyMap<number, number>, until: number) {
+    // Decode each range once. Reading json_each.value inside the sum
+    // repeats the conversion for every session in the project's history.
+    const rows = this.stmt(
+      `
+      WITH ranges(id, since) AS MATERIALIZED (
+        SELECT CAST(key AS INTEGER), value FROM json_each(:starts)
+      )
+      SELECT r.id AS projectId,
+        (SELECT COALESCE(SUM(MIN(end, :until)-MAX(start, r.since)), 0) FROM sessions
+         WHERE projectId=r.id AND end>r.since AND start<:until
+           AND start>=COALESCE((SELECT start FROM sessions WHERE projectId=r.id
+             AND start<r.since ORDER BY start DESC LIMIT 1), r.since)) AS used
+      FROM ranges r
+    `,
+    ).all({ starts: JSON.stringify(Object.fromEntries(starts)), until });
+    return new Map(rows.map((r) => [Number(r.projectId), Number(r.used)]));
+  }
+  editBounds(projectId: number, entryId: number, start: number, end: number) {
+    // Check an open timer separately so by_time supplies the ordering
+    // of closed sessions, including instant stops at the same start.
+    // Only the last start before the lower bound can cross it. Include
+    // all ties there, then seek forward to the first matching session.
+    const row = this.stmt(
+      `
+      SELECT CASE WHEN EXISTS(
+        SELECT 1 FROM sessions INDEXED BY one_running
+        WHERE projectId=:projectId AND id<>:entryId AND end IS NULL AND start<:end
+      ) THEN :max ELSE COALESCE((
+        SELECT end FROM sessions
+        WHERE projectId=:projectId AND id<>:entryId AND start<:end
+        ORDER BY start DESC, end DESC LIMIT 1
+      ),0) END AS earliest,
+      COALESCE((
+        SELECT start FROM sessions
+        WHERE projectId=:projectId AND id<>:entryId AND (end>:start OR end IS NULL)
+          AND start>=COALESCE((SELECT MAX(start) FROM sessions
+            WHERE projectId=:projectId AND start<:start),:start)
+        ORDER BY start LIMIT 1
+      ),:max) AS latest
+    `,
+    ).get({ projectId, entryId, start, end, max: 8640000000000000 })!;
+    return { earliest: Number(row.earliest), latest: Number(row.latest) };
+  }
+  claimBudgetAlerts(keys: string[]): string[] {
+    if (!keys.length) return [];
+    const claim = this.stmt('INSERT OR IGNORE INTO budget_alerts(digest) VALUES(?)');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const fresh = keys.filter((key) => claim.run(requestDigest(key)).changes);
+      this.db.exec('COMMIT');
+      return fresh;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  // Unlike report windows this range includes both endpoints, so reimporting
+  // an instant stop still finds it. Only the predecessor can cross its start.
+  importEntries(project: number, first: number, last: number) {
+    return streamEntries(
+      this.stmt(
+        `SELECT ${sessionFields} FROM sessions WHERE id=COALESCE(
+          (SELECT id FROM sessions INDEXED BY one_running WHERE projectId=:project AND end IS NULL AND start<:first),
+          (SELECT id FROM sessions WHERE projectId=:project AND start<:first ORDER BY start DESC, end DESC LIMIT 1)
+       ) AND (end IS NULL OR end>=:first)
+       UNION ALL
+       SELECT ${sessionFields} FROM sessions WHERE projectId=:project AND start BETWEEN :first AND :last
+       ORDER BY start, end`,
+      ),
+      { project, first, last },
+    );
+  }
+  // Check the latest candidate in this project. A running timer takes
+  // precedence over an instant stop with the same start, even on edits.
+  overlaps(project: number, from: number, until: number, id = 0) {
+    return !!this.stmt(
+      `SELECT 1 FROM (
+         SELECT end FROM sessions WHERE projectId=:project AND id<>:id AND start<:until
+         ORDER BY start DESC, end DESC NULLS FIRST LIMIT 1
+       ) WHERE end IS NULL OR end>:from`,
+    ).get({ project, from, until, id });
+  }
+  commit(input: Action, change?: Change): DataPatch | undefined {
     let projectId: number | undefined, entry: Entry | undefined;
     const a = schema.parse(input),
       t = this.clock();
     const changed: Entry[] = [];
+    let patch: DataPatch | undefined;
     const run = (sql: string, ...args: (number | string | null)[]) => this.stmt(sql).run(...args);
     const get = (sql: string, ...args: (number | string | null)[]) => this.stmt(sql).get(...args);
     const project = (id: number) => {
@@ -174,16 +347,11 @@ export class Tracker {
     };
     const end = (id?: number) => {
       const sql =
-        'UPDATE sessions SET end=MAX(?,start) WHERE end IS NULL' +
-        (id === undefined ? '' : ' AND projectId=?') +
-        ' RETURNING *';
-      const rows = this.stmt(sql).all(...(id === undefined ? [t] : [t, id]));
-      for (const row of rows) {
-        const item = entryRow(row);
-        if (this.maxSpan && item.end !== null)
-          this.maxSpan.span = Math.max(this.maxSpan.span, item.end - item.start);
-        changed.push(item);
-      }
+        'UPDATE sessions SET end=MAX(:t,start) WHERE end IS NULL' +
+        (id === undefined ? '' : ' AND projectId=:id') +
+        ` RETURNING ${sessionFields}`;
+      const rows = readEntries(this.stmt(sql), id === undefined ? { t } : { t, id });
+      for (const row of rows) changed.push(row);
     };
     const start = (id: number, mode?: Choice) => {
       if (project(id).archived) throw Error('Restore this project before starting a timer.');
@@ -195,7 +363,10 @@ export class Tracker {
       if (get('SELECT id FROM sessions WHERE projectId=? AND end>?', id, t))
         throw Error('Check the system clock before starting this timer.');
       changed.push(
-        entryRow(this.stmt('INSERT INTO sessions(projectId,start) VALUES(?,?) RETURNING *').get(id, t)!),
+        readEntries(
+          this.stmt(`INSERT INTO sessions(projectId,start) VALUES(:id,:t) RETURNING ${sessionFields}`),
+          { id, t },
+        )[0],
       );
     };
     this.db.exec('BEGIN IMMEDIATE');
@@ -204,34 +375,63 @@ export class Tracker {
         case 'create': {
           validateName(a.name);
           const row = run(
-            'INSERT INTO projects(name,color,icon,pinned) VALUES(?,?,?,?)',
+            'INSERT INTO projects(name,color,icon,pinned,position) VALUES(?,?,?,?,(SELECT COALESCE(MAX(position)+1,0) FROM projects))',
             a.name,
             a.color,
             a.icon,
-            +a.pinned,
+            +!!a.pinned,
           );
           projectId = Number(row.lastInsertRowid);
+          if (a.billing) savePolicy(this.db, projectId, a.billing);
           if (a.start) start(projectId, a.mode);
           break;
         }
-        case 'update':
-          project(a.id);
-          validateName(a.name, a.id);
-          run(
-            'UPDATE projects SET name=?,color=?,icon=?,pinned=? WHERE id=?',
-            a.name,
-            a.color,
-            a.icon,
-            +a.pinned,
-            a.id,
-          );
+        case 'update': {
+          // Appearance changes leave the unique name index untouched. Without a pin
+          // value, keep the stored one for older backups and CSV exports.
+          const old = project(a.id);
+          const pinned = a.pinned === undefined ? Number(old.pinned) : +a.pinned;
+          if (old.name === a.name) {
+            run('UPDATE projects SET color=?,icon=?,pinned=? WHERE id=?', a.color, a.icon, pinned, a.id);
+          } else {
+            validateName(a.name, a.id);
+            run(
+              'UPDATE projects SET name=?,color=?,icon=?,pinned=? WHERE id=?',
+              a.name,
+              a.color,
+              a.icon,
+              pinned,
+              a.id,
+            );
+          }
+          if (a.billing) updatePolicy(this.db, a.id, a.billing, t);
           break;
+        }
         case 'archive':
           project(a.id);
           if (a.archived && get('SELECT id FROM sessions WHERE projectId=? AND end IS NULL', a.id))
             throw Error('Stop this timer before archiving the project.');
-          run('UPDATE projects SET archived=? WHERE id=?', +a.archived, a.id);
+          if (a.archived) run('UPDATE projects SET archived=1 WHERE id=?', a.id);
+          // A restored project returns at the bottom of the list.
+          else
+            run(
+              'UPDATE projects SET archived=0, position=(SELECT MAX(position)+1 FROM projects) WHERE id=?',
+              a.id,
+            );
           break;
+        case 'reorder': {
+          // Accept only the complete active list, so a stale window cannot hide a project.
+          const active = this.db
+            .prepare('SELECT id FROM projects WHERE archived=0')
+            .all()
+            .map((row) => Number(row.id));
+          const ids = new Set(a.ids);
+          if (ids.size !== a.ids.length || ids.size !== active.length || active.some((id) => !ids.has(id)))
+            throw Error('Your projects changed. Try moving the project again.');
+          const move = this.stmt('UPDATE projects SET position=? WHERE id=?');
+          a.ids.forEach((id, i) => move.run(i, id));
+          break;
+        }
         case 'start':
           start(a.id, a.mode);
           break;
@@ -249,13 +449,15 @@ export class Tracker {
           break;
         }
         case 'save': {
-          const old = a.id ? get('SELECT * FROM sessions WHERE id=?', a.id) : undefined;
+          const old = a.id ? this.entry(a.id) : undefined;
           if (a.id && !old) throw Error('Time entry no longer exists.');
           // Save & stop and ordinary Stop both take time from the store.
           // The renderer's clock can be slightly ahead of this process.
           if (a.end === 'now' && (old?.end !== null || old.projectId !== a.projectId))
             throw Error('This timer is no longer running.');
           const finish = a.end === 'now' ? t : a.end;
+          if (finish === null && a.billableMinutes != null)
+            throw Error('Stop the timer before setting billable time.');
           if (project(a.projectId).archived && old?.projectId !== a.projectId)
             throw Error('Restore that project first.');
           if (a.start > t || (finish !== null && finish > t)) throw Error('Times cannot be in the future.');
@@ -267,46 +469,44 @@ export class Tracker {
             throw Error('The end must be after the start.');
           if (finish === null && (old?.end !== null || old.projectId !== a.projectId))
             throw Error('Use Start to open a timer.');
-          const endLimit = finish ?? Number.MAX_SAFE_INTEGER;
-          if (
-            get(
-              `SELECT id FROM sessions WHERE projectId=? AND end IS NULL AND id<>? AND start<?
-               UNION ALL
-               SELECT id FROM sessions WHERE projectId=? AND end>? AND id<>? AND start<? LIMIT 1`,
-              a.projectId,
-              a.id ?? 0,
-              endLimit,
+          if (this.overlaps(a.projectId, a.start, finish ?? Number.MAX_SAFE_INTEGER, a.id))
+            throw Error('This project already has a time entry during that time.');
+          let id = a.id;
+          if (id === undefined) {
+            if (a.meeting && this.recordedMeeting(a.meeting)) throw Error('This meeting is already logged.');
+            const saved = run(
+              'INSERT INTO sessions(projectId,start,end,note) VALUES(?,?,?,?)',
               a.projectId,
               a.start,
-              a.id ?? 0,
-              endLimit,
-            )
-          )
-            throw Error('This project already has a time entry during that time.');
-          if (!a.id && a.meeting && this.recordedMeeting(a.meeting))
-            throw Error('This meeting is already logged.');
-          const saved = a.id
-            ? run(
-                'UPDATE sessions SET projectId=?,start=?,end=?,note=?,billing=? WHERE id=?',
-                a.projectId,
-                a.start,
-                finish,
-                a.note,
-                a.billing ?? (old?.billing as string | null) ?? null,
-                a.id,
-              )
-            : run(
-                'INSERT INTO sessions(projectId,start,end,note,billing,meeting) VALUES(?,?,?,?,?,?)',
-                a.projectId,
-                a.start,
-                finish,
-                a.note,
-                a.billing ?? null,
-                a.meeting ?? null,
-              );
-          if (change) entry = this.entry(a.id ?? Number(saved.lastInsertRowid));
-          if (this.maxSpan && finish !== null)
-            this.maxSpan.span = Math.max(this.maxSpan.span, finish - a.start);
+              finish,
+              a.note,
+            );
+            id = Number(saved.lastInsertRowid);
+            if (a.meeting) run('INSERT INTO meeting_links(entryId,meeting) VALUES(?,?)', id, a.meeting);
+          } else if (old?.projectId === a.projectId && old.start === a.start && old.end === finish) {
+            // Keep the time indexes untouched on note and billing edits.
+            run('UPDATE sessions SET note=? WHERE id=?', a.note, id);
+          } else {
+            run(
+              'UPDATE sessions SET projectId=?,start=?,end=?,note=? WHERE id=?',
+              a.projectId,
+              a.start,
+              finish,
+              a.note,
+              id,
+            );
+          }
+          if (a.billableMinutes === null) run('DELETE FROM billing_overrides WHERE entryId=?', id);
+          else if (a.billableMinutes !== undefined)
+            run(
+              'INSERT OR REPLACE INTO billing_overrides(entryId,minutes) VALUES(?,?)',
+              id,
+              a.billableMinutes,
+            );
+          // Read after changing the override so both windows receive the
+          // effective value, including zero or a value retained on a note edit.
+          entry = this.entry(id)!;
+          changed.push(entry);
           break;
         }
         case 'connect':
@@ -316,7 +516,6 @@ export class Tracker {
           break;
         case 'undoAutomatic':
           this.connections.undo(a.id, a.overlap);
-          this.maxSpan = undefined;
           break;
         case 'disconnectAll':
           this.db.exec('DELETE FROM clients');
@@ -324,9 +523,35 @@ export class Tracker {
         case 'settings':
           run('INSERT OR REPLACE INTO preferences(key,value) VALUES(?,?)', a.key, +a.value);
           break;
+        case 'rounding':
+          saveDefault(this.db, a);
+          break;
+        case 'hideAmounts':
+          if (a.value) run("INSERT OR REPLACE INTO preferences(key,value) VALUES('hideAmounts',1)");
+          else run("DELETE FROM preferences WHERE key='hideAmounts'");
+          break;
+        case 'reviewBilling':
+          project(a.projectId);
+          if (a.decision === null)
+            run('DELETE FROM billing_reviews WHERE projectId=? AND key=?', a.projectId, a.key);
+          else saveReview(this.db, { ...a, decision: a.decision });
+          break;
         case 'answer':
           throw Error('There is no active request.');
       }
+      // Only publish rows read inside the committing transaction. Undo,
+      // restores, billing policy changes and client changes require a snapshot.
+      // Project changes can switch between pin-based and custom order, so publish the whole list.
+      if (
+        a.kind === 'archive' ||
+        a.kind === 'reorder' ||
+        ((a.kind === 'create' || a.kind === 'update') && !a.billing)
+      )
+        patch = { changed, projects: readProjectList(this.db) };
+      else if (a.kind === 'settings') patch = { changed, setting: a };
+      else if (a.kind === 'delete') patch = { changed, removed: a.id };
+      else if (a.kind === 'start' || a.kind === 'stop' || a.kind === 'stopAll' || a.kind === 'save')
+        patch = { changed };
       if (change) {
         entry ??= changed.at(-1);
         if (!projectId && !entry) throw Error('Nothing changed.');
@@ -337,7 +562,6 @@ export class Tracker {
       this.db.exec('ROLLBACK');
       throw e;
     }
-    // Only pure timer actions leave projects, settings and all other rows unchanged.
-    return a.kind === 'start' || a.kind === 'stop' || a.kind === 'stopAll' ? changed : undefined;
+    return patch;
   }
 }

@@ -1,6 +1,8 @@
 import type { CalendarStatus } from '../meetings';
 import { MeetingReview, MeetingPrompt } from './Meetings';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { hasBillableProject, monthStart, type Period } from '../billing';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { CircleArrowUp, RotateCw, TriangleAlert } from 'lucide-react';
 import {
@@ -24,31 +26,40 @@ import {
   pages,
   destinations,
   Brand,
+  icons,
   api,
   compact,
   loadWeek,
   useClock,
+  useRowAction,
   running,
   live,
 } from './shared';
 import { Timers } from './Timers';
+import { useBudgets, useReportLoader } from './Billing';
 import { Day, History, Reports, Projects, Settings } from './Views';
 import { Bot } from './Integrations';
+import { Highlights, useHighlights } from './Highlights';
 import { ConfirmStart, EditorDialog, RequestDialog } from './Dialogs';
 
-function Navigation({ ui }: { ui: UI }) {
+function useBackupIndicator() {
   const [backupWarning, setBackupWarning] = useState('');
+  const [backupConfigured, setBackupConfigured] = useState(false);
   useEffect(() => {
+    if (compact) return;
     let pending = true;
     const off = api.onBackup((status) => {
       pending = false;
       setBackupWarning(status.warning || status.destination?.warning || '');
+      setBackupConfigured(!!status.destination?.folder);
     });
     void api
       .backup({ kind: 'list' })
       .then((reply) => {
-        if (pending)
+        if (pending) {
           setBackupWarning(reply.status?.warning || reply.status?.destination?.warning || reply.error || '');
+          setBackupConfigured(!!reply.status?.destination?.folder);
+        }
       })
       .catch(() => {
         if (pending) setBackupWarning('Check backups');
@@ -58,16 +69,36 @@ function Navigation({ ui }: { ui: UI }) {
       off();
     };
   }, []);
-  const count = running(ui.state).length;
-  const waiting = ui.calendar?.pending.length ?? 0;
+  return { backupWarning, backupConfigured };
+}
+const pageIcons = new Map(Object.entries(pages).map(([key, [, Icon]]) => [key, <Icon />]));
+const Navigation = memo(function Navigation({
+  page,
+  go,
+  count,
+  waiting,
+  highlights,
+  backupWarning,
+}: Pick<UI, 'page' | 'go'> & {
+  count: number;
+  waiting: number;
+  highlights: boolean;
+  backupWarning: string;
+}) {
+  const current =
+    page === 'day' || page === 'meetings'
+      ? 'history'
+      : page === 'bot' || page === 'highlights'
+        ? 'settings'
+        : page;
   const reviewLabel = 'Review ' + waiting + (waiting === 1 ? ' meeting' : ' meetings');
   function link(page: Page) {
-    const [label, Icon] = pages[page];
-    const selected =
-      (ui.page === 'day' || ui.page === 'meetings' ? 'history' : ui.page === 'bot' ? 'settings' : ui.page) ===
-      page;
-    const description =
-      page === 'history' && waiting
+    const [label] = pages[page];
+    const selected = current === page;
+    const unread = page === 'settings' && highlights && !backupWarning;
+    const description = unread
+      ? 'New release highlights'
+      : page === 'history' && waiting
         ? reviewLabel
         : page === 'settings'
           ? backupWarning
@@ -82,15 +113,16 @@ function Navigation({ ui }: { ui: UI }) {
         aria-description={description || undefined}
         aria-current={selected ? 'page' : undefined}
         className={'navitem' + (selected ? ' chosen' : '')}
-        onClick={() => ui.go(page)}
+        onClick={() => go(page)}
       >
-        {page === 'settings' && backupWarning ? <TriangleAlert className="danger" /> : <Icon />}
+        {page === 'settings' && backupWarning ? <TriangleAlert className="danger" /> : pageIcons.get(page)}
         <span>{label}</span>
         {page === 'history' && waiting > 0 && (
           <b aria-hidden="true" className="badge">
             {waiting > 99 ? '99+' : waiting}
           </b>
         )}
+        {unread && <i className="news-dot" aria-hidden="true" />}
         {page === 'timers' && count > 0 && (
           <b className="badge active-count" aria-hidden="true">
             {count}
@@ -108,7 +140,7 @@ function Navigation({ ui }: { ui: UI }) {
       </nav>
     </header>
   );
-}
+});
 function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean }) {
   const { latest, stage, error } = update;
   const failed = stage === 'error';
@@ -157,6 +189,7 @@ const screens = {
   reports: Reports,
   projects: Projects,
   settings: Settings,
+  highlights: Highlights,
   bot: Bot,
   meetings: MeetingReview,
 };
@@ -234,47 +267,62 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     return off;
   }, []);
   const [page, setPage] = useState<Page>('timers');
+  const { backupWarning, backupConfigured } = useBackupIndicator();
+  const highlights = useHighlights(setup.existingProfile, page);
   const [login, setLogin] = useState(!!setup.login);
   const [csv, setCsv] = useState({ busy: false, failed: false, message: '' });
   const [preferencesVisit, visitPreferences] = useState(0);
-  const [weekly, setWeekly] = useState(false);
+  const [selectedPeriod, setPeriod] = useState<Period>();
+  const period = selectedPeriod ?? (state.billing?.policies.length ? 'month' : 'day');
+  const weekly = period === 'week';
   const [past, setPast] = useState<number | null>(null);
   const { sundayStart } = state.settings;
   const visibleClock =
     page !== 'settings' &&
+    page !== 'highlights' &&
     page !== 'bot' &&
     (!past ||
       (page === 'reports' && weekly && weekStart(past, sundayStart) === weekStart(Date.now(), sundayStart)) ||
+      (page === 'reports' && period === 'month' && monthStart(past) === monthStart(Date.now())) ||
       page === 'projects');
   const now = useClock(state, visibleClock, page === 'reports' && weekly),
     today = dayStart(now);
+  const billingEnabled = useMemo(
+    () => hasBillableProject(state, today),
+    [state.projects, state.billing, today],
+  );
   const date = past ?? today;
   const week = weekStart(date, sundayStart);
   const since = state.since ?? -Infinity;
-  const needsHistory = week < since && ['reports', 'day', 'history'].includes(page);
-  const [history, setHistory] = useState<{
-    week: number;
-    revision: number;
-    entries: Entry[];
-    failed?: boolean;
-  }>();
+  const needsHistory =
+    week < since && (page === 'reports' ? period !== 'month' : page === 'day' || page === 'history');
+  type HistoryWeek = { week: number; revision: number; entries: Entry[]; failed?: boolean };
+  const [history, setHistory] = useState<HistoryWeek[]>([]);
   const revision = state.revision;
+  const selected = needsHistory ? history.find((h) => h.week === week) : undefined;
+  const currentHistory = selected?.revision === revision;
+  const loaded = currentHistory && !selected?.failed;
   useEffect(() => {
-    if (!needsHistory) return;
+    if (!needsHistory || loaded) return;
     let active = true;
+    // Keep a few neighboring weeks for back-and-forth navigation. Only
+    // successful reads from the same revision may satisfy a later request.
+    function remember(result: HistoryWeek) {
+      if (!active) return;
+      setHistory((previous) =>
+        [
+          result,
+          ...previous.filter((h) => !h.failed && h.week !== week && h.revision === result.revision),
+        ].slice(0, 3),
+      );
+    }
     void loadWeek(week, revision)
-      .then((loaded) => {
-        if (active) setHistory({ week, ...loaded });
-      })
-      .catch(() => {
-        if (active) setHistory({ week, revision, entries: [], failed: true });
-      });
+      .then((result) => remember({ week, ...result }))
+      .catch(() => remember({ week, revision, entries: [], failed: true }));
     return () => {
       active = false;
     };
-  }, [week, revision, needsHistory]);
-  const selected = needsHistory && history?.week === week ? history : undefined;
-  const currentHistory = selected?.revision === revision;
+  }, [week, revision, needsHistory, loaded]);
   const projectIds = useMemo(() => new Set(state.projects.map((p) => p.id)), [state.projects]);
   const displayed = useMemo(
     () =>
@@ -295,9 +343,11 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   );
   const [error, setError] = useState('');
   const [message, notify] = useState('');
+  const budgets = useBudgets(state, now, notify, page);
+  const loadReport = useReportLoader(state, today);
   const [undo, setUndo] = useState<{ entry: Entry; revision: number; count: number }>();
   const stopping = useRef<number | null>(null);
-  const submitting = useRef<number | null>(null);
+  const submitting = useRef<{ revision: number; kind: Action['kind'] } | null>(null);
   useEffect(() => {
     let current = initial;
     const update = (message: StateUpdate) => {
@@ -307,11 +357,29 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         void api.get().then(update);
       } else if (next !== current) {
         current = next;
-        setState(next);
+        // A full snapshot can replace the whole database, including the
+        // meaning of existing project and entry IDs.
+        if (!('changed' in message)) setHistory([]);
+        // Apply timer and project changes immediately so another click sees
+        // the committed revision while the acknowledgement is in flight.
+        const pending = submitting.current;
+        if (
+          'changed' in message &&
+          pending?.revision === next.revision - 1 &&
+          (pending.kind === 'start' ||
+            pending.kind === 'stop' ||
+            pending.kind === 'stopAll' ||
+            pending.kind === 'update')
+        ) {
+          flushSync(() => setState(next));
+        } else setState(next);
       }
     };
     const off = api.subscribe(update);
-    void api.get().then(update);
+    // Close the startup race without transferring the same history twice.
+    void api.get(initial.revision).then((next) => {
+      if (next) update(next);
+    });
     return off;
   }, [initial]);
   useEffect(() => {
@@ -325,9 +393,17 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           if (stopping.current === fresh.id) return current;
           return { ...current, entry: fresh, externallyStopped: true };
         }
-        if (fresh.end !== current.entry.end) return null;
+        if (
+          fresh.end !== current.entry.end ||
+          fresh.start !== current.entry.start ||
+          fresh.projectId !== current.entry.projectId ||
+          fresh.note !== current.entry.note ||
+          fresh.billableMinutes !== current.entry.billableMinutes
+        )
+          return null;
       }
-      if (current?.kind === 'stopAll' || current?.kind === 'delete') return null;
+      if (current?.kind === 'stopAll' || current?.kind === 'delete' || current?.kind === 'archive')
+        return null;
       return current;
     });
     setConflict((old) => (old?.revision === state.revision ? old : null));
@@ -354,7 +430,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         setPage('timers');
         setEditor({ kind: 'project' });
       } else if (Object.hasOwn(pages, view)) {
-        if (view === 'settings') visitPreferences((n) => n + 1);
+        if (view === 'settings' || view === 'highlights') visitPreferences((n) => n + 1);
         setPage(view as Page);
         setEditor(null);
       }
@@ -378,19 +454,22 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     if (!compact && !document.querySelector('dialog[open]'))
       document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
   }, [page]);
-  function go(p: Page) {
-    notify('');
-    if (p === 'history' || p === 'day') setPrompt(undefined);
-    if (p === 'timers' || !['history', 'reports', 'day', 'meetings'].includes(page)) setPast(null);
-    if (p === 'settings') visitPreferences((n) => n + 1);
-    setPage(p);
-    document.querySelector('.main')?.scrollTo(0, 0);
-  }
-  function open(value: Editor) {
+  const go = useCallback(
+    (p: Page) => {
+      notify('');
+      if (p === 'history' || p === 'day') setPrompt(undefined);
+      if (p === 'timers' || !['history', 'reports', 'day', 'meetings'].includes(page)) setPast(null);
+      if (p === 'settings') visitPreferences((n) => n + 1);
+      setPage(p);
+      if (p === page) document.querySelector('.main')?.scrollTo(0, 0);
+    },
+    [page],
+  );
+  const open = useCallback((value: Editor) => {
     setError('');
     notify('');
     setEditor(value);
-  }
+  }, []);
   function close() {
     setEditor(null);
     setError('');
@@ -398,8 +477,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   async function send(a: Action, revision = state.revision) {
     // The committed state can arrive before the previous IPC call returns.
     // Suppress duplicate clicks only while showing the same revision.
-    if (submitting.current === revision) return false;
-    submitting.current = revision;
+    if (submitting.current?.revision === revision) return false;
+    submitting.current = { revision, kind: a.kind };
     const stopId = a.kind === 'save' && a.end === 'now' ? a.id : undefined;
     if (stopId) stopping.current = stopId;
     setError('');
@@ -410,7 +489,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         else notify(r.error);
         return false;
       }
-      if (a.kind !== 'answer') close();
+      // The committed revision may already have let the user open a new editor.
+      if (editor && a.kind !== 'answer') setEditor((current) => (current === editor ? null : current));
       if (a.kind === 'create') {
         if (page !== 'meetings') go('timers');
         notify(a.start ? 'Project created and timer started' : 'Project created');
@@ -446,7 +526,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           import: 'CSV import approved',
           export: 'CSV export approved',
         };
-        if (a.decision === 'deny') notify('Request denied');
+        if (a.decision === 'disconnect') notify('Request denied and assistant disconnected');
+        else if (a.decision === 'deny') notify('Request denied');
         else notify(messages[state.pending.op]);
       }
       return true;
@@ -454,7 +535,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       notify('Could not save. Please reopen Clockstitch.');
       return false;
     } finally {
-      if (submitting.current === revision) submitting.current = null;
+      if (submitting.current?.revision === revision) submitting.current = null;
       if (stopId && stopping.current === stopId) stopping.current = null;
     }
   }
@@ -469,13 +550,16 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       return false;
     } else return send(a);
   }
-  function toggle(p: Project) {
+  const toggle = useRowAction((p: Project) => {
     act({ kind: live(state, p) ? 'stop' : 'start', id: p.id });
-  }
+  });
   const ui: UI = {
     calendar,
     waiting,
     prompt,
+    billingEnabled,
+    loadReport,
+    budgets,
     theme,
     setTheme: async (next) => {
       try {
@@ -487,28 +571,35 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     },
     update,
     updateBannerVisible,
-    weekly,
-    setWeekly,
+    period,
+    setPeriod,
+    backupConfigured,
+    highlights,
     state: displayed,
     undo:
       undo?.revision === revision
         ? {
             count: undo.count,
             restore: () => {
-              const { projectId, start, end, note, billing, meeting } = undo.entry;
-              void send({ kind: 'save', projectId, start, end, note, billing, meeting }, undo.revision);
+              const { projectId, start, end, note, billableMinutes, meeting } = undo.entry;
+              void send(
+                {
+                  kind: 'save',
+                  projectId,
+                  start,
+                  end,
+                  note,
+                  ...(billableMinutes !== undefined && { billableMinutes }),
+                  ...(meeting !== undefined && { meeting }),
+                },
+                undo.revision,
+              );
             },
             dismiss: () => setUndo(undefined),
           }
         : undefined,
     historyStatus:
-      !needsHistory || (currentHistory && !selected?.failed)
-        ? undefined
-        : selected?.failed
-          ? 'error'
-          : !selected
-            ? 'loading'
-            : 'refreshing',
+      !needsHistory || loaded ? undefined : selected?.failed ? 'error' : !selected ? 'loading' : 'refreshing',
     now,
     setup,
     login,
@@ -565,13 +656,25 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const Screen = screens[page];
   return (
     <div data-revision={state.revision} className={'td ' + (compact ? 'tray' : 'list')}>
+      {icons.definitions}
       {compact ? (
         <Timers ui={ui} />
       ) : (
         <div className="page">
-          <Navigation ui={ui} />
+          <Navigation
+            page={page}
+            go={go}
+            count={running(state).length}
+            waiting={calendar?.pending.length ?? 0}
+            highlights={highlights.unread}
+            backupWarning={backupWarning}
+          />
           {update && updateBannerVisible && <UpdateBanner update={update} busy={updating} />}
-          <main className="main" inert={updating} key={page === 'settings' ? page + preferencesVisit : page}>
+          <main
+            className="main"
+            inert={updating}
+            key={page === 'settings' || page === 'highlights' ? page + preferencesVisit : page}
+          >
             {prompt && page !== 'meetings' && !!calendar?.pending.length && (
               <MeetingPrompt ui={ui} prompt={prompt} dismiss={() => setPrompt(undefined)} />
             )}

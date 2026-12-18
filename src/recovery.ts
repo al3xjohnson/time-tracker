@@ -1,7 +1,7 @@
 import { databasePath } from './profile';
 import { closeSync, fsyncSync, lstatSync, mkdtempSync, openSync, renameSync } from 'node:fs';
 import { join, basename } from 'node:path';
-import { readBackup, type Snapshot } from './backups';
+import { restoreBackup, type Snapshot } from './backups';
 import { Tracker } from './store';
 
 // Only attempt startup recovery for SQLITE_CORRUPT or SQLITE_NOTADB. A busy
@@ -17,24 +17,22 @@ export function recoverDatabase(
   confirm: (source: Snapshot) => 'stop' | 'resume' | 'cancel',
   move = renameSync,
 ) {
-  const source = readBackup(file);
-  const decision = confirm(source);
-  if (decision === 'cancel') return false;
   const database = databasePath(dir);
-  const files = ['', '-journal', '-wal', '-shm'].filter((suffix) => {
-    const stat = lstatSync(database + suffix, { throwIfNoEntry: false });
-    if (stat && !stat.isFile()) throw Error('Cannot safely set aside the damaged database.');
-    return !!stat;
-  });
-  if (!files.includes('')) throw Error('The original database is missing. Reopen Clockstitch.');
-
-  // Build a complete, self-contained replacement on the same filesystem
-  // before moving anything. Never execute schema from the selected file.
-  const saved = mkdtempSync(join(dir, 'Recovery-'));
-  const staged = join(saved, 'recovered.sqlite');
+  let saved: string, staged: string, files: string[];
   const clean = new Tracker(':memory:');
   try {
-    clean.replace(source.data, source.created, decision === 'resume');
+    if (!restoreBackup(dir, file, clean, confirm)) return false;
+    files = ['', '-journal', '-wal', '-shm'].filter((suffix) => {
+      const stat = lstatSync(database + suffix, { throwIfNoEntry: false });
+      if (stat && !stat.isFile()) throw Error('Cannot safely set aside the damaged database.');
+      return !!stat;
+    });
+    if (!files.includes('')) throw Error('The original database is missing. Reopen Clockstitch.');
+
+    // Build a complete, self-contained replacement on the same filesystem
+    // before moving anything. Never execute schema from the selected file.
+    saved = mkdtempSync(join(dir, 'Recovery-'));
+    staged = join(saved, 'recovered.sqlite');
     clean.writeSnapshot(staged);
   } finally {
     clean.close();

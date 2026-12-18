@@ -120,7 +120,7 @@ try {
     await go('Choose file');
     await page.getByText('4 timed meetings processed.', { exact: false }).waitFor();
   }
-  await page.getByText('Bill for this meeting?').waitFor();
+  await page.getByText('Log this meeting?').waitFor();
   assert.equal((await getState(page)).entries.length, 0);
   await go('Review');
   await page.locator('.meeting-form h2').filter({ hasText: 'Client planning' }).waitFor();
@@ -210,6 +210,24 @@ try {
     status.settings,
   );
   await page.locator('.meeting-form h2').filter({ hasText: 'Client planning' }).waitFor();
+  // Billing choices appear only once the project is billable.
+  await page.getByRole('button', { name: 'Log time', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Log as non-billable' }).count(), 0);
+  await page.evaluate(async () => {
+    const api = window.clockstitch;
+    const { revision, projects } = await api.get();
+    const { id, name, color, icon } = projects[0];
+    const terms = { billable: true, rate: 80, currency: 'USD', rounding: null, budget: null };
+    const reply = await api.dispatch(revision, {
+      kind: 'update',
+      id,
+      name,
+      color,
+      icon,
+      billing: { effective: '1970-01-01', terms },
+    });
+    if (reply.error) throw Error(reply.error);
+  });
   await page.getByRole('button', { name: 'Bill time', exact: true }).focus();
   await page.keyboard.press('Enter');
   await page.getByText(/logged as billable/).waitFor();
@@ -221,10 +239,10 @@ try {
   await page.getByText('Meeting skipped.').waitFor();
   const entries = (await getState(page)).entries;
   assert.equal(entries.length, 2);
-  assert.equal(entries[0].billing, 'billable');
+  assert.equal(entries[0].billableMinutes, undefined);
   assert.equal(entries[0].note, 'Planning and next steps');
   assert.equal(entries[0].end - entries[0].start, 25 * 60000);
-  assert.equal(entries[1].billing, 'non-billable');
+  assert.equal(entries[1].billableMinutes, 0);
   await saveWindowCoverage(app, 'main');
   await app.close();
   app = undefined;
@@ -519,7 +537,6 @@ async function checkRestoredMeetings(page) {
       start,
       end,
       note: 'Attended',
-      billing: 'billable',
     });
     const saved = await api.backup({ kind: 'create' });
     const file = saved.status.items.find((item) => item.kind === 'manual').file;

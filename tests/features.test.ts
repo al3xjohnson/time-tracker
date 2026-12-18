@@ -1,5 +1,6 @@
 import test from 'node:test';
 import { parse } from 'csv-parse/sync';
+import { stringify } from 'csv-stringify/sync';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -115,6 +116,295 @@ test('CSV round trips projects, Unicode, multiline notes, quoting and active sna
   assert.throws(() => input.prepare(dir), /64 MB/);
   assert.ok(exportCSV(data, Date.now()).includes('Résumé'));
 });
+test('batched CSV output matches the original writer byte for byte across batch boundaries', (t) => {
+  const db = new Tracker(':memory:', () => 5000);
+  t.after(() => db.close());
+  db.commit({ ...create, name: '=X, "É"' });
+  db.commit({ ...create, name: 'Empty' });
+  db.commit({ kind: 'archive', id: 2, archived: true });
+  const entries = Array.from({ length: 1025 }, (_, i) => ({
+    projectId: 1,
+    id: i + 1,
+    start: 2 * i,
+    end: i === 1024 ? null : 2 * i + 1,
+    note: i % 2 ? ' +1\r\n"🕒",' : '',
+  })).reverse();
+  const expected = stringify(
+    [
+      ['Project', 'Start', 'End', 'Note', 'Color', 'Icon', 'Pinned', 'Archived', 'Running'],
+      ...entries.map((e) => [
+        '\'=X, "É"',
+        new Date(e.start).toISOString(),
+        new Date(e.end ?? 5000).toISOString(),
+        e.note ? "'" + e.note : '',
+        2,
+        3,
+        1,
+        0,
+        +(e.end === null),
+      ]),
+      ['Empty', '', '', '', 2, 3, 1, 1, 0],
+    ],
+    { bom: true, record_delimiter: 'windows', quoted_string: true },
+  );
+  const data = { ...db.snapshot(), entries };
+  assert.equal(exportCSV(data, 5000), expected);
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-csv-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'sample.csv');
+  db.replace(data, 5000, true);
+  t.mock.method(db, 'snapshot', () => assert.fail('CSV export must stream the sessions'));
+  t.mock.method(Date, 'now', () => 5000);
+  const files = new TransferFiles(db, new Backups(dir, db));
+  assert.deepEqual(files.write(file), { projects: 2, sessions: entries.length, skipped: 0 });
+  assert.equal(readFileSync(file, 'utf8'), expected);
+});
+
+test('a streaming export sees one committed revision and releases a failed read', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-csv-'));
+  const path = join(dir, 'profile.sqlite');
+  const reader = new Tracker(path);
+  const writer = new Tracker(path);
+  t.after(() => {
+    reader.close();
+    writer.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  writer.commit(create);
+  const entry = { kind: 'save', projectId: 1, start: 100, end: 500, note: 'Before' } as const;
+  writer.commit(entry);
+  reader.readExport(({ projects, entries }) => {
+    assert.equal(projects.length, 1);
+    writer.commit({ ...entry, id: 1, note: 'After' });
+    assert.equal([...entries][0].note, 'Before');
+  });
+  assert.throws(
+    () =>
+      reader.readExport(({ entries }) => {
+        for (const row of entries) throw Error('Failed write: ' + row.note);
+      }),
+    /Failed write: After/,
+  );
+  reader.readExport(({ entries }) => assert.equal([...entries][0].note, 'After'));
+  reader.commit({ ...create, name: 'Writable' });
+});
+
+test('a failed CSV flush closes the temporary file and preserves the destination', async (t) => {
+  const { default: sync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-csv-'));
+  const db = new Tracker(':memory:');
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  db.commit(create);
+  const path = join(dir, 'sample.csv');
+  writeFileSync(path, 'Project\nOriginal');
+  const files = new TransferFiles(db, new Backups(dir, db));
+  let fd: number | undefined;
+  const flush = t.mock.method(sync, 'fsyncSync', (handle: number) => {
+    fd = handle;
+    throw Error('Could not flush');
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => files.write(path), /Could not flush/);
+    assert.ok(fd !== undefined);
+    assert.throws(() => sync.fstatSync(fd!), { code: 'EBADF' });
+    assert.equal(readFileSync(path, 'utf8'), 'Project\nOriginal');
+    assert.deepEqual(readdirSync(dir), ['sample.csv']);
+  } finally {
+    flush.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('CSV preview stops at the first invalid record and never offers a partial import', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-preview-'));
+  const db = new Tracker(':memory:');
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const files = new TransferFiles(db, new Backups(dir, db));
+  const path = join(dir, 'preview.csv');
+  const preview = (csv: string) => {
+    writeFileSync(path, csv);
+    return files.prepare(path);
+  };
+  const header = '\uFEFF"Note","End"," Project ","Start"\r\n';
+  const row = '"Café\r\n""🕒""",2020-01-01T02:00:00Z,One,2020-01-01T01:00:00Z\r\n';
+  const valid = header + row + '\r\n' + row;
+  const invalid = valid + 'Note,bad,Two,bad\r\n';
+  assert.deepEqual(preview(valid), { projects: 1, sessions: 1, skipped: 1 });
+  assert.throws(() => preview(invalid + ',bad,Three,bad'), /Invalid CSV record 3\./);
+  assert.throws(() => files.commit(), /Choose the CSV again/);
+  assert.throws(() => preview(invalid + '"unclosed'), /Invalid CSV record 3\./);
+  assert.throws(() => preview(invalid + 'too,few'), /Invalid CSV record 3\./);
+  assert.throws(() => preview('Bad header\n"unclosed'), /Project column/);
+  assert.throws(() => preview(valid + '"unclosed'), /Malformed CSV/);
+  assert.throws(() => preview(valid + 'too,few'), /Malformed CSV/);
+  assert.throws(() => files.commit(), /Choose the CSV again/);
+  assert.equal(db.snapshot().projects.length, 0);
+  assert.deepEqual(preview('\uFEFF' + valid), { projects: 1, sessions: 1, skipped: 1 });
+  files.commit();
+  assert.equal(db.snapshot().entries[0].note, 'Café\r\n"🕒"');
+});
+
+test('CSV previews only load the imported dates, including touching and running entries', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-csv-'));
+  const db = new Tracker(':memory:', () => 5000);
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const path = join(dir, 'sample.csv');
+  const files = new TransferFiles(db, new Backups(dir, db));
+  db.commit(create);
+  db.commit({ kind: 'save', projectId: 1, start: 100, end: 1000, note: 'Long' });
+  db.commit({ kind: 'start', id: 1 });
+  db.commit({ kind: 'stop', id: 1 });
+  db.commit({ ...create, name: 'Beta', start: true });
+  const data = db.snapshot();
+  const range = t.mock.method(db, 'importEntries');
+  t.mock.method(db, 'snapshot', () => assert.fail('Preview must not load the complete history'));
+  writeFileSync(path, 'Project\nOther');
+  assert.equal(files.prepare(path).projects, 1);
+  assert.equal(range.mock.callCount(), 0);
+  writeFileSync(path, exportCSV({ ...data, entries: data.entries.slice(0, 2) }, 5000));
+  assert.deepEqual(files.prepare(path), { projects: 0, sessions: 0, skipped: 2 });
+  assert.deepEqual(
+    range.mock.calls.map((c) => c.arguments),
+    [
+      [1, 5000, 5000],
+      [2, 5000, 5000],
+    ],
+  );
+  const later = 365 * 86400000;
+  const csv = [
+    'Project,Start,End,Note',
+    ['Alpha', new Date(later).toISOString(), new Date(later + 1000).toISOString(), 'Later'].join(','),
+    ['alpha', new Date(100).toISOString(), new Date(1000).toISOString(), 'Long'].join(','),
+    ['New', new Date(100).toISOString(), new Date(1000).toISOString(), 'New project'].join(','),
+  ].join('\n');
+  writeFileSync(path, csv);
+  assert.deepEqual(files.prepare(path), { projects: 1, sessions: 2, skipped: 1 });
+  assert.deepEqual(
+    range.mock.calls.slice(2).map((c) => c.arguments),
+    [
+      [1, 100, 1000],
+      [1, later, later + 1000],
+    ],
+  );
+  // Adjacent records share a read without losing the exact duplicate.
+  writeFileSync(
+    path,
+    [
+      'Project,Start,End,Note',
+      ['Alpha', new Date(1000).toISOString(), new Date(4500).toISOString(), 'Adjacent'].join(','),
+      ['Alpha', new Date(100).toISOString(), new Date(1000).toISOString(), 'Long'].join(','),
+    ].join('\n'),
+  );
+  assert.deepEqual(files.prepare(path), { projects: 0, sessions: 1, skipped: 1 });
+  assert.deepEqual(
+    range.mock.calls.slice(4).map((c) => c.arguments),
+    [[1, 100, 4500]],
+  );
+  // The same live timer can be found in two distant windows.
+  writeFileSync(
+    path,
+    [
+      'Project,Start,End',
+      ['Beta', new Date(5000).toISOString(), new Date(5100).toISOString()].join(','),
+      ['Beta', new Date(later).toISOString(), new Date(later + 1000).toISOString()].join(','),
+    ].join('\n'),
+  );
+  assert.throws(() => files.prepare(path), /Overlapping/);
+  const interval = (projectId: number, start: number, end: number) => {
+    writeFileSync(
+      path,
+      exportCSV({ ...data, entries: [{ id: 4, projectId, start, end, note: 'Added' }] }, 6000),
+    );
+    return files.prepare(path);
+  };
+  assert.throws(() => interval(1, 200, 300), /Overlapping/);
+  assert.throws(() => interval(2, 5100, 5300), /Overlapping/);
+  assert.equal(interval(1, 1000, 5000).sessions, 1);
+});
+
+test('sparse CSV previews skip intervening sessions and stop at a definite overlap', (t) => {
+  const now = 86400000;
+  const store = new Tracker(':memory:', () => now);
+  t.after(() => store.close());
+  store.commit(create);
+  const entries = Array.from({ length: 1200 }, (_, i) => {
+    const start = (i + 1) * 60000;
+    return { id: i + 1, projectId: 1, start, end: start + 30000, note: 'Session ' + i };
+  });
+  const data = { ...store.snapshot(), entries };
+  store.replace(data, now, true);
+  let visited = 0;
+  const indexed = {
+    projects: data.projects,
+    *entries(project: number, first: number, last: number) {
+      for (const e of store.importEntries(project, first, last)) {
+        visited++;
+        yield e;
+      }
+    },
+  };
+  const first = entries[0],
+    last = entries.at(-1)!;
+  const csv = (rows: typeof entries) => exportCSV({ ...data, entries: rows }, now);
+  const sparse = csv([last, first, first]);
+  assert.deepEqual(planImport(sparse, indexed, now), { projects: [], entries: [], skipped: 3 });
+  assert.ok(visited <= 4, 'A gap should cause an indexed seek');
+  visited = 0;
+  const overlap = csv([{ ...first, start: 0, end: now }]);
+  assert.throws(() => planImport(overlap, indexed, now), /Overlapping time entries in Alpha/);
+  assert.equal(visited, 1);
+  // A duplicate still blocks a different note, and a stopped iterator can be reused.
+  const conflict = csv([first, { ...first, note: 'Different' }]);
+  assert.throws(() => planImport(conflict, indexed, now), /Overlapping/);
+  const fresh = csv([{ ...first, start: first.end, end: entries[1].start }, last]);
+  assert.deepEqual(planImport(fresh, indexed, now), planImport(fresh, data, now));
+});
+
+test('CSV duplicates at an instant match every note regardless of index order', (t) => {
+  const db = new Tracker(':memory:', () => 5000);
+  t.after(() => db.close());
+  db.commit(create);
+  for (const note of ['First', 'Second']) {
+    db.commit({ kind: 'start', id: 1 });
+    db.commit({ kind: 'stop', id: 1 });
+    db.commit({ kind: 'save', ...db.snapshot().entries[0], note });
+  }
+  const data = db.snapshot();
+  const [second, first] = data.entries;
+  const indexed = {
+    projects: data.projects,
+    entries: (id: number, start: number, end: number) => db.importEntries(id, start, end),
+  };
+  const third = { ...first, note: 'Third' };
+  const later = { ...third, start: 6000, end: 6000 };
+  for (const source of [indexed, data]) {
+    for (const entries of [[first], [second], [second, first], [first, second]]) {
+      const csv = exportCSV({ ...data, entries }, 6000);
+      assert.deepEqual(planImport(csv, source, 6000), { projects: [], entries: [], skipped: entries.length });
+    }
+    const csv = exportCSV({ ...data, entries: [third, first, third, later] }, 6000);
+    const plan = planImport(csv, source, 6000);
+    assert.equal(plan.skipped, 2);
+    assert.deepEqual(
+      plan.entries.map((e) => [e.start, e.note]),
+      [
+        [5000, 'Third'],
+        [6000, 'Third'],
+      ],
+    );
+  }
+});
+
 test('instant stops and just-started timers round-trip without fabricating time', (t) => {
   const source = new Tracker(':memory:', () => 5000);
   const dest = new Tracker(':memory:');
@@ -444,6 +734,7 @@ test('update transport rejects HTTP errors, empty and oversized manifests and st
 
 test('a signed offer can advance, renew or expire without being downgraded by a stale check', async (t) => {
   const cache = mkdtempSync(join(tmpdir(), 'clockstitch-renewal-'));
+  const floorFile = join(cache, 'update-floor.json');
   t.after(() => rmSync(cache, { recursive: true, force: true }));
   const bytes = Buffer.from('signed update');
   const digest = createHash('sha256').update(bytes).digest('hex');
@@ -452,7 +743,8 @@ test('a signed offer can advance, renew or expire without being downgraded by a 
   let manifest = '';
   const updates = new Updates({
     current: '1.0.0',
-    cache,
+    cache: join(cache, 'Updates'),
+    floorFile,
     clock: () => now,
     windows: false,
     publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
@@ -475,9 +767,35 @@ test('a signed offer can advance, renew or expire without being downgraded by a 
   now += 500;
   assert.equal((await check('1.0.1')).latest, '1.1.0');
   now += 500;
-  // The newer offer has expired. A fresh, still newer-than-installed version can replace it.
-  assert.equal((await check('1.0.1')).latest, '1.0.1');
-  now += 1000;
+  // Once 1.1.0 has been verified, an older 1.0.1 offer cannot roll it back even after expiry.
+  const rolledBack = await updates.run('check');
+  assert.equal(rolledBack.stage, 'error');
+  assert.equal(rolledBack.manualDownload, true);
+  // A fresh manifest at or above the persisted verified version still succeeds.
+  assert.equal((await check('1.1.0')).latest, '1.1.0');
+  // Restarting the app preserves the verified version floor and blocks replaying 1.0.1.
+  const restarted = new Updates({
+    current: '1.0.0',
+    cache: join(cache, 'Updates'),
+    floorFile,
+    clock: () => now,
+    windows: false,
+    publicKeys: [String(publicKey.export({ type: 'spki', format: 'pem' }))],
+    change: () => {},
+    install: async () => assert.fail('Unexpected installation'),
+    download: async (url, _limit, consume) => consume(url.endsWith('.json') ? Buffer.from(manifest) : bytes),
+  });
+  const stalePayload = JSON.stringify({ version: '1.0.1', mac: digest, windows: 'b'.repeat(64) });
+  const staleSig = sign(null, Buffer.from(stalePayload), privateKey).toString('base64');
+  manifest = JSON.stringify({
+    payload: stalePayload,
+    signature: staleSig,
+    ...validity(stalePayload, privateKey, now, now + 1000),
+  });
+  const blocked = await restarted.run('check');
+  assert.equal(blocked.stage, 'error');
+  assert.equal(blocked.manualDownload, true);
+  now += 1500;
   manifest = 'offline';
   const failed = await updates.run('check');
   assert.equal(failed.stage, 'error');
@@ -624,6 +942,7 @@ test('CSV size, encoding, duplicate headers, formula prefixes and failed replace
   assert.throws(() => plan(''), /Project column/);
   assert.throws(() => plan('Project,Project\nx,y'), /Project column/);
   assert.throws(() => plan('Project\n' + 'a'.repeat(8200)), /Malformed/);
+  assert.throws(() => plan('Project\n' + 'A\n'.repeat(250_001)), /too many records/);
   assert.throws(
     () => plan('Project,Start,End,Note\nZ,2024-01-02T00:00:00Z,2024-01-02T01:00:00Z,' + 'x'.repeat(501)),
     /Invalid CSV/,
@@ -631,11 +950,28 @@ test('CSV size, encoding, duplicate headers, formula prefixes and failed replace
   const list = plan('Project\nA\nB\nC\nD\nE\nF\nG\nH\nI\nabc\nABC\nÉ\né');
   assert.deepEqual(
     list.projects.map((p) => p.color),
-    [0, 1, 2, 3, 4, 5, 6, 0, 1, 2, 3, 4],
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
   );
   assert.deepEqual(
     list.projects.map((p) => p.icon),
-    [0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3],
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+  );
+  const mixed = plan('Project,Color,Icon,Archived\nA,0,23,1\nB,1,2,0\nC,1,3,0\nD,,,0\nE,,,0');
+  assert.deepEqual(
+    mixed.projects.map((p) => p.color),
+    [0, 1, 1, 0, 2],
+  );
+  for (const row of ['12,0', '0,24'])
+    assert.throws(() => plan('Project,Color,Icon\nA,' + row), /Invalid CSV/);
+  const many = plan('Project\n' + Array.from({ length: 25 }, (_, i) => 'Client ' + i).join('\n'));
+  assert.deepEqual(
+    many.projects.map((p) => [p.color, p.icon]),
+    Array.from({ length: 25 }, (_, i) => [i % 12, i % 24]),
+  );
+  assert.deepEqual(
+    plan(exportCSV({ ...data, projects: many.projects.map((p, id) => ({ ...p, id: id + 1 })) }, Date.now()))
+      .projects,
+    many.projects,
   );
   for (const prefix of ['=', '+', '-', '@', '\t', '\r', "'", '  =']) {
     const note = prefix + 'text, quoted "example"';

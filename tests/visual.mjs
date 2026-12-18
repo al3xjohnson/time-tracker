@@ -37,7 +37,9 @@ try {
     // Hosted displays can constrain native windows to a smaller work area.
     // Set the renderer viewport independently of the physical screen.
     await page.setViewportSize({ width, height });
-    await page.goto(pathToFileURL(resolve('build/index.html')).href + '?width=' + width + '#' + hash);
+    await page.goto(
+      pathToFileURL(resolve('build/index.html')).href + '?width=' + width + '&view=' + hash + '#' + hash,
+    );
     await page.locator('.td').waitFor();
     await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
   }
@@ -177,6 +179,65 @@ try {
   await capture('restore');
   await open('main', 690, 600, 'dark');
   await capture('narrow-dark');
+  for (const theme of ['light', 'dark']) {
+    for (const width of [1024, 404]) {
+      await open('main', width, width === 404 ? 640 : 850, theme);
+      await click(page, 'New project');
+      await page.getByLabel('Project name').fill('Northwind Labs');
+      await page.getByText('Color and icon', { exact: true }).click();
+      const picker = page.locator('.iconpicker');
+      assert.equal(await picker.locator('button').count(), 24);
+      assert.equal(await page.locator('.swatch').count(), 12);
+      // Numeric IDs in older profiles must still render the original glyphs and colors.
+      const legacy = [
+        'layers',
+        'trophy',
+        'blocks',
+        'server',
+        'inbox',
+        'folder',
+        'code-xml',
+        'briefcase-business',
+      ];
+      for (const [index, glyph] of legacy.entries()) {
+        assert.equal(
+          await picker
+            .locator('button')
+            .nth(index)
+            .locator('.lucide-' + glyph)
+            .count(),
+          1,
+        );
+      }
+      assert.deepEqual(
+        await page
+          .locator('.swatch input')
+          .evaluateAll(
+            (inputs, theme) => inputs.slice(0, 7).map((input) => input.style.getPropertyValue('--' + theme)),
+            theme,
+          ),
+        theme === 'light'
+          ? ['#5852d9', '#d65e1c', '#008575', '#2673c2', '#b43e79', '#56841b', '#606c82']
+          : ['#afa9ff', '#ff9e68', '#5cdbc3', '#82beff', '#f5a5cd', '#afdd72', '#b2bfd3'],
+      );
+      await page.getByRole('radio', { name: 'Orchid' }).check();
+      await picker.getByRole('button', { name: 'Biomedical research' }).press('Space');
+      await page.locator('.project-preview .lucide-microscope').waitFor();
+      assert.equal(
+        await page.locator('.project-preview .tile').evaluate((el) => getComputedStyle(el).color),
+        theme === 'light' ? 'rgb(145, 56, 179)' : 'rgb(220, 145, 255)',
+      );
+      assert.ok(await page.locator('.project-details').evaluate((el) => el.scrollWidth <= el.clientWidth));
+      await page.mouse.move(1, 1);
+      await page
+        .getByRole('dialog')
+        .screenshot({ path: join(actual, 'picker-' + theme + '-' + width + '.png'), animations: 'disabled' });
+    }
+    await open('tray', 404, 460, theme);
+    await page.locator('.fastrow .tile svg').first().waitFor();
+    assert.equal(await page.locator('.fastrow .tile svg').count(), 4);
+    await page.screenshot({ path: join(actual, 'tray-' + theme + '.png'), animations: 'disabled' });
+  }
   await open('tray', 404, 460);
   await capture('mini');
   assert.deepEqual(failures, []);

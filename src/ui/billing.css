@@ -1,0 +1,1237 @@
+#root .td {
+  .panel:has(.time-editor) {
+    width: min(474px, 100%);
+    .heading .iconbutton {
+      margin-right: 0;
+    }
+    .time-preview,
+    .time-summary {
+      font-variant-numeric: tabular-nums;
+    }
+    .time-preview {
+      align-items: flex-start;
+    }
+    .time-preview small {
+      line-height: 1.55;
+      font-size: 13px;
+    }
+    .entry-options {
+      margin-top: -9px;
+    }
+    .billable-duration {
+      color: var(--ink);
+      font-size: 17px;
+      font-variant-numeric: tabular-nums;
+    }
+    .entry-billing {
+      background: var(--panel);
+      gap: 6px;
+      border-radius: var(--curve);
+      padding: 12px 14px;
+      font-size: 13px;
+      .tlink {
+        min-height: 24px;
+      }
+    }
+    .toolbar,
+    .time-editor > .right {
+      position: sticky;
+      bottom: -22px;
+      z-index: 1;
+      width: 100%;
+      border-top: 1px solid var(--line);
+      background: var(--paper);
+      padding-block: 14px;
+      margin-block: 0 -14px;
+    }
+    .time-editor > .right {
+      justify-content: flex-end;
+    }
+    scroll-padding-block-end: 84px;
+  }
+  .panel:has(.time-editor) .entry-billing:not(.manual) {
+    background: none;
+    padding: 10px 0;
+    border-block: 1px solid var(--line);
+    border-radius: 0;
+    .tlink {
+      color: var(--dim);
+      font-weight: 650;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .tlink:hover {
+      color: var(--brand);
+    }
+    .billable-duration {
+      font: inherit;
+      font-weight: 730;
+    }
+  }
+  .ledger-total {
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    margin: 6px 0 3px;
+    border-radius: var(--curve);
+    background: var(--panel);
+    padding: 11px 14px;
+    color: var(--dim);
+    flex-wrap: wrap;
+    .row {
+      gap: 6px 18px;
+      flex-wrap: wrap;
+    }
+    b {
+      color: var(--ink);
+      font-weight: 780;
+    }
+  }
+  .day .footday .row:has(.timeline-billing) {
+    flex-wrap: wrap;
+    gap: 12px 24px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .ledger-row.groupname,
+  .entry.ledger-row:has(.name) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(175px, 19%) minmax(84px, 12%) minmax(103px, 16%) 32px;
+    column-gap: 14px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+    > :not(:first-child) {
+      text-align: right;
+    }
+    .name {
+      width: 100%;
+      gap: 11px;
+    }
+    .name .stack {
+      gap: 2px;
+    }
+    .entry-charge {
+      font-weight: 730;
+      display: grid;
+      gap: 2px;
+      small {
+        font-weight: 640;
+      }
+    }
+    .held {
+      color: var(--brand);
+    }
+    .daily-toggle {
+      justify-self: end;
+      justify-items: end;
+      min-height: 30px;
+      padding-block: 2px;
+      .by-day {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        color: var(--dim);
+        font-size: 12px;
+        font-weight: 640;
+        white-space: normal;
+        text-wrap: balance;
+        svg {
+          color: var(--brand);
+          width: 14px;
+          height: 14px;
+        }
+      }
+      &:is(:hover, :focus-visible, [aria-expanded='true']) .by-day {
+        color: var(--brand);
+      }
+      &[aria-expanded='true'] svg {
+        transform: rotate(180deg);
+      }
+      &:hover {
+        background: transparent;
+        .by-day {
+          text-decoration: underline;
+        }
+      }
+    }
+    > .daily-details {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      background: var(--panel);
+      border-radius: var(--curve);
+      padding: 11px 14px;
+      gap: 6px 16px;
+      text-align: left;
+      line-height: 1.5;
+      small {
+        display: block;
+      }
+    }
+  }
+  .entry.ledger-row:has(.name) {
+    min-height: 61px;
+    scroll-margin-block: 16px;
+  }
+  @container stage (width < 820px) {
+    .ledger-row.groupname,
+    .entry.ledger-row:has(.name) {
+      grid-template-columns: minmax(0, 1fr) 84px 104px 32px;
+      gap: 3px 10px;
+      &.groupname > :nth-child(2) {
+        display: none;
+      }
+      .range {
+        grid-row: 2;
+        grid-column: 1;
+        text-align: left;
+        padding-left: 45px;
+      }
+      .range ~ :is(.mono, .entry-charge, .iconbutton) {
+        grid-row: 1 / 3;
+        grid-column: auto;
+      }
+    }
+  }
+  @container stage (width < 590px) {
+    .ledger-row.groupname,
+    .entry.ledger-row:has(.name) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+      .name {
+        grid-column: 1/-1;
+        grid-row: 1;
+        padding-right: 42px;
+      }
+      .range {
+        grid-column: 1/-1;
+        padding-left: 45px;
+        white-space: normal;
+      }
+      .range ~ :is(.mono, .entry-charge) {
+        grid-row: 3;
+        padding-left: 0;
+        justify-self: stretch;
+        justify-items: start;
+        grid-column: auto;
+        text-align: left;
+        align-self: start;
+      }
+      .range ~ .daily-toggle {
+        justify-content: start;
+        justify-self: stretch;
+        min-width: 0;
+        .by-day {
+          text-align: left;
+          text-wrap: balance;
+        }
+      }
+      .range ~ .iconbutton {
+        grid-row: 1;
+        grid-column: -2/-1;
+        justify-self: end;
+      }
+      &.groupname > span:first-child {
+        display: none;
+      }
+      &.groupname > :nth-child(n + 3) {
+        text-align: left;
+      }
+    }
+  }
+  .timerow.timed,
+  .toc.timed {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(190px, 24cqw, 255px) 166px 91px;
+    column-gap: clamp(12px, 2.4cqw, 30px);
+    .total-label {
+      margin: 0;
+      justify-self: end;
+    }
+    > .row:has(.clock) {
+      grid-column: 3;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+  }
+  .timerow.timed:has(.wave) .clock {
+    color: var(--good);
+  }
+  .timerow.timed:has(+ .budget-warning) {
+    border-bottom-color: transparent;
+  }
+  .timerow.timed .name {
+    width: 100%;
+  }
+  .project-columns.groupname,
+  .project.entry.project-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(180px, 1.05fr) 179px;
+    column-gap: clamp(12px, 2.3cqw, 30px);
+    min-height: 0;
+    .name {
+      width: 100%;
+    }
+    .project-actions {
+      justify-content: flex-end;
+    }
+  }
+  @container stage (width >= 865px) {
+    .project-columns.tracking-only.groupname,
+    .project.entry.project-columns.tracking-only {
+      grid-template-columns: minmax(0, 1.5fr) minmax(180px, 1fr) 179px;
+    }
+  }
+  .project.entry.project-columns {
+    min-height: 82px;
+    .project-identity {
+      min-width: 0;
+      display: grid;
+      align-content: center;
+      .name {
+        align-items: flex-start;
+      }
+      .tile {
+        transform: translateY(2px);
+      }
+      > small {
+        margin: -14px 0 0 44px;
+        font-variant-numeric: tabular-nums;
+      }
+    }
+  }
+  .entry.project-columns .project-actions .start {
+    color: var(--brand);
+    background: var(--tint);
+    box-shadow: none;
+    &:hover {
+      background: var(--brand);
+      color: var(--on-brand);
+    }
+  }
+  .project-columns.groupname {
+    margin-top: 9px;
+  }
+  .project-columns .project-actions .iconbutton {
+    flex-shrink: 0;
+  }
+  .edit-terms {
+    display: grid;
+    justify-content: stretch;
+    gap: 5px;
+    min-width: 0;
+    padding: 8px;
+    margin: 0 -8px;
+    font-size: 13px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+    small:only-child {
+      color: var(--brand);
+    }
+    &:hover {
+      box-shadow: inset 0 0 0 1px var(--line);
+    }
+    &:hover strong {
+      color: var(--brand);
+    }
+  }
+  .edit-terms > .meter + .meter {
+    margin-top: 8px;
+  }
+  .meter {
+    container: meter / inline-size;
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    color: var(--tone);
+    font-variant-numeric: tabular-nums;
+  }
+  .meter .spread {
+    flex-wrap: wrap;
+    gap: 3px 7px;
+  }
+  @container meter (width < 290px) {
+    .meter-used {
+      display: none;
+    }
+  }
+  .meter strong {
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 780;
+  }
+  .meter.near strong {
+    color: var(--brand);
+  }
+  .meter.over strong,
+  .mini-warning {
+    color: var(--bad);
+  }
+  .meter.over {
+    color: color-mix(in srgb, var(--bad) 72%, var(--paper));
+  }
+  .meter progress {
+    appearance: none;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    height: 5px;
+    overflow: hidden;
+    border-radius: 4px;
+    color: inherit;
+    accent-color: currentColor;
+  }
+  .meter progress::-webkit-progress-bar {
+    background: var(--line);
+  }
+  .meter progress::-webkit-progress-value {
+    background: currentColor;
+    border-radius: 4px;
+  }
+  @container stage (width < 865px) {
+    .timerow.timed,
+    .toc.timed {
+      grid-template-columns: minmax(0, 1fr) 182px 151px 91px;
+      column-gap: 13px;
+      .row .wave {
+        display: none;
+      }
+    }
+    .project-columns.groupname,
+    .project.entry.project-columns {
+      grid-template-columns: minmax(0, 1fr) minmax(166px, 29%) 151px;
+      column-gap: 16px;
+      row-gap: 2px;
+      .project-identity {
+        grid-column: 1;
+        grid-row: 1;
+      }
+      .project-identity > small {
+        display: none;
+      }
+      .project-identity .name {
+        align-items: center;
+      }
+      .project-rate {
+        grid-column: 1;
+        grid-row: 2;
+        margin-inline-start: 36px;
+        padding-block: 2px;
+        gap: 3px;
+      }
+      .project-budget {
+        grid-column: 2;
+        grid-row: 1/3;
+      }
+      .project-actions {
+        grid-column: 3;
+        grid-row: 1/3;
+        gap: 6px;
+      }
+      .project-actions .action {
+        width: 75px;
+        min-width: 75px;
+      }
+    }
+    .project.entry.project-columns {
+      padding-block: 7px;
+    }
+    .project-columns.groupname > .billing-heading {
+      display: none;
+    }
+  }
+  @container stage (610px <= width < 865px) {
+    .entry.project-columns.tracking-only .project-identity {
+      grid-row: 1 / 3;
+    }
+  }
+  @container stage (width < 745px) {
+    .timerow.timed,
+    .toc.timed {
+      grid-template-columns: minmax(0, 1fr) minmax(145px, 28%) 115px 76px;
+      gap: 4px 10px;
+      .total-label {
+        grid-column: 3;
+        margin: 0;
+      }
+      .action {
+        width: 76px;
+        min-width: 76px;
+      }
+      .row:has(.clock) {
+        gap: 4px;
+      }
+      .clock {
+        font-size: 18px;
+      }
+      .name {
+        font-size: 14px;
+        gap: 8px;
+        .stack > span.cut {
+          white-space: normal;
+          overflow-wrap: anywhere;
+          line-height: 1.2;
+          display: -webkit-box;
+          -webkit-box-orient: vertical;
+          -webkit-line-clamp: 2;
+        }
+      }
+      .edit-live {
+        width: 27px;
+        height: 27px;
+      }
+      .project-budget {
+        margin-inline: -3px;
+        padding-inline: 3px;
+      }
+      .meter .spread {
+        gap: 3px 5px;
+      }
+    }
+  }
+  @container stage (width < 610px) {
+    .toc.timed {
+      display: flex;
+      .budget-heading,
+      .total-label {
+        display: none;
+      }
+    }
+    .timerow.timed {
+      grid-template-columns: minmax(0, 1fr) auto;
+      > .row:has(.clock) {
+        grid-column: 1;
+        grid-row: 2;
+        padding-inline-start: 52px;
+        justify-content: flex-start;
+      }
+      .action {
+        grid-column: 2;
+        grid-row: 1/3;
+      }
+      .project-budget {
+        grid-row: 3;
+        grid-column: 1/-1;
+        margin-inline: 45px 0;
+      }
+    }
+    .project-columns.groupname.tracking-only {
+      display: none;
+    }
+    .project-columns.groupname,
+    .project.entry.project-columns {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      .project-identity {
+        grid-column: 1/-1;
+        grid-row: 1;
+      }
+      .project-budget {
+        grid-row: 2;
+        grid-column: 2;
+        margin-inline-end: 0;
+        padding-inline-end: 0;
+      }
+      &.tracking-only .project-budget {
+        grid-column: 1 / -1;
+        margin-inline: 36px 0;
+      }
+      .project-rate {
+        margin-left: -6px;
+      }
+      .project-actions {
+        grid-row: 3;
+        grid-column: 1/-1;
+      }
+    }
+  }
+  @container stage (410px <= width < 610px) {
+    .project.entry.project-columns.tracking-only {
+      grid-template-columns: minmax(0, 1fr) auto;
+      .project-identity {
+        grid-column: 1;
+      }
+      .project-actions {
+        grid-area: 1 / 2;
+      }
+    }
+  }
+  .delivery-warning {
+    margin: 6px 0 12px;
+    padding: 10px 14px;
+    border-radius: var(--curve);
+    background: var(--panel);
+    color: var(--ink);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .budget-warning,
+  .review-line,
+  .report-export {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .budget-warning {
+    margin-bottom: 10px;
+    padding: 8px 12px;
+    border-radius: var(--curve);
+    background: var(--panel);
+    font-size: 13px;
+  }
+  .budget-warning > span {
+    flex: 1 1 210px;
+  }
+  .budget-warning svg,
+  .mini-warning svg {
+    width: 16px;
+    height: 16px;
+  }
+  .mini-warning {
+    display: inline-flex;
+  }
+  .budget-warning svg {
+    color: var(--bad);
+  }
+  .report-export {
+    justify-content: flex-end;
+  }
+  .billing-report {
+    margin-top: 18px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .report-summary .billing-totals {
+    display: grid;
+    padding: 17px 0;
+    border-radius: 12px;
+    background: var(--panel);
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    row-gap: 18px;
+    .stat {
+      display: grid;
+      align-content: start;
+      justify-items: start;
+      gap: 4px;
+      min-width: 0;
+      padding-inline: clamp(12px, 1.8cqw, 25px);
+      border-left: 1px solid var(--line);
+    }
+    .stat:first-child {
+      border: 0;
+    }
+    strong {
+      display: grid;
+      gap: 4px;
+      font: 620 clamp(17px, 2cqw, 24px)/1.28 var(--display);
+      letter-spacing: -0.04em;
+    }
+    .earnings strong {
+      color: var(--good);
+    }
+    .projection strong {
+      color: var(--brand);
+    }
+  }
+  .main > .report-summary {
+    margin-top: 18px;
+    container: report / inline-size;
+    font-variant-numeric: tabular-nums;
+  }
+  .report-summary {
+    .stat small {
+      order: -1;
+    }
+    .billing-totals:has(> .stat:only-child) {
+      padding: 0;
+      background: none;
+      .stat {
+        padding: 0;
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        small {
+          order: 0;
+          font-size: 13px;
+        }
+        strong {
+          font-size: clamp(21px, 2.5cqw, 25px);
+        }
+      }
+    }
+  }
+  .report-summary + .strip {
+    margin-top: 16px;
+  }
+  .billing-report .review-callout {
+    margin-top: 14px;
+    border: 1px solid color-mix(in srgb, var(--brand) 22%, var(--paper));
+    background: color-mix(in srgb, var(--brand) 4%, var(--paper));
+    font-size: 13px;
+    padding: 10px 15px;
+    border-radius: var(--curve);
+    .outline {
+      background: var(--paper);
+    }
+    .outline:hover {
+      background: var(--tint);
+    }
+  }
+  .report-flags:not(:empty) {
+    display: grid;
+    margin-top: 12px;
+    color: var(--dim);
+    gap: 3px;
+    font-size: 13px;
+  }
+  .report-actions {
+    margin-top: 15px;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: baseline;
+    gap: 14px;
+    .row {
+      flex-wrap: wrap;
+      gap: 4px 13px;
+    }
+    .tlink {
+      font-size: 12px;
+      min-height: 24px;
+    }
+  }
+  .billing-notes {
+    text-align: right;
+    summary {
+      font-size: 12px;
+      color: var(--brand);
+      cursor: pointer;
+      font-weight: 730;
+      width: fit-content;
+      margin-left: auto;
+      padding-block: 5px;
+    }
+    .stack {
+      padding: 10px 0;
+      text-align: left;
+      font-size: 13px;
+      color: var(--dim);
+      line-height: 1.5;
+    }
+  }
+  .compact-billing {
+    display: none;
+  }
+  .billing-report .billing-line {
+    display: grid;
+    .project-share {
+      display: flex;
+      .report-bar {
+        flex: 1;
+      }
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 710;
+      font-variant-numeric: tabular-nums;
+    }
+    .no-allowance {
+      color: var(--dim);
+    }
+    --duration-columns: repeat(2, minmax(70px, 8%));
+    grid-template-columns:
+      minmax(160px, 1.55fr) minmax(98px, 1fr) var(--duration-columns) minmax(108px, 13%)
+      minmax(156px, 18%) 96px;
+    gap: 12px;
+    align-items: center;
+    &.groupname {
+      padding-block: 6px;
+      .bar-scale {
+        display: flex;
+        justify-content: space-between;
+        font-size: 11px;
+        font-weight: 650;
+      }
+      button {
+        min-height: 28px;
+        justify-content: flex-end;
+        gap: 2px;
+        &[aria-pressed='true'] {
+          color: var(--brand);
+        }
+        svg {
+          width: 13px;
+          height: 13px;
+        }
+      }
+      > :last-child {
+        text-align: right;
+      }
+    }
+    .project-title {
+      display: flex;
+      .stack {
+        display: flex;
+        flex-direction: column;
+      }
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      .tile {
+        height: 34px;
+        width: 34px;
+      }
+      .tile svg {
+        height: 18px;
+        width: 18px;
+      }
+    }
+    .amount-cell {
+      > span {
+        display: block;
+      }
+      font-size: 13px;
+      font-weight: 695;
+      text-align: right;
+      @container report (width >= 600px) {
+        small {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+        }
+      }
+    }
+    .estimate {
+      font-weight: 790;
+    }
+    .line-state {
+      display: flex;
+      gap: 4px;
+      justify-content: flex-end;
+      align-items: center;
+      color: var(--dim);
+      svg {
+        width: 15px;
+        height: 15px;
+        flex: none;
+      }
+    }
+    .needs-review {
+      background: var(--tint);
+      color: var(--brand);
+      font-size: 12px;
+      font-weight: 760;
+      padding: 4px 8px;
+      border-radius: 6px;
+    }
+  }
+  .billing-report.hours-only .billing-line {
+    grid-template-columns:
+      minmax(170px, 1.2fr) minmax(98px, 1fr) var(--duration-columns) minmax(170px, 21%)
+      96px;
+  }
+  .billing-report.tracking-only .billing-line {
+    --duration-columns: minmax(94px, 13%);
+  }
+  @container report (width >= 855px) {
+    .billing-report.no-budget .billing-line {
+      grid-template-columns: minmax(170px, 1fr) minmax(100px, 1.35fr) var(--duration-columns) 68px;
+    }
+    .billing-report.no-budget:not(.hours-only) .billing-line {
+      grid-template-columns:
+        minmax(160px, 1.55fr) minmax(98px, 1fr) var(--duration-columns) minmax(108px, 13%)
+        96px;
+    }
+  }
+  .billing-project,
+  .budget-only {
+    font-size: 13px;
+    border-bottom: 1px solid var(--line);
+    > summary {
+      padding: 10px 0;
+      min-height: 61px;
+      cursor: pointer;
+      list-style: none;
+      &:hover .project-title strong {
+        color: var(--brand);
+      }
+    }
+    &[open] .line-state svg,
+    &[open] > .budget-only-row > svg {
+      transform: rotate(90deg);
+      color: var(--brand);
+    }
+  }
+  .time-project {
+    > summary {
+      cursor: pointer;
+      list-style: none;
+      > svg {
+        width: 15px;
+        height: 15px;
+        color: var(--dim);
+        flex-shrink: 0;
+      }
+    }
+    &[open] > summary {
+      border-bottom: 0;
+      > svg {
+        transform: rotate(90deg);
+        color: var(--brand);
+      }
+    }
+  }
+  .budget-only-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(180px, 24%) 20px;
+    align-items: center;
+    gap: 8px 16px;
+    .row {
+      gap: 10px;
+    }
+    .tile {
+      width: 34px;
+      height: 34px;
+    }
+    .tile svg {
+      width: 18px;
+      height: 18px;
+    }
+    > svg {
+      width: 15px;
+      height: 15px;
+      justify-self: end;
+      color: var(--dim);
+    }
+    @container report (width < 490px) {
+      grid-template-columns: minmax(0, 1fr) auto;
+      .meter {
+        grid-area: 2/1/3/-1;
+      }
+    }
+  }
+  .project-breakdown {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    background: var(--panel);
+    border-radius: var(--curve);
+    margin-bottom: 14px;
+    padding: 12px 15px;
+    .spread {
+      flex-wrap: wrap;
+    }
+  }
+  .review-line {
+    border-top: 1px solid var(--line);
+    padding-top: 10px;
+    margin-top: 10px;
+    .row {
+      flex-wrap: wrap;
+    }
+  }
+  .report-entries {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    li {
+      display: grid;
+      gap: 5px 15px;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: baseline;
+      padding-block: 9px;
+      .entry-range {
+        font-weight: 730;
+      }
+      .entry-note {
+        color: var(--dim);
+        white-space: pre-wrap;
+        user-select: text;
+      }
+      .review-line {
+        grid-column: 1 / -1;
+        border: 0;
+        padding: 0;
+        margin: 0;
+      }
+      .mono {
+        font-size: 13px;
+      }
+      @container stage (width < 620px) {
+        grid-template-columns: minmax(0, 1fr) auto;
+        .entry-note {
+          grid-area: 2/1/3/-1;
+        }
+        .entry-note:empty {
+          display: none;
+        }
+      }
+    }
+    li + li {
+      border-top: 1px solid var(--line);
+    }
+    li:last-child {
+      padding-bottom: 0;
+    }
+    &:first-child li:first-child {
+      padding-top: 0;
+    }
+  }
+  .day-totals {
+    &:not(:first-child) {
+      border-top: 1px solid var(--line);
+      margin-top: 10px;
+      padding-top: 8px;
+    }
+    summary {
+      cursor: pointer;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 5px 12px;
+      min-height: 24px;
+      padding: 4px 0;
+      font-weight: 720;
+      color: var(--brand);
+      font-size: 13px;
+      > span {
+        display: list-item;
+        list-style: disclosure-closed inside;
+      }
+      &:hover > span {
+        text-decoration: underline;
+      }
+    }
+    &[open] summary > span {
+      list-style-type: disclosure-open;
+    }
+  }
+  .report-day {
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    padding-block: 4px;
+    &:not(:first-child) {
+      border-top: 1px solid var(--line);
+    }
+  }
+  @container report (width < 780px) {
+    .report-summary .billing-totals {
+      row-gap: 12px;
+      .stat {
+        padding-inline: 10px;
+      }
+      .stat small {
+        font-size: 12px;
+      }
+      .stat strong {
+        font-size: 16px;
+      }
+      &:has(> :nth-child(4)) {
+        grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.35fr);
+      }
+      &:has(.projection) {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) repeat(2, minmax(0, 1.45fr));
+      }
+    }
+  }
+  @container report (width < 600px) {
+    .report-summary .billing-totals:has(.stat:nth-child(4)) {
+      grid-auto-flow: row;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      .stat:nth-child(odd) {
+        border: 0;
+      }
+    }
+  }
+  @container report (width < 460px) {
+    .report-summary .billing-totals:has(.stat:last-child:nth-child(3)) {
+      grid-auto-flow: row;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      .stat:last-child {
+        grid-column: 1 / -1;
+        border: 0;
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+      }
+    }
+  }
+  /* At laptop widths, put the comparison bars under the project name.
+     All amounts stay aligned with the sortable column headings. */
+  @container report (600px <= width < 855px) {
+    .billing-report .billing-line {
+      --duration-columns: repeat(2, minmax(62px, 10%));
+      grid-template-columns: minmax(0, 1fr) var(--duration-columns) minmax(96px, 16%) minmax(100px, 21%) 90px;
+      gap: 6px 8px;
+      &.groupname .bar-scale {
+        display: none;
+      }
+      .project-title {
+        gap: 6px;
+        font-size: 13px;
+      }
+      .project-title .tile {
+        display: none;
+      }
+      .hour-bars,
+      .project-share {
+        grid-area: 2 / 1;
+        gap: 3px;
+        .report-bar {
+          height: 4px;
+        }
+      }
+      .amount-cell,
+      .balance,
+      .line-state {
+        grid-row: 1 / 3;
+      }
+      .amount-cell,
+      &.groupname button {
+        font-size: 12px;
+      }
+      .needs-review {
+        font-size: 11px;
+        padding-inline: 4px;
+      }
+      .balance,
+      &.groupname > :nth-last-child(2) {
+        padding-left: 6px;
+      }
+      .balance .spread {
+        gap: 1px 5px;
+      }
+      .line-state {
+        gap: 1px;
+      }
+      .line-state small,
+      .balance small,
+      .balance strong {
+        font-size: 11.5px;
+      }
+    }
+    .billing-report.hours-only .billing-line {
+      grid-template-columns: minmax(0, 1fr) var(--duration-columns) minmax(150px, 27%) 90px;
+    }
+    .billing-report.no-budget .billing-line {
+      grid-template-columns: minmax(0, 1fr) var(--duration-columns) 68px;
+    }
+    .billing-report.no-budget:not(.hours-only) .billing-line {
+      grid-template-columns: minmax(0, 1fr) var(--duration-columns) minmax(96px, 16%) 90px;
+    }
+  }
+  @container report (width < 600px) {
+    .billing-report .report-actions .chart-key {
+      display: none;
+    }
+    .billing-report .billing-line.groupname {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      > span,
+      .bar-scale {
+        display: none;
+      }
+      &::before {
+        content: 'Sort by';
+      }
+    }
+    .billing-report .billing-project .billing-line {
+      grid-template-columns: minmax(0, 1fr) auto 16px;
+      gap: 6px 9px;
+      .project-title {
+        grid-area: 1 / 1;
+        gap: 7px;
+        font-size: 13px;
+      }
+      .project-title .tile {
+        width: 28px;
+        height: 28px;
+      }
+      .project-title small,
+      .hour-bars,
+      .balance:has(.no-allowance),
+      .amount-cell small,
+      .billable,
+      .estimate {
+        display: none;
+      }
+      .tracked {
+        grid-area: 1 / 2;
+      }
+      .line-state {
+        display: contents;
+        svg {
+          grid-area: 1 / 3;
+        }
+        > :is(span, small) {
+          grid-column: 1/-1;
+          justify-self: start;
+        }
+      }
+      .balance,
+      .project-share {
+        grid-column: 1/-1;
+      }
+    }
+    .billing-report .project-table[data-metric='billable'] .billing-line .billable,
+    .billing-report .project-table[data-metric='earnings'] .billing-line .estimate {
+      display: flex;
+      gap: 4px 8px;
+      align-items: baseline;
+      flex-wrap: wrap;
+      grid-column: 1/-1;
+      small {
+        display: inline;
+      }
+    }
+    .compact-billing {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 4px 16px;
+      color: var(--dim);
+      font-size: 12px;
+      padding-bottom: 9px;
+      border-bottom: 1px solid var(--line);
+      strong {
+        color: var(--ink);
+      }
+      > span {
+        display: flex;
+        gap: 5px;
+        flex-wrap: wrap;
+        align-items: baseline;
+      }
+    }
+  }
+  @container stage (width < 515px) {
+    .billing-report .report-actions {
+      grid-template-columns: 1fr;
+      gap: 3px;
+    }
+    .billing-report .billing-notes summary {
+      margin-left: 0;
+    }
+    .billing-report .review-callout {
+      flex-wrap: wrap;
+    }
+  }
+  @container stage (width < 680px) {
+    .budget-warning button {
+      margin-left: auto;
+    }
+  }
+  @media (forced-colors: active) {
+    .meter progress {
+      appearance: auto;
+    }
+  }
+}

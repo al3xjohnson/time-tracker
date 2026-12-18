@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { BudgetUpdate } from './budget';
 import type { BackupStatus, Bridge, StateUpdate, UpdateStatus } from './model';
 function subscribe<T>(channel: string, cb: (data: T) => void) {
   const listener = (_: unknown, data: T) => cb(data);
@@ -12,11 +13,20 @@ const api: Bridge = {
   onMeetingCount: (fn) => subscribe('meeting-count', fn),
   calendar: (task) => ipcRenderer.invoke('calendar', task),
   onCalendar: (fn) => subscribe('calendar-status', fn),
+  billingReport: (query, revision) => ipcRenderer.invoke('billing-report', query, revision),
+  billingCsv: (query, revision) => ipcRenderer.invoke('billing-csv', query, revision),
+  budgets: () => ipcRenderer.invoke('budgets'),
+  checkAlertPermission: () => ipcRenderer.invoke('check-alert-permission'),
+  openNotificationSettings: () => ipcRenderer.invoke('open-notification-settings'),
+  testBudgetAlert: () => ipcRenderer.invoke('test-budget-alert'),
+  onBudgets: (fn) => subscribe<BudgetUpdate>('budget-update', fn),
   updates: (op) => ipcRenderer.invoke('updates', op),
   onUpdate: (fn) => subscribe<UpdateStatus>('update-status', fn),
   transfer: (op) => ipcRenderer.invoke('transfer', op),
-  get: () => ipcRenderer.invoke('snapshot'),
-  history: (day, revision) => ipcRenderer.invoke('history', day, revision),
+  get: (knownRevision?: number) => ipcRenderer.invoke('snapshot', knownRevision),
+  history: (day, revision, format?: 'blocks') => ipcRenderer.invoke('history', day, revision, format),
+  editBounds: (projectId, entryId, start, end, revision) =>
+    ipcRenderer.invoke('edit-bounds', projectId, entryId, start, end, revision),
   setup: () => ipcRenderer.invoke('setup'),
   openDataFolder: () => ipcRenderer.invoke('open-data-folder'),
   setLogin: (enabled) => ipcRenderer.invoke('login', enabled),

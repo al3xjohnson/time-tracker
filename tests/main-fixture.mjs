@@ -19,6 +19,10 @@ import * as recovery from '../src/recovery.ts';
 import { Service } from '../src/service.ts';
 import { Tracker } from '../src/store.ts';
 import { awayHandler } from '../src/away.ts';
+import * as model from '../src/model.ts';
+import * as billing from '../src/billing.ts';
+import * as billingModel from '../src/billing-model.ts';
+import * as budgetMonitor from '../src/budget-monitor.ts';
 
 const entry = resolve('src/main.ts');
 const load = createRequire(entry);
@@ -47,8 +51,9 @@ function scheduler() {
     tasks.add(timer);
     return timer;
   }
-  function take(ms) {
-    const task = [...tasks].find((task) => task.ms === ms);
+  function take(ms, { newest = false } = {}) {
+    const pending = [...tasks];
+    const task = (newest ? pending.reverse() : pending).find((task) => task.ms === ms);
     if (!task) throw Error('No timer scheduled at ' + ms + 'ms');
     tasks.delete(task);
     return task.callback;
@@ -70,7 +75,7 @@ export async function desktop(t, options = {}) {
     argv: [],
     resourcesPath: join(home, 'Resources'),
     execPath: join(home, 'Clockstitch.exe'),
-    env: { LOCALAPPDATA: join(home, 'Local') },
+    env: { SystemRoot: join(home, 'Windows'), LOCALAPPDATA: join(home, 'Local') },
     umask() {},
   };
   const app = Object.assign(new EventEmitter(), {
@@ -201,6 +206,9 @@ export async function desktop(t, options = {}) {
     showOpenDialogSync: () => ['example.sqlite'],
   };
   const shell = {
+    openExternal: async (url) => {
+      calls.launches.push(url);
+    },
     openPath: async (path) => {
       calls.launches.push(path);
       return '';
@@ -214,6 +222,19 @@ export async function desktop(t, options = {}) {
   const electron = {
     app,
     safeStorage: options.safeStorage,
+    Notification: class extends EventEmitter {
+      static isSupported() {
+        return options.notifications !== false;
+      }
+      constructor(value) {
+        super();
+        this.options = value;
+      }
+      show() {
+        if (options.notifications === 'denied') throw Error('OS refusal');
+        (calls.notifications ??= []).push(this);
+      }
+    },
     clipboard: {
       writeText(text) {
         calls.copied = text;
@@ -294,6 +315,12 @@ export async function desktop(t, options = {}) {
     './profile': profile,
     './calendar': calendar,
     './providers': providers,
+    // Reuse the service's ESM instance. A fallback require compiles model.ts
+    // a second time with different offsets under the same coverage URL.
+    './model': model,
+    './billing': billing,
+    './billing-model': billingModel,
+    './budget-monitor': budgetMonitor,
     './helper-profiles': profiles,
     './assistant-setup': assistantSetup,
     '../skills/clockstitch/SKILL.md': readFileSync('skills/clockstitch/SKILL.md', 'utf8'),
@@ -314,9 +341,16 @@ export async function desktop(t, options = {}) {
       },
     },
     './away': { awayHandler: (review) => awayHandler(review, () => clock.now) },
+    'node:module': {
+      createRequire: () => () => (reply) => reply(options.macPermission ?? 'allowed'),
+    },
     'node:child_process': {
-      execFile(command, args, options, done) {
-        calls.helper = { command, args, options };
+      execFile(command, args, settings, done) {
+        if (command.endsWith('powershell.exe')) {
+          calls.permissionArgs = args;
+          return done(null, { stdout: options.toastSetting ?? 'Enabled' });
+        }
+        calls.helper = { command, args, options: settings };
         done(null, { stdout: JSON.stringify({ running: 'invalid' }) });
       },
     },
@@ -325,7 +359,7 @@ export async function desktop(t, options = {}) {
     modules['./recovery'] = {
       isDamagedDatabase: recovery.isDamagedDatabase,
       recoverDatabase: (_, __, confirm) =>
-        confirm({ created: clock.now, data: { projects: [], entries: [] } }) !== 'cancel',
+        confirm({ created: clock.now, data: { projects: [] }, sessions: 0, running: new Set() }) !== 'cancel',
     };
   }
   start(

@@ -1,6 +1,38 @@
 import type { CalendarStatus } from '../meetings';
-import { type CSSProperties, type ReactNode, useEffect, useState } from 'react';
 import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { colors, type symbolNames } from '../project-style';
+import { budgetTime, type BudgetUpdate } from '../budget';
+import type { Period } from '../billing';
+import type { BillingQuery, BillingReport } from '../billing-report';
+import {
+  type LucideIcon,
+  CalendarDays,
+  Cog,
+  CircuitBoard,
+  DraftingCompass,
+  GitBranch,
+  BrainCircuit,
+  Network,
+  Database,
+  Bot,
+  UserSearch,
+  Users,
+  Microscope,
+  HeartPulse,
+  Utensils,
+  Factory,
+  ShoppingBag,
+  Truck,
   Layers,
   Trophy,
   Blocks,
@@ -12,11 +44,17 @@ import {
   Play,
   Square,
   Plus,
-  CalendarDays,
-  ChevronDown,
+  Pencil,
+  SlidersHorizontal,
+  Wallet,
+  Clock3,
+  HardDrive,
+  Archive,
+  GripVertical,
   ChevronLeft,
   ChevronRight,
   Timer,
+  Sparkles,
   ListClock,
   ChartColumn,
   Settings,
@@ -39,6 +77,7 @@ import {
   weekStart,
   addDays,
   nextMinuteDelay,
+  unpackWeek,
   summary,
 } from '../model';
 declare global {
@@ -48,13 +87,16 @@ declare global {
 }
 export const api = window.clockstitch;
 export async function loadWeek(week: number, revision: number) {
+  async function read(revision: number) {
+    return { revision, entries: unpackWeek(await api.history(week, revision, 'blocks')) };
+  }
   try {
-    return { revision, entries: await api.history(week, revision) };
+    return await read(revision);
   } catch (error) {
     if (!(error instanceof Error) || !error.message.includes('History changed')) throw error;
     // A concurrent timer change won the race. Tag the retry with its own revision.
     const latest = await api.get();
-    return { revision: latest.revision, entries: await api.history(week, latest.revision) };
+    return read(latest.revision);
   }
 }
 export const compact = location.hash === '#tray';
@@ -67,23 +109,31 @@ export const pages = {
   bot: ['Integrations', Plug],
   meetings: ['Review meetings', CalendarDays],
   settings: ['Settings', Settings],
+  highlights: ['What’s new', Sparkles],
 } as const;
 export type Page = keyof typeof pages;
 export const destinations = ['history', 'projects', 'reports', 'settings'] as const;
+export type ProjectSection = 'details' | 'billing' | 'budget';
 export type Editor =
-  | { kind: 'project'; project?: Project }
+  | { kind: 'project'; project?: Project; section?: ProjectSection }
   | { kind: 'add'; projectId?: number; date: number }
   | { kind: 'session'; entry: Entry; externallyStopped?: boolean; date: number }
   | { kind: 'stopAll' }
-  | { kind: 'delete'; id: number };
+  | { kind: 'delete'; id: number }
+  | { kind: 'archive'; project: Project };
 export type UI = {
   calendar?: CalendarStatus;
   waiting: number;
   prompt?: CalendarStatus['prompt'];
+  billingEnabled: boolean;
+  loadReport: (query: BillingQuery) => Promise<BillingReport>;
+  budgets?: BudgetUpdate;
   update?: UpdateStatus;
   updateBannerVisible: boolean;
-  weekly: boolean;
-  setWeekly: (value: boolean) => void;
+  period: Period;
+  setPeriod: (value: Period) => void;
+  highlights: { unread: boolean; since?: string };
+  backupConfigured: boolean;
   state: State;
   now: number;
   setup: Setup;
@@ -103,24 +153,39 @@ export type UI = {
   toggle: (p: Project) => void;
   act: (a: Action) => Promise<boolean>;
 };
-export const colors = [
-  ['Iris', '#5852d9', '#afa9ff'],
-  ['Tangerine', '#d65e1c', '#ff9e68'],
-  ['Lagoon', '#008575', '#5cdbc3'],
-  ['Sky', '#2673c2', '#82beff'],
-  ['Berry', '#b43e79', '#f5a5cd'],
-  ['Moss', '#56841b', '#afdd72'],
-  ['Slate', '#606c82', '#b2bfd3'],
-];
-export const symbols = [Layers, Trophy, Blocks, Server, Inbox, Folder, CodeXml, BriefcaseBusiness];
-export const symbolNames = ['Layers', 'Trophy', 'Blocks', 'Server', 'Inbox', 'Folder', 'Code', 'Briefcase'];
-export const style = (color: number) =>
-  ({ '--light': colors[color][1], '--dark': colors[color][2] }) as CSSProperties;
+export const symbols = [
+  Layers,
+  Trophy,
+  Blocks,
+  Server,
+  Inbox,
+  Folder,
+  CodeXml,
+  BriefcaseBusiness,
+  Cog,
+  CircuitBoard,
+  DraftingCompass,
+  GitBranch,
+  BrainCircuit,
+  Network,
+  Database,
+  Bot,
+  UserSearch,
+  Users,
+  Microscope,
+  HeartPulse,
+  Utensils,
+  Factory,
+  ShoppingBag,
+  Truck,
+] as const satisfies readonly (typeof Layers)[] & { length: typeof symbolNames.length };
+const palette = colors.map(([, light, dark]) => ({ '--light': light, '--dark': dark }) as CSSProperties);
+export const style = (color: number) => palette[color];
 import { duration, span, local } from '../time-format';
 export { duration, span, local } from '../time-format';
 const clockOptions = { hour: 'numeric', minute: '2-digit' } as const;
-let clockFormat = new Intl.DateTimeFormat(undefined, clockOptions);
-let preciseClock = new Intl.DateTimeFormat(undefined, { ...clockOptions, second: '2-digit' });
+export let clockFormat = new Intl.DateTimeFormat(undefined, clockOptions);
+export let preciseClock = new Intl.DateTimeFormat(undefined, { ...clockOptions, second: '2-digit' });
 function refreshClockFormats() {
   const next = new Intl.DateTimeFormat(undefined, clockOptions);
   const { timeZone, hourCycle, locale } = next.resolvedOptions();
@@ -130,13 +195,45 @@ function refreshClockFormats() {
   preciseClock = new Intl.DateTimeFormat(undefined, { ...clockOptions, second: '2-digit' });
 }
 export const clock = (ms: number, seconds = false) => (seconds ? preciseClock : clockFormat).format(ms);
-export const dateLabel = (t: number, short = false) =>
-  new Date(t).toLocaleDateString(undefined, {
-    weekday: short ? 'short' : 'long',
-    month: short ? 'short' : 'long',
+// Date formatting is on the live clock path. Reuse each format until focus
+// detects a change to the system locale or time zone.
+export function dateFormatter(options: Intl.DateTimeFormatOptions) {
+  let base: Intl.DateTimeFormat;
+  let format: Intl.DateTimeFormat;
+  return (time: number) => {
+    if (base !== clockFormat) {
+      base = clockFormat;
+      format = new Intl.DateTimeFormat(undefined, options);
+    }
+    return format.format(time);
+  };
+}
+export const monthLabel = dateFormatter({ month: 'long', year: 'numeric' });
+const label = (length: 'short' | 'long', year?: 'numeric') =>
+  dateFormatter({
+    weekday: length,
+    month: length,
     day: 'numeric',
-    year: new Date().getFullYear() === new Date(t).getFullYear() ? undefined : 'numeric',
+    year,
   });
+const shortLabel = label('short'),
+  fullLabel = label('long');
+const shortYear = label('short', 'numeric'),
+  fullYear = label('long', 'numeric');
+export function dateLabel(t: number, short = false) {
+  const current = new Date().getFullYear() === new Date(t).getFullYear();
+  return (short ? (current ? shortLabel : shortYear) : current ? fullLabel : fullYear)(t);
+}
+
+// A memoized row can stay unchanged across commits. Its button must always
+// dispatch against the latest committed revision and overlap state.
+export function useRowAction<T, R>(action: (value: T) => R) {
+  const latest = useRef(action);
+  useLayoutEffect(() => {
+    latest.current = action;
+  });
+  return useCallback((value: T) => latest.current(value), []);
+}
 const indexes = new WeakMap<
   Entry[],
   { running: Entry[]; active: Map<number, Entry>; stopped: Map<number, Entry> }
@@ -158,22 +255,68 @@ function index({ entries }: State) {
 export const live = (state: State, p: Project) => index(state).active.get(p.id);
 export const running = (state: State) => index(state).running;
 export const lastStop = (state: State, id: number) => index(state).stopped.get(id)?.end;
-const appearances = [
-  ['light', 'Light', Sun],
-  ['dark', 'Dark', Moon],
-  ['system', 'System', Monitor],
-] as const;
+// Render each Lucide shape once. A long list only repeats the colored
+// surface, still sized by the existing SVG rules. Definitions stay inside
+// this window and require no additional assets or protocol permissions.
+function createIcons() {
+  const masks: ReactNode[] = [];
+  function icon(Icon: LucideIcon, strokeWidth = 1.85) {
+    const id = 'row-icon-' + masks.length;
+    masks.push(
+      <mask id={id} key={id} maskContentUnits="objectBoundingBox" style={{ maskType: 'alpha' }}>
+        <Icon width={1} height={1} strokeWidth={strokeWidth} />
+      </mask>,
+    );
+    return <svg aria-hidden className="row-icon" style={{ maskImage: 'url(#' + id + ')' }} />;
+  }
+  return {
+    tiles: symbols.map((Icon) => {
+      const shape = icon(Icon, 2);
+      return palette.map((color) => (
+        <span className="tile" style={color}>
+          {shape}
+        </span>
+      ));
+    }),
+    start: <Play />,
+    stop: <Square />,
+    add: icon(Plus),
+    edit: icon(Pencil),
+    archive: icon(Archive),
+    grip: icon(GripVertical, 2.2),
+    next: icon(ChevronRight, 2),
+    highlights: icon(Sparkles),
+    appearance: [
+      ['light', 'Light', icon(Sun)],
+      ['dark', 'Dark', icon(Moon)],
+      ['system', 'System', icon(Monitor)],
+    ] as const,
+    settings: [
+      ['general', 'General', icon(SlidersHorizontal)],
+      ['billing', 'Billing', icon(Wallet)],
+      ['tracking', 'Time tracking', icon(Clock3)],
+      ['data', 'Data & backups', icon(HardDrive)],
+      ['connections', 'Connections', icon(Plug)],
+    ] as const,
+    definitions: (
+      <svg aria-hidden width="0" height="0" style={{ position: 'absolute' }}>
+        <defs>{masks}</defs>
+      </svg>
+    ),
+  };
+}
+export const icons = createIcons();
 export function Appearance({ ui }: { ui: UI }) {
   return (
     <div role="group" aria-label="Appearance" className="appearance">
-      {appearances.map(([mode, label, Icon]) => (
+      {icons.appearance.map(([mode, label, symbol]) => (
         <button
           key={mode}
           aria-pressed={ui.theme === mode}
           title={mode === 'system' ? 'Follow system appearance' : label + ' mode'}
           onClick={() => ui.setTheme(mode)}
         >
-          <Icon />
+          {symbol}
           {label}
         </button>
       ))}
@@ -189,31 +332,37 @@ export function Brand() {
   );
 }
 export function Tile({ p }: { p: Project }) {
-  const I = symbols[p.icon];
-  return (
-    <span className="tile">
-      <I />
-    </span>
-  );
+  return icons.tiles[p.icon][p.color];
 }
 export function Name({
   p,
   sub,
+  active,
   onClick,
   simple = false,
 }: {
   p: Project;
-  sub?: ReactNode;
+  sub?: string;
+  active?: boolean;
   onClick: () => void;
   simple?: boolean;
 }) {
+  const label = <span className="cut">{p.name}</span>;
   return (
-    <button title={'Edit ' + p.name} className="name" onClick={onClick}>
+    <button
+      title={'Edit ' + p.name}
+      aria-label={sub ? p.name + ' ' + sub : p.name}
+      className="name"
+      onClick={onClick}
+    >
       {simple ? <span className="dot" /> : <Tile p={p} />}
-      <span className="stack">
-        <span className="cut">{p.name}</span>
-        {sub && <small className="cut">{sub}</small>}
-      </span>
+      {sub ? (
+        <span className="stack">
+          {label} <small className={active ? 'cut on' : 'cut'}>{sub}</small>
+        </span>
+      ) : (
+        label
+      )}
     </button>
   );
 }
@@ -228,22 +377,20 @@ export function Heading({ title, sub, children }: { title: string; sub?: string;
     </div>
   );
 }
+const plus = <Plus />;
 export function NewProject({ ui }: { ui: UI }) {
   return (
     <button className="outline" onClick={() => ui.open({ kind: 'project' })}>
-      <Plus />
+      {plus}
       New project
     </button>
   );
 }
-export function AddTime({ ui, link = false }: { ui: UI; link?: boolean }) {
+export function AddTime({ ui }: { ui: UI }) {
   if (!ui.state.projects.some((p) => !p.archived)) return null;
   return (
-    <button
-      className={link ? 'loc tlink' : 'primary'}
-      onClick={() => ui.open({ kind: 'add', date: ui.date })}
-    >
-      <Plus />
+    <button className="primary" onClick={() => ui.open({ kind: 'add', date: ui.date })}>
+      {plus}
       Add time
     </button>
   );
@@ -251,6 +398,44 @@ export function AddTime({ ui, link = false }: { ui: UI; link?: boolean }) {
 
 const rangeTitle = (start: number) => dateLabel(start, true) + ' – ' + dateLabel(addDays(start, 6), true);
 function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number }) {
+  const [open, setOpen] = useState(false);
+  const last = addDays(first, 6);
+  const year = new Date(today).getFullYear();
+  const showYear = new Date(first).getFullYear() !== year || new Date(last).getFullYear() !== year;
+  const formatter = useMemo(
+    () =>
+      new Intl.DateTimeFormat(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: showYear ? 'numeric' : undefined,
+      }),
+    [showYear, clockFormat],
+  );
+  const range = useMemo(() => formatter.formatRange(first, last), [formatter, first, last]);
+  return (
+    <>
+      <button
+        className="weekrange"
+        popoverTarget="report-weeks"
+        title="Choose week"
+        aria-description={rangeTitle(first)}
+      >
+        <span aria-live="polite">{range}</span>
+      </button>
+      <div
+        popover="auto"
+        onBeforeToggle={(event) => setOpen(event.newState === 'open')}
+        id="report-weeks"
+        className="weekmenu"
+        role="group"
+        aria-label="Choose week"
+      >
+        {open && <WeekCalendar ui={ui} first={first} today={today} />}
+      </div>
+    </>
+  );
+}
+function WeekCalendar({ ui, first, today }: { ui: UI; first: number; today: number }) {
   const { sundayStart } = ui.state.settings;
   const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   if (sundayStart) weekdays.unshift(weekdays.pop()!);
@@ -292,50 +477,38 @@ function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number 
   }
   return (
     <>
-      <button
-        className="weekrange"
-        popoverTarget="report-weeks"
-        title="Choose week"
-        onClick={() => setMonth(addDays(first, 3))}
-      >
-        <CalendarDays />
-        <span aria-live="polite">{rangeTitle(first)}</span>
-        <ChevronDown />
-      </button>
-      <div popover="auto" id="report-weeks" className="weekmenu" role="group" aria-label="Choose week">
-        <div className="spread">
-          <button className="iconbutton" title="Previous month" onClick={() => setMonth(at(-1))}>
-            <ChevronLeft />
-          </button>
-          <label className="datelabel">
-            <span>{new Date(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>
-            <input
-              type="month"
-              aria-label="Jump to month"
-              value={local(month).slice(0, 7)}
-              max={local(Math.max(today, addDays(weekStart(today, sundayStart), 3))).slice(0, 7)}
-              onChange={(e) => {
-                const t = Date.parse(e.target.value + '-01T00:00');
-                if (Number.isFinite(t) && weekStart(t, sundayStart) <= today) setMonth(t);
-              }}
-            />
-          </label>
-          <button
-            className="iconbutton"
-            title="Next month"
-            disabled={weekStart(at(1), sundayStart) > today}
-            onClick={() => setMonth(at(1))}
-          >
-            <ChevronRight />
-          </button>
-        </div>
-        <div className="weekdays" aria-hidden="true">
-          {weekdays.map((day) => (
-            <span key={day}>{day}</span>
-          ))}
-        </div>
-        {rows}
+      <div className="spread">
+        <button className="iconbutton" title="Previous month" onClick={() => setMonth(at(-1))}>
+          <ChevronLeft />
+        </button>
+        <label className="datelabel">
+          <span>{monthLabel(month)}</span>
+          <input
+            type="month"
+            aria-label="Jump to month"
+            value={local(month).slice(0, 7)}
+            max={local(Math.max(today, addDays(weekStart(today, sundayStart), 3))).slice(0, 7)}
+            onChange={(e) => {
+              const t = Date.parse(e.target.value + '-01T00:00');
+              if (Number.isFinite(t) && weekStart(t, sundayStart) <= today) setMonth(t);
+            }}
+          />
+        </label>
+        <button
+          className="iconbutton"
+          title="Next month"
+          disabled={weekStart(at(1), sundayStart) > today}
+          onClick={() => setMonth(at(1))}
+        >
+          <ChevronRight />
+        </button>
       </div>
+      <div className="weekdays" aria-hidden="true">
+        {weekdays.map((day) => (
+          <span key={day}>{day}</span>
+        ))}
+      </div>
+      {rows}
     </>
   );
 }
@@ -347,7 +520,7 @@ export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
   const days = weekly ? 7 : 1;
   const period = weekly ? 'week' : 'day';
   return (
-    <div className={weekly ? 'row picker weekly' : 'row picker'}>
+    <div className="row picker">
       <button
         className="iconbutton"
         title={'Previous ' + period}
@@ -359,7 +532,7 @@ export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
         <WeekRange ui={ui} first={first} today={today} />
       ) : (
         <label className="datelabel">
-          <span>{dateLabel(ui.date, true)}</span>
+          <span aria-live="polite">{dateLabel(ui.date, true)}</span>
           <input
             aria-label="Choose day"
             type="date"
@@ -388,22 +561,21 @@ export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
     </div>
   );
 }
-export function TimerButton({ ui, p }: { ui: UI; p: Project }) {
-  const active = live(ui.state, p);
+export function TimerButton({ active, toggle, p }: { active: boolean; toggle: UI['toggle']; p: Project }) {
   return (
     <button
       aria-label={(active ? 'Stop ' : 'Start ') + p.name}
       className={'action ' + (active ? 'stop' : 'start')}
-      onClick={() => ui.toggle(p)}
+      onClick={() => toggle(p)}
     >
       {active ? (
         <>
-          <Square />
+          {icons.stop}
           Stop
         </>
       ) : (
         <>
-          <Play />
+          {icons.start}
           Start
         </>
       )}
@@ -428,7 +600,7 @@ export function Running({ ui }: { ui: UI }) {
         <>
           <span className="tinyline" />
           <button className="allstop" onClick={() => ui.open({ kind: 'stopAll' })}>
-            <Square />
+            {icons.stop}
             Stop all
           </button>
         </>
@@ -436,70 +608,95 @@ export function Running({ ui }: { ui: UI }) {
     </div>
   );
 }
+// Short completed entries must stay distinguishable from zero. Timers and
+// editable timestamps still use the precise clock format.
+export function entryTime(ms: number, seconds: boolean) {
+  if (ms < 60_000) return budgetTime(ms);
+  const remainder = Math.floor(ms / 1000) % 60;
+  return span(ms) + (seconds && remainder ? ' ' + remainder + 's' : '');
+}
+
 export function Stats({
-  data,
-  exact = false,
-  seconds = true,
+  data: { total, elapsed },
+  billable,
+  report = false,
+  children,
 }: {
-  data: ReturnType<typeof summary>;
-  exact?: boolean;
-  seconds?: boolean;
+  data: Pick<ReturnType<typeof summary>, 'total' | 'elapsed'>;
+  billable?: number;
+  report?: boolean;
+  children?: ReactNode;
 }) {
-  const format = exact ? (n: number) => duration(n, seconds) : span;
+  const extra = total - elapsed;
   return (
-    <div className="row">
-      <div className="stat">
-        <strong>{format(data.elapsed)}</strong>
-        <small>Elapsed</small>
+    <div className={report ? 'report-summary' : 'time-totals'}>
+      <div className={report ? 'reporthead billing-totals' : 'row'}>
+        <div className="stat">
+          <strong title={duration(total)}>{span(total)}</strong>
+          <small>Tracked hours</small>
+        </div>
+        {billable !== undefined && (
+          <div className="stat timeline-billing">
+            <strong>{span(billable)}</strong>
+            <small>Billable hours</small>
+          </div>
+        )}
+        {children}
       </div>
-      <div className="stat">
-        <strong>{format(data.total)}</strong>
-        <small>Project hours</small>
-      </div>
+      {extra > 0 && (
+        <small className="overlap-note" title={duration(elapsed) + ' elapsed'}>
+          {span(total) !== span(elapsed) && <>{span(elapsed)} elapsed · </>}
+          {budgetTime(extra)} added by overlapping timers
+        </small>
+      )}
     </div>
   );
 }
-export function Strip({ ui, data }: { ui: UI; data: ReturnType<typeof summary> }) {
+const Slice = memo(function Slice({ p, amount, seconds }: { p: Project; amount: number; seconds: boolean }) {
   return (
-    <div className="strip split">
-      {ui.state.projects.map((p) => {
-        const amount = data.totals.get(p.id);
-        return amount ? (
-          <div
-            key={p.id}
-            title={p.name + ' · ' + duration(amount, ui.state.settings.seconds)}
-            className="project slice"
-            style={{ ...style(p.color), flex: amount }}
-          />
-        ) : null;
-      })}
-    </div>
+    <div
+      title={p.name + ' · ' + duration(amount, seconds)}
+      className="project slice"
+      style={{ ...style(p.color), flex: amount }}
+    />
   );
+});
+export function Strip({ ui, data }: { ui: UI; data: ReturnType<typeof summary> }) {
+  const slices = [];
+  for (const p of ui.state.projects) {
+    const amount = data.totals.get(p.id);
+    if (amount) slices.push(<Slice key={p.id} p={p} amount={amount} seconds={ui.state.settings.seconds} />);
+  }
+  return <div className="strip split">{slices}</div>;
 }
 export function useClock(state: State, visible: boolean, weekly: boolean) {
-  const [, setTime] = useState(0);
+  const [, redraw] = useState(0);
   const active = visible && running(state).length > 0;
   const seconds = !!state.pending || (active && state.settings.seconds);
   const entries = active && !seconds ? state.entries : null;
   const { sundayStart } = state.settings;
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
-    function tick() {
+    function schedule() {
       clearTimeout(timer);
       if (document.hidden) return;
       const now = Date.now();
-      setTime(now);
       const period = seconds ? 1000 : 60000;
       const delay = entries
         ? nextMinuteDelay(entries, weekly ? weekStart(now, sundayStart) : dayStart(now), now)
         : period - (now % period);
       timer = setTimeout(tick, delay);
     }
+    function tick() {
+      // The local zone can change while the wall clock stays at the same instant.
+      if (!document.hidden) redraw((version) => version + 1);
+      schedule();
+    }
     function focus() {
       refreshClockFormats();
       tick();
     }
-    tick();
+    schedule();
     document.addEventListener('visibilitychange', tick);
     window.addEventListener('focus', focus);
     return () => {

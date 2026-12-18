@@ -12,12 +12,12 @@ import {
   BrowserWindow,
   Menu,
   Tray,
+  Notification,
   screen,
   nativeImage,
   nativeTheme,
   powerMonitor,
   safeStorage,
-  Notification,
   protocol,
   net,
   ipcMain,
@@ -28,6 +28,8 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import {
+  closeSync,
+  openSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -39,6 +41,8 @@ import {
   renameSync,
   existsSync,
 } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { promises as originalFs } from 'node:original-fs';
@@ -48,16 +52,31 @@ import { Tracker } from './store';
 import { Service } from './service';
 import { LocalBridge } from './bridge';
 import { BackupClient } from './backup-client';
+import { BudgetMonitor } from './budget-monitor';
+import type { AlertDelivery, AlertPermission } from './budget';
+import { billingQuerySchema, reportExportSchema } from './billing-model';
+import { dateKey, hasBillableProject } from './billing';
 import { InstallError, ManualInstallError, Updates, releases } from './updates';
 import { macUpdate, windowsUpdate } from './install-update';
 import { publicKeys } from './update-key.json';
 import { isDamagedDatabase, recoverDatabase } from './recovery';
-import type { Entry, State, StateUpdate, Setup, BackupTask, BackupReply, TransferResult } from './model';
+import {
+  sanitizeLabel,
+  type DataPatch,
+  type State,
+  type StateUpdate,
+  type Setup,
+  type BackupTask,
+  type BackupReply,
+  type TransferResult,
+} from './model';
 
 const mac = process.platform === 'darwin';
 const override = process.env.CLOCKSTITCH_DATA_DIR;
 const root = (process.platform === 'win32' && process.env.LOCALAPPDATA) || app.getPath('appData');
 const dir = resolve(profileDir(root, override));
+// Check before opening the tracker creates a new database.
+const existingProfile = existsSync(databasePath(dir));
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
@@ -89,6 +108,10 @@ let calendar: Calendar | undefined;
 let calendarReady: Promise<void>;
 let meetingCount = 0;
 let calendarTimer: ReturnType<typeof setInterval> | undefined;
+let budgets: BudgetMonitor;
+let desktopUnavailable = false;
+let testingAlert: Promise<AlertDelivery> | undefined;
+let budgetTimer: ReturnType<typeof setTimeout> | undefined;
 let backupTimer: ReturnType<typeof setInterval> | undefined;
 let quitting = false;
 let miniBlurredAt = 0;
@@ -100,6 +123,23 @@ function hideMini() {
 }
 const themeColor = () => (nativeTheme.shouldUseDarkColors ? '#131722' : '#f6f7fb');
 const boundsFile = join(dir, 'window-state.json');
+function saveMainBounds(w: BrowserWindow) {
+  const state = JSON.stringify({ ...w.getNormalBounds(), maximized: w.isMaximized() });
+  // Readers opened before the rename must keep the previous complete snapshot.
+  const temp = boundsFile + '.' + randomUUID() + '.tmp';
+  const fd = openSync(temp, 'wx', 0o600);
+  try {
+    try {
+      writeFileSync(fd, state);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, boundsFile);
+  } catch (error) {
+    unlinkSync(temp);
+    throw error;
+  }
+}
 function loadMainBounds() {
   const fallback = { width: 1056, height: 754 };
   try {
@@ -193,6 +233,7 @@ function loginEnabled() {
 
 function setup(): Setup {
   return {
+    existingProfile,
     login: loginEnabled(),
     installed: app.isPackaged,
     moveToApplications: mac && app.isPackaged && !app.isInApplicationsFolder(),
@@ -344,9 +385,7 @@ function windowFor(compact: boolean) {
       saveBoundsTimer = setTimeout(() => {
         if (w.isDestroyed() || w.isMinimized() || w.isFullScreen()) return;
         try {
-          writeFileSync(boundsFile, JSON.stringify({ ...w.getNormalBounds(), maximized: w.isMaximized() }), {
-            mode: 0o600,
-          });
+          saveMainBounds(w);
         } catch {
           /* Ignore transient filesystem errors. */
         }
@@ -404,7 +443,7 @@ function updateTray(count: number) {
   }, 100);
 }
 let lastProfiles: string | undefined;
-function broadcast(state: State, changed?: Entry[]) {
+function broadcast(state: State, patch?: DataPatch) {
   const ids = (state.clients ?? []).map((c) => c.id);
   const profiles = ids.join(',');
   if (profiles !== lastProfiles) {
@@ -419,11 +458,12 @@ function broadcast(state: State, changed?: Entry[]) {
       console.error('Could not clean up inactive helper profiles.');
     }
   }
-  const update: StateUpdate = changed
-    ? { revision: state.revision, pending: state.pending, activity: state.activity, changed }
+  const update: StateUpdate = patch
+    ? { revision: state.revision, pending: state.pending, activity: state.activity, ...patch }
     : state;
   for (const w of [main, mini]) if (w && !w.isDestroyed()) w.webContents.send('state', update);
   bridge.sync(ids.length > 0);
+  if (!quitting) void budgets.tick();
   updateTray(state.entries.filter((e) => e.end === null).length);
   if (state.pending) showMain();
 }
@@ -460,7 +500,7 @@ async function changeDestination(stop: boolean): Promise<BackupReply> {
         checkboxChecked: current?.folder ? current.cleanup : true,
         detail:
           folder +
-          '\n\nClockstitch will create a backup now and copy each new backup here. Files include notes and are not encrypted by Clockstitch. Anyone with folder access can read them. With cleanup on, Clockstitch keeps the five newest automatic copies and one per day for seven prior active days. It never removes manual or safety copies.',
+          '\n\nClockstitch will create a backup now and copy each new backup here. Files include notes and any rates, even when financial amounts are hidden. Clockstitch does not encrypt them. Anyone with folder access can read them. With cleanup on, Clockstitch keeps the five newest automatic copies and one per day for seven prior active days. It never removes manual or safety copies.',
         buttons: ['Cancel', 'Save copies'],
         defaultId: 0,
         cancelId: 0,
@@ -703,7 +743,7 @@ function createCalendar(store: Tracker) {
       if (status.prompt && Notification.isSupported()) {
         const daily = status.prompt.kind === 'daily';
         const notification = new Notification({
-          title: daily ? 'End-of-day review' : 'Bill for this meeting?',
+          title: daily ? 'End-of-day review' : 'Log this meeting?',
           body: daily
             ? 'Review your unlogged meetings in Clockstitch.'
             : 'Review the project and time before logging.',
@@ -749,13 +789,13 @@ function recoverOnLaunch() {
   });
   if (!files?.length) return false;
   return recoverDatabase(dir, files[0], (source) => {
-    const { projects, entries } = source.data;
-    const running = entries.filter((e) => e.end === null).length;
+    const { projects } = source.data;
+    const running = source.running.size;
     const result = dialog.showMessageBoxSync({
       type: 'warning',
       message: 'Restore the backup from ' + new Date(source.created).toLocaleString() + '?',
       detail: [
-        projects.length + ' projects · ' + entries.length + ' time entries',
+        projects.length + ' projects · ' + source.sessions + ' time entries',
         'Clockstitch will keep the damaged database files in a new Recovery folder inside ' +
           dir +
           ' and restore your data with local connector access off.',
@@ -781,6 +821,7 @@ function enableUpdates() {
     publicKeys,
     windows: !mac,
     cache: join(dir, 'Updates'),
+    floorFile: join(dir, 'update-floor.json'),
     change(status) {
       if (quitting || main.isDestroyed()) return;
       main.webContents.send('update-status', status);
@@ -844,10 +885,115 @@ function enableUpdates() {
     setInterval(check, 6 * 3600000).unref();
   }
 }
+const notificationId = 'app.clockstitch.timetracker';
+let permissionCheck: Promise<AlertPermission> | undefined;
+
+async function nativePermission(): Promise<AlertPermission> {
+  try {
+    if (process.platform === 'darwin') {
+      if (!app.isPackaged) return 'unknown';
+      // The native module must run under the same identity as Electron's notifications.
+      const check = createRequire(process.execPath)(
+        join(process.resourcesPath, 'notification-permission.node'),
+      );
+      return await new Promise<AlertPermission>((resolve) => {
+        const timeout = setTimeout(() => resolve('unknown'), 30000);
+        timeout.unref();
+        check((status: AlertPermission) => {
+          clearTimeout(timeout);
+          resolve(status);
+        });
+      });
+    }
+    if (process.platform === 'win32' && app.isPackaged && process.env.SystemRoot) {
+      const { stdout } = await promisify(execFile)(
+        join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `$ErrorActionPreference = 'Stop'
+$n = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::CreateToastNotifier('${notificationId}')
+try { $n.get_Setting().ToString() } catch {
+  if ($_.Exception.GetBaseException().HResult -ne 0x80070490) { throw }
+  'NoSenderRecord'
+}`,
+        ],
+        { windowsHide: true, timeout: 5000 },
+      );
+      const status = stdout.trim();
+      // Before the first toast Windows can return ERROR_NOT_FOUND even with a valid shortcut.
+      if (status === 'NoSenderRecord') return 'first-use';
+      if (status === 'Enabled') return 'allowed';
+      if (
+        ['DisabledForApplication', 'DisabledForUser', 'DisabledByGroupPolicy', 'DisabledByManifest'].includes(
+          status,
+        )
+      )
+        return 'disabled';
+    }
+  } catch {
+    // Policy can prevent the platform query. Keep a manual test available.
+  }
+  return 'unknown';
+}
+
+function checkAlertPermission() {
+  permissionCheck ??= nativePermission().finally(() => {
+    permissionCheck = undefined;
+  });
+  return permissionCheck;
+}
+
+async function testAlert(): Promise<AlertDelivery> {
+  const permission = await checkAlertPermission();
+  if (permission === 'disabled' || permission === 'quiet') return permission;
+  if (quitting) return 'unavailable';
+  const result = await desktopBudgetAlert(
+    'Clockstitch · Test alert',
+    'This test leaves your projects and timers unchanged.',
+    true,
+  );
+  if (result !== 'sent') return result;
+  // Only an explicit test may post a notification to establish the Windows sender.
+  const current = permission === 'first-use' ? await checkAlertPermission() : permission;
+  if (current === 'disabled' || current === 'quiet') return current;
+  return current === 'allowed' ? 'sent' : 'unconfirmed';
+}
+
+function desktopBudgetAlert(title: string, body: string, test = false): Promise<AlertDelivery> {
+  return new Promise((resolve) => {
+    // OS permission prompts can outlive the editor. Never block a save or a timer.
+    const timeout = setTimeout(() => resolve('unconfirmed'), 30000);
+    timeout.unref();
+    function finish(result: 'sent' | 'unavailable') {
+      clearTimeout(timeout);
+      resolve(result);
+      if (result === 'unavailable') console.error('Desktop budget notification unavailable.');
+      if (quitting || desktopUnavailable === (result === 'unavailable')) return;
+      desktopUnavailable = result === 'unavailable';
+      if (budgets.current && !main.isDestroyed())
+        main.webContents.send('budget-update', { ...budgets.current, alerts: [], desktopUnavailable });
+    }
+    try {
+      if (!Notification.isSupported()) return finish('unavailable');
+      const notification = new Notification({ title, body });
+      notification.once('show', () => finish('sent'));
+      notification.once('failed', () => finish('unavailable'));
+      if (!test)
+        notification.on('click', () => {
+          if (!quitting) showMain('timers');
+        });
+      notification.show();
+    } catch {
+      finish('unavailable');
+    }
+  });
+}
 function boot() {
   registerAssets();
   app.on('child-process-gone', (_, details) => recordFailure(details.type + ' ' + details.reason));
-  app.setAppUserModelId('app.clockstitch.timetracker');
+  app.setAppUserModelId(notificationId);
   if (process.platform === 'win32' && app.isPackaged) {
     const link = join(
       app.getPath('appData'),
@@ -861,11 +1007,11 @@ function boot() {
       const info = shell.readShortcutLink(link);
       if (
         info.target.toLowerCase() === process.execPath.toLowerCase() &&
-        info.appUserModelId !== 'app.clockstitch.timetracker'
+        info.appUserModelId !== notificationId
       )
         shell.writeShortcutLink(link, 'update', {
           target: process.execPath,
-          appUserModelId: 'app.clockstitch.timetracker',
+          appUserModelId: notificationId,
         });
     } catch {
       /* No Start menu shortcut, e.g. portable installation. */
@@ -926,6 +1072,131 @@ function boot() {
     return calendar.handle(task);
   });
   backups = new BackupClient(dir);
+  budgets = new BudgetMonitor({
+    clock: Date.now,
+    schedule(delay) {
+      clearTimeout(budgetTimer);
+      if (delay !== undefined && !quitting) {
+        budgetTimer = setTimeout(() => {
+          if (!quitting) void budgets.tick();
+        }, delay);
+        budgetTimer.unref();
+      }
+    },
+    snapshot: () => service.snapshot(),
+    load: async (now) => (await backups.run({ kind: 'meters', now })).meters,
+    claim: (keys) => service.claimBudgetAlerts(keys),
+    publish(update) {
+      if (quitting) return;
+      for (const alert of update.alerts) {
+        if (!alert.desktop) continue;
+        const project = service.snapshot().projects.find((p) => p.id === alert.projectId);
+        if (project)
+          void desktopBudgetAlert(
+            (sanitizeLabel(project.name) || 'Project') + ' · Hour budget',
+            alert.message,
+          );
+      }
+      for (const w of [main, mini])
+        if (w && !w.isDestroyed()) w.webContents.send('budget-update', { ...update, desktopUnavailable });
+    },
+  });
+  let firstBudgetRead = true;
+  ipcMain.handle('budgets', (e) => {
+    trusted(e);
+    // Catch up on a startup alert once. Reloading a renderer or opening
+    // the mini timer should only restore the meters.
+    const initial = firstBudgetRead && e.sender === main.webContents;
+    if (initial) firstBudgetRead = false;
+    const update = budgets.current;
+    if (!update) return;
+    return { ...update, desktopUnavailable, alerts: initial ? update.alerts : [] };
+  });
+  function alertEditor(e: IpcMainInvokeEvent) {
+    trusted(e);
+    if (e.sender !== main.webContents || quitting) throw Error('Use the main window to test alerts.');
+  }
+  ipcMain.handle('check-alert-permission', (e) => {
+    alertEditor(e);
+    return checkAlertPermission();
+  });
+  ipcMain.handle('open-notification-settings', async (e) => {
+    alertEditor(e);
+    const url =
+      process.platform === 'darwin'
+        ? 'x-apple.systempreferences:com.apple.Notifications-Settings.extension'
+        : process.platform === 'win32'
+          ? 'ms-settings:notifications'
+          : null;
+    if (!url) return false;
+    try {
+      await shell.openExternal(url);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  ipcMain.handle('test-budget-alert', (e) => {
+    alertEditor(e);
+    testingAlert ??= testAlert().finally(() => {
+      testingAlert = undefined;
+    });
+    return testingAlert;
+  });
+  ipcMain.handle('billing-report', async (e, request, revision) => {
+    trusted(e);
+    if (e.sender !== main.webContents || quitting) throw Error('Use the main window for reports.');
+    if (service.snapshot().revision !== revision) throw Error('History changed');
+    const query = billingQuerySchema.parse(request);
+    const reply = await backups.run({ kind: 'billing-report', query });
+    if (service.snapshot().revision !== revision) throw Error('History changed');
+    if (!reply.report) throw Error('Could not calculate this report.');
+    return reply.report;
+  });
+  ipcMain.handle('billing-csv', async (e, request, revision): Promise<TransferResult> => {
+    trusted(e);
+    if (e.sender !== main.webContents) throw Error('Use the main window for billing CSV.');
+    const state = service.snapshot();
+    if (transferring || quitting || state.pending) return { error: 'Finish the current request first.' };
+    if (state.revision !== revision) return { error: 'The report changed. Try again.' };
+    const { trackingOnly: requestedTime, ...query } = reportExportSchema.parse(request);
+    // Never expand the export chosen in the window if a policy changes at midnight.
+    const trackingOnly = requestedTime || !hasBillableProject(state, Date.now());
+    const hidden = !!state.billing?.hideAmounts;
+    transferring = true;
+    try {
+      const result = await dialog.showSaveDialog(main, {
+        title: trackingOnly
+          ? 'Export tracked time'
+          : hidden
+            ? 'Export billing hours only'
+            : 'Export billing hours, rates and amounts',
+        defaultPath:
+          'Clockstitch-' +
+          (trackingOnly ? 'time-' : hidden ? 'hours-' : 'billing-') +
+          query.period +
+          '-' +
+          dateKey(query.day) +
+          '.csv',
+        filters: [{ name: 'CSV', extensions: ['csv'] }],
+      });
+      if (result.canceled || !result.filePath || quitting) return { canceled: true };
+      if (service.snapshot().revision !== revision)
+        return { error: 'The report changed. Review it and try again.' };
+      const reply = await backups.run({
+        kind: 'billing-csv',
+        query,
+        file: result.filePath,
+        hidden,
+        trackingOnly,
+      });
+      return reply.error ? { error: reply.error } : {};
+    } catch {
+      return { error: 'Could not export this report. Try another folder.' };
+    } finally {
+      transferring = false;
+    }
+  });
   ipcMain.handle('transfer', (e, op) => {
     trusted(e);
     if (e.sender !== main.webContents || (op !== 'import' && op !== 'export'))
@@ -953,13 +1224,24 @@ function boot() {
     }
     dialog.showErrorBox('Unable to enable local access', error.message);
   });
-  ipcMain.handle('snapshot', (e) => {
+  ipcMain.handle('snapshot', (e, knownRevision) => {
     trusted(e);
-    return service.snapshot();
+    const state = service.snapshot();
+    return state.revision === knownRevision ? undefined : state;
   });
-  ipcMain.handle('history', (e, day, revision) => {
+  ipcMain.handle('history', (e, day, revision, format) => {
     trusted(e);
-    return service.history(day, revision);
+    const entries = service.history(day, revision);
+    if (format !== 'blocks' || !entries.length) return entries;
+    // Copy strings through the isolated preload instead of thousands of
+    // individual objects. Bound each string, even on busy weeks.
+    const blocks: string[] = [];
+    for (let i = 0; i < entries.length; i += 512) blocks.push(JSON.stringify(entries.slice(i, i + 512)));
+    return { blocks };
+  });
+  ipcMain.handle('edit-bounds', (e, projectId, entryId, start, end, revision) => {
+    trusted(e);
+    return service.editBounds(projectId, entryId, start, end, revision);
   });
   ipcMain.handle('setup', (e) => {
     trusted(e);
@@ -1049,6 +1331,15 @@ function boot() {
   calendarTimer = setInterval(checkCalendar, 15000);
   main.webContents.once('did-finish-load', () => void calendarReady.then(checkCalendar));
   powerMonitor.on('resume', checkCalendar);
+  const disconnectAllAssistants = () => {
+    const s = service.snapshot();
+    if (!s.clients?.length) return;
+    try {
+      service.dispatch(s.revision, { kind: 'disconnectAll' });
+    } catch {
+      /* Concurrent update or restore; user can retry. */
+    }
+  };
   tray = new Tray(trayImage(0));
   tray.on('click', () => showMini(true));
   tray.on('right-click', () =>
@@ -1057,6 +1348,12 @@ function boot() {
         { label: 'Open Clockstitch', click: () => showMain('timers') },
         { label: 'Time entries', click: () => showMain('history') },
         { label: 'Settings', click: () => showMain('settings') },
+        ...(service.snapshot().clients?.length
+          ? [
+              { type: 'separator' as const },
+              { label: 'Disconnect all assistants', click: disconnectAllAssistants },
+            ]
+          : []),
         { type: 'separator' },
         { label: 'Quit Clockstitch', click: () => app.quit() },
       ]),
@@ -1087,6 +1384,8 @@ function boot() {
               submenu: [
                 { label: 'Open timers', accelerator: 'CmdOrCtrl+1', click: () => showMain('timers') },
                 { label: 'Mini timer', accelerator: 'CmdOrCtrl+Shift+T', click: () => showMini() },
+                { type: 'separator' },
+                { label: 'Disconnect all assistants', click: disconnectAllAssistants },
               ],
             },
             { label: 'File', submenu: [{ role: 'close' }] },
@@ -1094,7 +1393,10 @@ function boot() {
             { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
             {
               label: 'Help',
-              submenu: [{ label: 'Local backups and integrations', click: () => showMain('settings') }],
+              submenu: [
+                { label: 'What’s new', click: () => showMain('highlights') },
+                { label: 'Local backups and integrations', click: () => showMain('settings') },
+              ],
             },
             { role: 'windowMenu' },
           ]
@@ -1105,6 +1407,9 @@ function boot() {
                 { label: 'Open timers', accelerator: 'CmdOrCtrl+1', click: () => showMain('timers') },
                 { label: 'Mini timer', accelerator: 'CmdOrCtrl+Shift+T', click: () => showMini() },
                 { label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => showMain('settings') },
+                { type: 'separator' },
+                { label: 'Disconnect all assistants', click: disconnectAllAssistants },
+                { type: 'separator' },
                 { role: 'quit' },
               ],
             },
@@ -1113,7 +1418,10 @@ function boot() {
             { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
             {
               label: 'Help',
-              submenu: [{ label: 'Local backups and integrations', click: () => showMain('settings') }],
+              submenu: [
+                { label: 'What’s new', click: () => showMain('highlights') },
+                { label: 'Local backups and integrations', click: () => showMain('settings') },
+              ],
             },
             { role: 'windowMenu' },
           ],
@@ -1150,6 +1458,7 @@ function boot() {
     if (!quitting && result.response === 1) showMain('history');
   });
   const trackPower = (event: Parameters<typeof power>[0]) => () => {
+    if (!quitting && (event === 'resume' || event === 'unlock-screen')) void budgets.tick();
     void power(event).catch(() => recordFailure('Unable to show the time review prompt'));
   };
   powerMonitor.on('suspend', trackPower('suspend'));
@@ -1181,6 +1490,8 @@ async function prepareToQuit() {
 function closeResources() {
   clearInterval(calendarTimer);
   calendar?.close();
+  clearTimeout(budgetTimer);
+  budgets?.close();
   bridge?.stop();
   service?.close();
   tray?.destroy();

@@ -4,7 +4,7 @@
 
 [Main pages](#main-pages) · [Integrations](#integrations) · [Mini timer](#mini-tracker) · [Tracking](#tracking) · [Time entries](#time-entries) · [Data and access](#data-and-access)
 
-Explore 41 screenshots of the desktop app, including six views of the mini timer. Select any image to see it at full size.
+Explore 43 screenshots of the desktop app, including six views of the mini timer. Select any image to see it at full size.
 
 The gallery uses sample projects and a fixed clock. The sample update banner shows the background download feature in development. See the [latest release](https://github.com/clockstitch/clockstitch/releases/latest) for what’s available to download.
 
@@ -45,6 +45,16 @@ The gallery uses sample projects and a fixed clock. The sample update banner sho
 ### Settings
 
 [![Settings](settings.png)](settings.png)
+
+### What’s new
+
+[![Release highlights and setup shortcuts](whats-new.png)](whats-new.png)
+
+### Release history
+
+Development builds show pending highlights under **Unreleased**. The release workflow replaces that label with the version people install.
+
+[![Browse highlights by version](release-history.png)](release-history.png)
 
 ### Local backups
 
@@ -118,11 +128,19 @@ These screens show [guided setup](../docs/guide.md#guided-setup), individual ass
 
 [![Edit project](edit-project.png)](edit-project.png)
 
+### Project billing and rounding
+
+[![Studio bills $100 an hour and rounds each entry up to 30 minutes](project-billing.png)](project-billing.png)
+
+### Monthly hour budget
+
+[![Studio flags charges over 20 billable hours a month for review](project-budget.png)](project-budget.png)
+
 ## Time entries
 
-### Add time · Hours
+### Add time · Hours and minutes
 
-[![Add time · Hours](add-time.png)](add-time.png)
+[![Add time · Hours and minutes](add-time.png)](add-time.png)
 
 ### Add time · Date, start and note
 

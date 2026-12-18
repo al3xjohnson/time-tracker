@@ -2,7 +2,7 @@
 
 # Clockstitch
 
-Run a timer for each project on Windows or macOS. When timers overlap, Clockstitch gives each project its full time and counts the overlap once in your daily total. Track time offline without an account.
+Run a timer for each project on Windows or macOS. Each project gets its full time. When timers overlap, Clockstitch also shows how much time elapsed. Track time offline without an account.
 
 [![Desktop CI](https://github.com/clockstitch/clockstitch/actions/workflows/desktop.yml/badge.svg)](https://github.com/clockstitch/clockstitch/actions/workflows/desktop.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-087959)](LICENSE)
@@ -39,7 +39,9 @@ Stop if the hashes differ, your computer reports malware or an administrator blo
 
 ### Start your first timer
 
-Choose **Create your first project**, enter a name, check **Start timer now** and select **Create project**. To keep a project at the top of the list, click its name and choose **Color, icon and pin → Pin to top**.
+Choose **Create your first project**, enter a name, check **Start timer now** and select **Create project**. To change the order, drag a project by the grip at the left of its row in **Projects**, or focus the grip and use the arrow keys. Timers and the mini timer follow the same order.
+
+Open **Color and icon** to choose from 12 colors and 24 icons. Preview your choice beside the project name in [light](screenshots/project-light.png) or [dark](screenshots/project-dark.png) mode. The mini timer shows the same icon. New projects suggest the least used color among active projects.
 
 [![Timers with two projects running alongside two stopped projects](screenshots/timers.png)](screenshots/README.md)
 
@@ -51,19 +53,28 @@ Open the [mini timer](screenshots/README.md#mini-tracker) from the Windows syste
 
 ### Add or correct time
 
-- **Missed a timer?** Choose [**Add time**](screenshots/add-time.png), select a project and enter a duration. Both `1.5` and `1:30` mean an hour and a half. Review the suggested time range before saving.
+- **Missed a timer?** Choose [**Add time**](screenshots/add-time.png), select a project and enter a duration. Enter hours and minutes separately, or type `1.5` or `1:30` in Hours for an hour and a half. Review the suggested time range before saving.
 - **Left a timer running?** Stop it, then select the entry in **Time entries → List** or the [Timeline](screenshots/day.png). Edit the duration or choose **Adjust times** to set the exact start and end.
+- **Just stopped a 15-minute timer and meant to record 30 minutes?** Enter 30 minutes. If extending the end would run into the future or another entry on the project, Clockstitch previews an earlier start. If neither range fits, you can use the longest available duration or adjust the times yourself. Nothing moves until you save.
 - **Deleted an entry by mistake?** For a finished entry on an active project, choose **Undo** at the top of **Time entries** before making another change or quitting.
 
 ### Read your totals
 
-If you track one project from 9 to 10 and another from 9:30 to 10:30, [**Reports**](screenshots/reports.png) shows **1 hour 30 minutes elapsed** and **2 project hours**. Each project gets its full hour.
+Select **View today’s report** in Timers to open [**Reports**](screenshots/reports-day.png) for today. **Tracked hours** adds up your time across projects. If you track one project from 9 to 10 and another from 9:30 to 10:30, you’ll see **2 hours tracked**. A note shows **1 hour 30 minutes elapsed** and the **30 minutes** added by overlapping timers.
 
-Choose **Day** or **Week**. Click the date range to [pick another week](screenshots/week-picker.png). Weeks start on Monday unless you enable **Settings → Start weeks on Sunday**.
+Choose **Day**, **Week** or **Month**. In **Week** and **Month**, switch between **Bars** and **Lines**. Each view remembers your choice. Select a day on the weekly graph to see its projects. Click the date range to [pick another week](screenshots/week-picker.png). Weeks start on Monday unless you enable **Settings → Start weeks on Sunday**.
+
+### Set a project rate or hour budget
+
+If no active project is billable today, Clockstitch shows tracked time only. Use **Projects → Set budget** for hour limits and alerts. **Export time CSV** in Reports gives you tracked hours by project and date.
+
+To start billing, select a project’s name in **Projects**, open **Billing** and turn on **Billable project**. Save to show billing across the app from the effective date. Each project can have its own rate and rounding rule. Tracking stays exact, even when five minutes rounds up to half an hour or down to zero.
+
+Use **Reports → Month** to compare estimated earnings, see a month-end projection and review extra hours. For screen sharing, turn on **Settings → Billing → Hide financial amounts**. The [billing guide](docs/guide.md#project-billing-and-hour-budgets) explains effective dates, caps, privacy and exports.
 
 ### Review meeting time in this development build
 
-Open **Settings → Integrations** to [connect Google Calendar or Outlook, or import an .ics file](docs/guide.md#review-meeting-time). Add multiple accounts, choose calendars for each and optionally set a default project per calendar. The count beside **Time entries** shows meetings still waiting for review. Choose **Meeting review** to adjust the project, minutes or note, then log billable or non-billable time, defer or skip the meeting. A calendar event alone never adds time.
+Open **Settings → Integrations** to [connect Google Calendar or Outlook, or import an .ics file](docs/guide.md#review-meeting-time). Add multiple accounts, choose calendars for each and optionally set a default project per calendar. The count beside **Time entries** shows meetings still waiting for review. Choose **Meeting review** to adjust the project, minutes or note, then log the time, defer or skip the meeting. On a billable project, choose whether to bill it. A calendar event alone never adds time.
 
 ## Keyboard shortcuts
 

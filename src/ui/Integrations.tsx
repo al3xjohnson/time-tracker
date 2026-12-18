@@ -24,7 +24,7 @@ import {
   type ClientAccess,
 } from '../model';
 import { CalendarSettings } from './Meetings';
-import { Heading, api, span, type UI } from './shared';
+import { dateFormatter, Heading, api, span, type UI } from './shared';
 import { Dialog } from './Dialogs';
 
 function CopyButton({
@@ -230,13 +230,12 @@ const verbs = {
   delete: 'Deleted time',
 };
 const icons = { start: Play, stop: Square, create: FolderPlus, add: Clock3, edit: Pencil, delete: Trash2 };
-const stamp = (ms: number) =>
-  new Date(ms).toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+const stamp = dateFormatter({
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
 function Changes({ ui, activity }: { ui: UI; activity: Activity[] }) {
   const [selection, setSelection] = useState<{ id: number; revision: number }>();
   const timer =
@@ -305,12 +304,19 @@ function Changes({ ui, activity }: { ui: UI; activity: Activity[] }) {
           <p className="dialogcopy">
             {timer.op === 'start' ? (
               <>
-                Undoing this start will remove all time since <b>{timer.project}</b> started at{' '}
-                {stamp(timer.at)}.
+                Undoing this start will remove all time since{' '}
+                <b>
+                  <bdi>{timer.project}</bdi>
+                </b>{' '}
+                started at {stamp(timer.at)}.
               </>
             ) : (
               <>
-                Resuming <b>{timer.project}</b> will count all time since {stamp(timer.end ?? timer.at)}.
+                Resuming{' '}
+                <b>
+                  <bdi>{timer.project}</bdi>
+                </b>{' '}
+                will count all time since {stamp(timer.end ?? timer.at)}.
                 {timer.overlap === 'running' &&
                   ' Other timers will keep running. Each project will count the shared time.'}
                 {timer.overlap === 'recorded' &&
@@ -453,10 +459,10 @@ function NewConnection({ ui, onClose }: { ui: UI; onClose: (name?: string) => vo
   );
 }
 
-export function Bot({ ui }: { ui: UI }) {
+export function Bot({ ui, back }: { ui: UI; back?: { label: string; go: () => void } }) {
   const { clients = [], activity = [] } = ui.state;
   const [history, setHistory] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(!!back && !clients.length);
   const addButton = useRef<HTMLButtonElement>(null);
   const [opened, setOpened] = useState<string>();
   const [confirm, setConfirm] = useState<
@@ -470,9 +476,9 @@ export function Bot({ ui }: { ui: UI }) {
   const close = () => setConfirm(undefined);
   return (
     <>
-      <button className="tlink back-settings" onClick={() => ui.go('settings')}>
+      <button className="tlink back-settings" onClick={back?.go ?? (() => ui.go('settings'))}>
         <ChevronLeft />
-        Back to settings
+        {back?.label ?? 'Back to settings'}
       </button>
       <Heading title="Integrations" sub="Connect calendars and assistants on this computer." />
       <CalendarSettings ui={ui} />
@@ -503,6 +509,7 @@ export function Bot({ ui }: { ui: UI }) {
           <NewConnection
             ui={ui}
             onClose={(chosen) => {
+              if (!chosen && back && !clients.length) return back.go();
               setAdding(false);
               setOpened(chosen);
               if (!chosen) requestAnimationFrame(() => addButton.current?.focus());

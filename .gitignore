@@ -20,3 +20,9 @@ backup-destination.json*
 *.exe
 __pycache__/
 /*-concepts.zip
+
+# Local Eudoxus and MCP configuration
+/.agents/plugins/eudoxus/mcp_config.json
+/.agents/plugins/eudoxus/plugin.json
+/.codex/config.toml
+/.mcp.json

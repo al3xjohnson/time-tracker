@@ -2,6 +2,14 @@
 
 [Back to Clockstitch](../README.md) · [Release notes](../CHANGELOG.md) · [Screenshots](../screenshots/README.md)
 
+## What’s new
+
+Open **Settings → What’s new** or **Help → What’s new** for highlights and current setup shortcuts. **Release history** is read-only. Select a version or use **Newer** and **Older** to browse releases offline. Choose **Back to What’s new** to set up a feature.
+
+A dot on Settings means there are unread highlights. Opening What’s new clears it on this computer. A backup warning takes priority over the dot. You can still open What’s new from Settings.
+
+After an update, your first visit shows highlights since the version you last read. It may also show featured items and tips labeled with their earlier version. Reopen What’s new to see the full overview and current setup shortcuts.
+
 ## Skipping versions
 
 Starting with Clockstitch 0.5.0, you can go straight to the latest release. When a database upgrade is needed, Clockstitch saves and verifies a local **Before update** backup and applies the missing changes in order. Running timers keep their original start times. If the backup fails, check free space and folder permissions and reopen Clockstitch. If an upgrade is interrupted, reopen the app to retry.
@@ -38,18 +46,98 @@ Clockstitch reads selected calendars at launch and every five minutes while runn
 
 1. In **Time entries → Meeting review**, select a meeting. The list combines calendars and files across dates. Invitations with the same occurrence identifier appear once. The last active project used for a series takes priority over a calendar default. If calendars suggest different projects with no previous choice, choose a project yourself. When there is only one active project, Clockstitch can preselect it.
 2. Check that you attended, choose the project and correct the start, minutes and note. The meeting title initially fills the note. An existing entry on the same project blocks overlapping time. Another project requires explicit confirmation.
-3. Choose **Bill time** or **Log as non-billable** to create a stopped time entry. Both count toward tracked hours. Billing status is a reporting label. Clockstitch does not issue an invoice or charge anyone. **Remind in 15 min** keeps the meeting pending. **Skip meeting** dismisses that occurrence without adding time.
-4. Use **List** to edit the billing label on a classified entry. Reports split the selected period into billable, non-billable and unclassified time when any entries have a label. Unclassified includes older entries and ordinary timers.
+3. Choose **Log time** to create a stopped time entry. If the project is billable on that date, choose **Bill time** to apply its rate, rounding and budget, or **Log as non-billable** to record 0 billable minutes. Both count toward tracked hours. Clockstitch does not issue an invoice or charge anyone. **Remind in 15 min** keeps the meeting pending. **Skip meeting** dismisses that occurrence without adding time.
+4. Use **List** to edit the entry. **Billable time** works as it does for any other entry: set the minutes yourself or choose **Reset to automatic**.
 
 Calendar settings, connections, cached invitations and decisions stay on this device outside tracker backups. Clockstitch uses macOS Keychain or Windows DPAPI to protect credentials, account labels, calendar names and IDs, and cached meeting titles and times. If secure storage is locked, unlock it and reopen Clockstitch. Earlier copies of the calendar cache and original .ics files may still contain readable details.
 
-Review the note before logging a meeting. The title is filled in for you and will be readable in your history, backups and CSV exports if you keep it. Logged time, billing labels, notes and opaque meeting identifiers are in tracker backups. CSV includes the optional `Billing` field (`billable`, `non-billable` or blank) and omits meeting identifiers. The development build upgrades the local tracker database on first open. Back up your data before switching builds because older versions cannot open an upgraded database.
+Review the note before logging a meeting. The title is filled in for you and will be readable in your history, backups and CSV exports if you keep it. Logged time, billable minutes, notes and opaque meeting identifiers are in tracker backups. Versions without calendar review cannot restore a backup that contains logged meetings. CSV exports omit meeting identifiers. The development build upgrades the local tracker database on first open. Back up your data before switching builds because older versions cannot open an upgraded database.
+
+## Project billing and hour budgets
+
+Clockstitch shows tracked time only when no active project is billable today. You can set tracked budgets, receive alerts and review extra time. Rates, billing comparisons, earnings and billing exports stay hidden, even when you look at older reports.
+
+To start billing, select a project’s name in **Projects**, open [**Billing**](../screenshots/project-billing.png) and turn on **Billable project**. Save your changes. When the effective date arrives, the **Billing** column in Projects and **Settings → Billing** appear automatically. Turning off billing for the last billable project or archiving it hides these views. Your time entries and saved rules stay intact.
+
+Select the budget meter or **Set budget** to open [**Budget**](../screenshots/project-budget.png). Edit the project name in **Details**. Billing and Budget show the name in the title. You can switch sections and save all changes at once.
+
+You can make a project billable without a rate or enter an hourly rate and currency to see estimated earnings. An empty rate leaves those hours unpriced. A zero rate is an explicit price.
+
+Choose **Apply changes from** to set the start date for your edits. Billing and Budget share this date. **Current since** shows when the settings in use today took effect. **Next change** shows when the next saved settings will take over. Earlier work keeps its previous settings. Choose a future date to schedule a new rate, or an earlier date to apply settings to work you already recorded. Choose **View history** to load a past, current or scheduled version. If you have unsaved edits, you can still view the dates. Save or reset the edits before loading another version. Saving on an existing date replaces that version until the next saved date. Shared rounding defaults have their own history.
+
+### Round billable time
+
+**Settings → Billing → Default rounding** starts off. Each billable project can inherit that rule, choose its own or turn rounding off.
+
+In **Projects**, open a project’s **Billing** cell. Choose **Round up**, **Nearest** or **Round down** to reveal **Increment** and **Round each**. Select **Time entry** or **Project day**. The preview compares both choices using the same three entries.
+
+Choose a preset or a whole number of minutes from 1 to 1,440. Nearest rounds ties up. Six minutes rounds to ten with nearest ten. Five minutes rounds to 30 with round up to 30, or zero with round down to 30. Your timeline keeps the actual interval in every case.
+
+| Rounding up to 30 minutes | Three calls of 5, 6 and 15 minutes on the same project and day |
+| --- | --- |
+| Project day | Add the 26 minutes, then round once to 30 minutes. |
+| Time entry | Round each call separately, for 90 minutes in total. |
+
+Tracked time splits at local midnight. With per-entry rounding, a call from 11:55 PM to 12:05 AM counts as five tracked minutes each day and one 30-minute charge on the start date, at that date’s rate. Project-day rounding groups each day’s share separately. Weeks and months add up the calculated charges without rounding them again.
+
+When adding or editing time, choose **Override** and enter whole billable minutes, including zero. **Reset to automatic** removes the exception. With project-day rounding, overrides appear separately as **Manual**. The other entries are rounded together.
+
+In **Time entries**, select **By day** in the **Billable** column to see the calculation. When several entries share a charge, the most recent one shows the **day total** and the entry count. Earlier rows say **Included in daily total**. Select the count or that label to see the same calculation. For entries under a minute, the duration editor shows the recorded seconds even when the hours and minutes are zero. The list, timeline and editors show time only. Open **Reports** to see earnings and amounts pending review.
+
+### Watch a budget
+
+In the project’s **Budget** section, enable **Hour budget** for a weekly, monthly, quarterly, custom or lifetime allowance. Custom ranges include both dates. Weeks use your week-start preference. Recurring budgets restart automatically. **Tracked hours** counts actual work. **Billable hours** measures calculated time before any cap so you can see how far over you went.
+
+Under **Alert me at**, select a percentage to turn its alert on or off. Each choice shows when it will fire. For a 20-hour budget, the defaults of 80%, 90% and 100% mean 16, 18 and 20 hours. Choose **+ Custom**, enter a whole percentage from 1 to 100 and select **Add**. Repeat for up to ten different percentages in total. **Alert only when over budget** clears the percentages and keeps the first alert after you exceed the budget. **Use defaults** restores the three starting alerts.
+
+While a timer runs, the meter previews what stopping now would use and can warn about the next billing increment. Use **Stop** on the project row to finish the timer. **Keep running** dismisses the warning.
+
+Changing the limit starts a new set of alerts. If you’ve passed several thresholds, Clockstitch sends the most urgent alert once, then watches for later crossings. Editing a rate or reopening the app keeps the alert history for that period.
+
+Turn on **Send desktop alerts** to receive warnings while Clockstitch is running in the background. Select **Test alert** to check delivery without changing tracked time or using up a budget warning. If the alert doesn’t appear, check the app’s notification permission and your system’s focus settings.
+
+- **Warn only** keeps the whole bill.
+- **Flag for review** on a tracked budget highlights the extra time. Choose **Mark reviewed** to acknowledge it. Charges stay the same.
+- **Flag for review** on a billable budget holds back only the excess. In **Reports**, select **Review overages** and choose **Bill excess** or **Exclude**. Use **Reopen review** to reconsider.
+- **Cap billable hours** is available only for billable budgets. It limits billable time and preserves the entire tracked interval.
+
+For example, 19 hours plus three six-minute calls gives 19h 18m tracked. Rounding each call up to half an hour gives 20h 30m calculated. Against a 20-hour billable budget at $100/hour, review shows $2,000 estimated and $50 pending. A hard cap leaves 20h billable and shows the extra 30 minutes separately.
+
+### Read and share a report
+
+Choose **Day**, **Week** or **Month** in **Reports**, then pick a date. When a project has billing or a budget, Reports opens on **Month** by default. With billing active, use **Tracked**, **Billable** or **Estimated** under **Hours compared** to sort projects. Select the same heading again to reverse the order.
+
+**Tracked hours** adds up all projects. When timers overlap, a note shows how much time the overlap added. If the elapsed and tracked totals differ at minute precision, the note also shows the elapsed time. For example, two projects running from 9 to 10 give you two tracked hours and one hour elapsed.
+
+Open a project row to inspect its details. Opening another project closes the first one. On narrow screens, expand a project to see its billing details. When billing is on, each budget bar says whether it counts tracked or billable hours. It shows the full amount over the limit. The review banner shows only the time still awaiting a decision.
+
+- **Day** lists the individual time entries with their times, notes and durations. An overnight entry shows only the time worked on the selected day. The budget bar shows how much of the project’s allowance remains.
+- **Week** and **Month** show the budget chart and alert thresholds inside the project row. Use **Daily breakdown** to open a day. Projects with budgets but no time in the report appear below the tracked projects.
+- A budget follows its own reset dates. A weekly budget can include work from the previous month. The chart counts completed work through today or the end of the selected report, whichever came first. It includes time beyond a billing cap. The dates beside the thresholds show when usage reached each percentage of the displayed limit.
+
+**Week** starts with **Bars** for each day. **Month** starts with **Lines** for the last six months. On a small screen, use the **Bars** or **Lines** dropdown to change the chart style. Use **Hide chart** to make more room for projects. **Show chart** or selecting a monthly chart brings it back. Clockstitch remembers chart visibility and style separately for Week and Month. Select a day on the weekly graph to open its report, or a month on the trend to update the totals and project list.
+
+- Choose **Tracked** to see project hours, including overlapping timers. **Billable** reflects rounding and hard caps. **Earnings** is available when amounts are visible and the graph includes priced work. A gap means no priced work in that currency. A point at zero means a zero charge.
+- Choose **Compare hours** to see tracked and billable time side by side as bars or as solid and dashed lines.
+- Week and **6-month trend** use one project list beside the chart. On narrow screens the chart moves above the list. Select the colored checkbox beside a project to show or hide it on the chart. Select the name or arrow to open its details. Hiding the chart gives the list the full width of the report.
+- When multiple projects contribute, up to five appear on the chart by default, ranked across the full week or six months. Use **Total only** or **Show all** to change them together. With more than five projects, choose **Top 5** to restore the default selection. The total includes every project. Hidden projects share a gray section of each stacked bar.
+- Hover over a day or month, or focus it with the keyboard, to preview its date and total on the chart. Project hours, earnings and budgets stay on the selected report until you click or press Enter. Under **Other months**, select a project to visit the latest month it contributed to the chart.
+
+On **Month**, choose **Project mix** beside **6-month trend** to see each project’s share of tracked hours, billable hours or earnings. The percentages appear beside the projects in the same list. Select a slice or a project row to open its details and highlight its share in the chart. Select it again to return to the total. Open **How totals are calculated** to check how overlap, rounding and budgets affect the totals.
+
+Earnings charts compare one currency at a time. Running timers contribute tracked time. Unpriced work and pending billable overages stay out of earnings. Estimates do not record payments. For the current month, the projection uses each active project’s average calculated hours per calendar day through today, then applies scheduled rates and available billable allowances to the remaining days. There is no currency conversion.
+
+When billing is inactive, **Export time CSV** saves tracked hours by project and local date for the selected day, week or month. Overnight work splits at midnight. This summary leaves out notes. Use **Settings → Data & backups → Export CSV** for all entries with timestamps and notes.
+
+**Export billing CSV** uses the same calculations as the selected report. Calculated hours show time before a hard cap. Eligible hours are the portion included after caps, exclusions and pending billable reviews. Daily rounding produces a project-day row. Notes stay out of this export.
+
+Select **Hide amounts** on Reports before screen sharing. This also turns on **Settings → Billing → Hide financial amounts**. Rates and earnings disappear, and you can still compare hours and budgets. **Export hours CSV** omits rates, currencies and monetary values. Turn amounts back on for a priced file. Full backups still contain rates. The ordinary [transfer CSV](#move-projects-and-entries-with-csv) keeps original timestamps and notes and omits billing details. Connected assistants do not receive rates, estimates or billing overrides.
 
 ## Local backups and restore
 
 Open **Settings → Manage backups**. Clockstitch saves your work immediately in SQLite. It checks for changes at launch, every 30 seconds while running and when you quit. While a timer is active, it also makes an hourly backup. Backups require no account, network or background service. Each computer has its own history.
 
-- **Back up now** saves a separate, verified SQLite file even while timers are running. It includes projects, archived projects, pinned choices, time entries, notes, and the settings for seconds, week start and number shortcuts.
+- **Back up now** saves a separate, verified SQLite file even while timers are running. It includes projects, archived projects, project order, time entries, notes, rates, billing rules, hour budgets, manual overrides, review decisions and display preferences.
 - **Open folder** opens the `Backups` folder beside the local database. Clockstitch keeps the 10 newest automatic files plus the latest one from each of the most recent 30 days with backups. Manual, **Before update**, **Before import** and **Before restore** copies stay until you confirm deletion. Automatic copies are managed by retention.
 - **Restore** previews a saved file. **Restore from file** opens a copy you moved elsewhere, including a backup from your other computer. Restoring replaces the local history. It does not merge two histories.
 
@@ -57,11 +145,11 @@ Check the date, project and time entry counts, and running timers before choosin
 
 Clockstitch verifies the backup again and saves a **Before restore** copy of your current work before making changes. If either check fails, it leaves your current records alone. To undo a restore, select the corresponding **Before restore** copy and review it. If the live database is unreadable and SQLite reports corruption at startup, choose **Choose a backup…**. After confirmation Clockstitch puts the damaged files in a separate `Recovery-` folder in the data directory and starts from the selected backup.
 
-**Protect against drive failure.** The automatic files share the drive with the database. Use **Back up now → Open folder** and copy the new manual `.sqlite` file to a separate private drive periodically. The files include notes and have no separate encryption. Only restore files you trust.
+**Protect against drive failure.** The automatic files share the drive with the database. Use **Back up now → Open folder** and copy the new manual `.sqlite` file to a separate private drive periodically. The files include notes and any rates and have no separate encryption. Only restore files you trust.
 
 ### Copy backups to OneDrive or Google Drive
 
-1. Set up your sync app and create a private folder on this computer. Use a separate folder for each computer. Backup files include notes and have no separate encryption.
+1. Set up your sync app and create a private folder on this computer. Use a separate folder for each computer. Backup files include notes and any rates and have no separate encryption.
 2. In **Settings → Backup destination → Choose folder**, select that folder. Review the path and cleanup choice, then select **Save copies**. Clockstitch makes a manual backup immediately and copies new verified snapshots there. Earlier backups stay local.
 3. Check **Last copied to folder** in Settings. This confirms a local file copy. Check OneDrive or Google Drive for upload progress. If the folder is unavailable, Clockstitch keeps working locally and retries on its regular checks while the source files are retained.
 4. To recover data, use **Settings → Manage backups → Restore from file**. The picker starts in the selected folder. Make the file available offline if needed. Check the preview before restoring.
@@ -74,9 +162,9 @@ Recommended cleanup keeps the five newest automatic copies and the last copy fro
 
 **Settings → Export CSV** saves all projects, including archived and empty ones, and their time entries. It includes notes. Running timers export through the time of export. Exports preserve instant stops and timers started in the same millisecond as the export. Keep the `Running` column to import zero-length snapshots. Manually added entries need a positive duration. The file uses UTF-8, quoted fields and UTC timestamps. Protect it like a backup.
 
-**Settings → Import CSV** lets you pick a file up to 64 MB and review counts before merging. Clockstitch matches projects by name, preserves existing settings, skips duplicate entries and imports sessions as stopped. It rejects invalid dates, future entries, conflicts within a project and duplicate entries with different billing labels. A failed import leaves the history intact. To undo a merge, open **Manage backups** and restore the **Before import** copy. Use a full backup to move preferences and active timers.
+**Settings → Import CSV** lets you pick a file up to 64 MB and review counts before merging. Clockstitch matches projects by name, preserves existing settings, skips duplicate entries and imports sessions as stopped. It rejects invalid dates, future entries and conflicts within a project. A failed import leaves the history intact. To undo a merge, open **Manage backups** and restore the **Before import** copy. Use a full backup to move preferences and active timers.
 
-For a project list, use only the `Project` column. For time entries include both `Start` and `End` in ISO 8601 with a time zone. Blank dates and notes add a project without any time. Optional columns are `Note`, `Color` (0–6), `Icon` (0–7), `Pinned`, `Archived` and `Running` (flags use 0 or 1). Example file
+For a project list, use only the `Project` column. For time entries include both `Start` and `End` in ISO 8601 with a time zone. Blank dates and notes add a project without any time. Optional columns are `Note`, `Color` (0–6), `Icon` (0–7), `Pinned`, `Archived` and `Running` (flags use 0 or 1). Imported projects join the bottom of the list. `Pinned` is kept for older files and no longer changes the order. Example file
 
 ```csv
 Project,Start,End,Note

@@ -37,18 +37,28 @@ Check the [workflow runs](https://github.com/clockstitch/clockstitch/actions/wor
 ### Approve a release on GitHub
 
 1. Open [Actions → Publish Clockstitch](https://github.com/clockstitch/clockstitch/actions/workflows/publish.yml) and click **Run workflow**. Keep **main**, select **Publish** and choose **patch**, **minor** or **major**. Start the run whenever the changes you want are on main.
-2. Review the proposed version and notes in the run summary. GitHub builds both installers from the selected main commit with the proposed version and runs the full desktop checks, including Windows x64 and ARM64 and both Mac architectures.
+2. Review the proposed version, release notes and [What’s new preview](#release-notes) in the run summary. GitHub builds both installers from the selected main commit with the proposed version and runs the full desktop checks, including Windows x64 and ARM64 and both Mac architectures.
 3. Once the installers and their provenance pass verification, review the final notes, source and workflow. Choose **Review deployments → release → Approve and deploy**. Check the five files on the resulting GitHub release.
 
 **Verify only** is the default. It builds and tests the same candidate and previews the notes without requesting approval, using the signing key, pushing a tag or publishing. To publish later, start a fresh **Publish** run. A merge by itself never creates a release.
 
-The workflow calculates the next version from the highest stable `vX.Y.Z` tag. For example, from `v0.5.0`, patch gives `0.5.1`, minor gives `0.6.0` and major gives `1.0.0`. Every job checks the same Git tree. After approval the publisher rechecks main, the last tag, installer hashes and attestations. It pushes a new tag pointing to a child of the tested main commit. Only that child carries the new version in both package files and the accumulated changelog. The workflow never pushes to main or opens a version PR.
+The workflow calculates the next version from the highest stable `vX.Y.Z` tag. For example, from `v0.5.0`, patch gives `0.5.1`, minor gives `0.6.0` and major gives `1.0.0`. Every job checks the same Git tree. After approval the publisher rechecks main, the last tag, installer hashes and attestations. It pushes a new tag pointing to a child of the tested main commit. Only that child carries the updated package versions, accumulated changelog and in-app highlight history. The workflow never pushes to main or opens a version PR.
 
 Regular pushes to main with an already tagged or superseded version run only quality and visual checks. A manual **Clockstitch desktop** run exercises both installers without publishing.
 
 If main or the previous release changes, start a new run to publish. Installer artifacts are available for seven days. After a publishing failure, inspect tags, drafts and uploads before retrying. If a tag was created, verify its tree and recover the matching draft and assets before starting another release. Never move or reuse a release tag.
 
 ### Release notes
+
+#### What’s new in the app
+
+[Feature PRs](CONTRIBUTING.md#reviewing-whats-new) add unversioned entries to [highlights.json](src/ui/highlights.json). Both **Verify only** and **Publish** run [stage-release.mjs](scripts/stage-release.mjs) to compare those IDs with [highlight-history.json](src/ui/highlight-history.json) from the latest stable tag. For tags predating this file, the checked-in history supplies the baseline. When the previous tag is v0.10.0, the planner retains its two published IDs and fills in the missing v0.10.0 features from that baseline. Subsequent tags carry the corrected ledger.
+
+The workflow groups every new ID under the computed version in catalog order. The summary previews the new entries and setup actions. The same version assignments ship offline in the tested app. Existing IDs keep their original release even when the copy or setup shortcut changes. The What’s new overview starts a new page only for a major version. Minor and patch releases add their highlights to the page for the current major version, so 0.x releases stay together until 1.0.0. With no new IDs, the workflow preserves the history and the unread marker.
+
+Compare the changelog with the catalog, including separate features from the same PR. Before approval, check the preview for missing features, duplicates and outdated actions. Correct any problems in the catalog on main and start a new run. A preview or failed run never consumes pending IDs. There is no manual version assignment or cleanup after publishing.
+
+#### GitHub release notes
 
 No PR title convention or label is required. For a user-facing highlight, add one bullet under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md). Use a heading such as `### Added`, `### Changed` or `### Fixed`. Include the PR number in parentheses, for example `(#123)`, to replace its automatic entry. Keep each bullet on one line. Unchanged bullets from the previous release are omitted.
 
@@ -60,7 +70,15 @@ Maintain the `release` environment with only the `main` branch allowed, the rele
 
 ### Local publishing and rehearsal
 
-The optional local path uses a normal desktop push build. It requires a manually committed, untagged numeric version in both package files and exactly one corresponding non-empty version section in the changelog. A push runs CI. To make that version available to users, run the following from the trusted publishing checkout at the successful main commit, using GitHub CLI with release access. Replace `RUN_ID` with the Actions run number from the end of its URL. Use the run within seven days while the `main` installer artifacts are available.
+The optional local path uses a normal desktop push build. On a clean release branch with the stable tags available, run the same planner before committing the version bump. It stages both package files, the changelog and the in-app history together. Choose `patch`, `minor` or `major` for the bump.
+
+```sh
+mkdir -p .cache
+RELEASE_BUMP=patch GITHUB_OUTPUT=.cache/release-plan GITHUB_STEP_SUMMARY=.cache/release-preview.md node scripts/stage-release.mjs --plan
+git diff --cached
+```
+
+Review the staged changes and the latest preview in `.cache/release-preview.md`. The version must be untagged and have exactly one non-empty changelog section. Once the release commit reaches main, a push runs CI. To publish that version, run the following from the trusted publishing checkout at the successful main commit, using GitHub CLI with release access. Replace `RUN_ID` with the Actions run number from the end of its URL. Use the run within seven days while the `main` installer artifacts are available.
 
 ```sh
 npm run release:publish -- RUN_ID --publish

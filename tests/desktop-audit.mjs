@@ -88,11 +88,20 @@ try {
   await audit('Welcome');
   await go('Create your first project');
   await p.getByLabel('Project name').fill('Studio');
-  await p.locator('summary').click();
+  await p.getByText('Color and icon', { exact: true }).click();
   for (const swatch of await p.locator('input[name=color]').all()) await swatch.click();
   for (const icon of await p.locator('.iconpicker button').all()) await icon.click();
   await audit('New project');
   await checkProjectColors(p);
+  await go('Billing');
+  await p.getByLabel('Billable project').check();
+  await p.getByRole('combobox', { name: 'Rounding' }).selectOption('up');
+  await audit('Project billing');
+  await go('Budget');
+  await p.getByLabel('Hour budget').check();
+  await p.getByLabel('Budget hours').fill('20');
+  await audit('Project billing and budgets');
+  await go('Reset edits');
   await go('Create project');
   await go('Start Studio');
   await p.getByTitle('Edit Studio time entry').click();
@@ -173,7 +182,9 @@ try {
   await click(await showMini(), 'Stop Studio');
   await mini.getByRole('button', { name: 'Start Studio' }).waitFor();
   await click(mini, 'Open Clockstitch');
-  await go('View report');
+  await go('View today’s report');
+  await p.getByRole('button', { name: 'Day', exact: true, pressed: true }).waitFor();
+  assert.ok(await p.getByTitle('Next day', { exact: true }).isDisabled());
   await audit('Reports');
   await go('Week');
   await p.getByTitle('Choose week').click();
@@ -187,11 +198,12 @@ try {
   await checkDateField(p, 'Jump to month');
   await p.keyboard.press('Escape');
   await click(await showMini(), 'Projects');
-  await p.getByTitle('Pin Studio').click();
-  const unpin = p.getByTitle('Unpin Studio');
-  await unpin.waitFor();
+  // A single project has nothing to reorder, so it shows no drag handle.
+  assert.equal(await p.getByRole('button', { name: 'Move Studio', exact: true }).count(), 0);
+  await p.getByTitle('Archive Studio', { exact: true }).click();
+  await audit('Archive project');
+  await p.getByRole('dialog', { name: 'Archive Studio?' }).getByRole('button', { name: 'Cancel' }).click();
   assert.equal(await p.locator('.project .name').filter({ hasText: 'Studio' }).innerText(), 'Studio');
-  await unpin.click();
   await p.getByTitle('Edit Studio', { exact: true }).last().click();
   await go('Cancel');
   await go('Archived');
@@ -232,8 +244,20 @@ try {
   assert.ok(await currentVersion.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight));
   await p.getByRole('switch', { name: 'Number shortcuts' }).click();
   await p.getByRole('switch', { name: 'Show seconds' }).click();
-  await p.locator('summary').click();
+  await p.locator('.csv-help summary').click();
   await audit('Settings');
+  assert.equal(await p.locator('#billing').count(), 0);
+  await go('Projects');
+  await p.getByTitle('Edit Studio', { exact: true }).last().click();
+  await go('Billing');
+  await p.getByLabel('Billable project').check();
+  await go('Save');
+  await p.getByTitle('Edit billing for Studio').waitFor();
+  await go('Settings');
+  await audit('Settings with billing');
+  await go('Edit default rounding');
+  await audit('Default rounding');
+  await go('Cancel');
   await checkSwitches(p);
   assert.ok(!(await p.locator('main').innerText()).includes(env.CLOCKSTITCH_DATA_DIR));
   await go('Open data folder');
@@ -257,6 +281,69 @@ try {
     );
     for (const width of [680, 1056]) {
       await p.setViewportSize({ width, height: 720 });
+      await go('Settings');
+      await p.getByRole('button', { name: 'What’s new' }).press('Enter');
+      await p.locator('main h1:focus').filter({ hasText: 'What’s new' }).waitFor();
+      await audit('Release highlights ' + width + ' ' + colorScheme);
+      assert(
+        await p
+          .locator('main,.news,.news-row,.news-feature,.news-copy')
+          .evaluateAll((nodes) => nodes.every((n) => n.scrollWidth <= n.clientWidth + 1)),
+      );
+      assert((await p.locator('.news-feature').count()) <= 2);
+      await go('Open Projects');
+      await p.getByRole('heading', { name: 'Projects', exact: true }).waitFor();
+      await go('Settings');
+      await go('What’s new');
+      await p.getByRole('button', { name: 'Connect an assistant' }).press('Enter');
+      await p.getByLabel('Assistant', { exact: true }).and(p.locator(':focus')).waitFor();
+      assert.equal(await p.getByLabel('Permissions', { exact: true }).inputValue(), 'ask');
+      await go('Cancel');
+      await p.locator('button:focus').filter({ hasText: 'Connect an assistant' }).waitFor();
+      await go('Set up backups');
+      await p.getByRole('button', { name: 'Choose folder' }).waitFor();
+      await go('Back to What’s new');
+      await p.locator('button:focus').filter({ hasText: 'Set up backups' }).waitFor();
+      await go('Release history');
+      await audit('Release history ' + width + ' ' + colorScheme);
+      const releaseButton = (name) => p.getByRole('button', { name, exact: true });
+      assert(await releaseButton('Newer release').isDisabled());
+      const versions = await p.locator('.news-versions button').allTextContents();
+      const original = new Map([
+        ['0.9.0', 'Track time from chat'],
+        ['0.8.0', 'Update on your schedule'],
+        ['0.7.0', 'Connect multiple assistants'],
+        ['0.6.0', 'Keep a second copy of your backups'],
+        ['0.5.0', 'Track several projects at once'],
+      ]);
+      assert.deepEqual(versions.slice(-original.size), [...original.keys()]);
+      assert(versions.length > original.size);
+      for (const version of versions) {
+        const choice = releaseButton('Version ' + version);
+        await choice.press('Enter');
+        const title = original.get(version);
+        if (title) await p.getByRole('heading', { name: title }).waitFor();
+        else await p.locator('.news-row h2, .news-feature h2').first().waitFor();
+        if (version === '0.10.0') {
+          assert.equal(await p.locator('.news-feature').count(), 2);
+          assert.equal(await p.locator('.news-feature button').count(), 0);
+          assert.equal(await p.locator('.news-row').count(), 8);
+        }
+        assert.equal(await choice.getAttribute('aria-pressed'), 'true');
+        assert.equal(await p.locator('.news-row :is(button, a)').count(), 0, 'Read-only release ' + version);
+        assert.equal(await p.locator('.news-versions [aria-pressed="true"]').count(), 1);
+        assert(await p.locator('.news-versions').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+      }
+      assert(await releaseButton('Older release').isDisabled());
+      await go('Newer release');
+      await p.getByRole('heading', { name: 'Keep a second copy of your backups' }).waitFor();
+      await go('Older release');
+      await p.getByRole('heading', { name: 'Track several projects at once' }).waitFor();
+      await go('Back to What’s new');
+      await releaseButton('Connect an assistant').waitFor();
+      await releaseButton('Set up backups').waitFor();
+      await go('Settings');
+      await go('Integrations');
       const start = p.getByRole('button', { name: 'Connect an assistant' });
       await audit('Integrations ' + width + ' ' + colorScheme);
       await start.press('Enter');
@@ -283,6 +370,13 @@ try {
   for (const name of ['Copy test command', 'Copy MCP config'])
     await p.locator('.assistant-help').getByRole('button', { name }).click();
   await audit('Assistant setup');
+  await go('Settings');
+  await go('What’s new');
+  await go('Manage assistants');
+  await p.getByLabel('Permissions for Personal assistant').waitFor();
+  await go('Back to What’s new');
+  await go('Settings');
+  await go('Integrations');
   await go('Add assistant');
   await p.getByLabel('Assistant', { exact: true }).selectOption('grok');
   await audit('Choose assistant');
@@ -592,9 +686,24 @@ try {
   await checkUndo(p, audit);
   // Keep the real renderer and preload. Stub startup and delayed replies without changing OS login items.
   const setup = await p.evaluate(() => window.clockstitch.setup());
+  const win = await app.browserWindow(p);
+  // A scheduled backup can finish while the list is pending. Defer its
+  // notifications so only the test's warning can supersede that reply.
+  const resumeBackups = await win.evaluateHandle(({ webContents }) => {
+    const send = webContents.send;
+    const pending = [];
+    webContents.send = function (channel, ...args) {
+      if (channel === 'backups') pending.push(args);
+      else return send.call(this, channel, ...args);
+    };
+    return () => {
+      webContents.send = send;
+      for (const args of pending) webContents.send('backups', ...args);
+    };
+  });
   await app.evaluate(({ ipcMain }, setup) => {
     for (const channel of ['setup', 'login', 'transfer', 'backup']) ipcMain.removeHandler(channel);
-    ipcMain.handle('setup', () => ({ ...setup, installed: true, login: false }));
+    ipcMain.handle('setup', () => ({ ...setup, installed: true, login: false, existingProfile: true }));
     ipcMain.handle('login', (_, on) => on);
     ipcMain.handle(
       'transfer',
@@ -608,16 +717,20 @@ try {
       (event) =>
         new Promise((resolve) => {
           globalThis.finishList = () => resolve({ status: { items: [], warning: '' } });
-          event.sender.send('backups', { items: [], warning: 'Newer backup warning' });
+          // Send directly to the requesting frame while worker updates are queued.
+          event.senderFrame.send('backups', { items: [], warning: 'Newer backup warning' });
         }),
     );
   }, setup);
   await saveWindowCoverage(app, 'main');
+  await p.evaluate(() => localStorage.removeItem('clockstitch.highlights.seen'));
   await p.reload();
   const warning = p.getByTitle(/Settings · Newer backup warning/);
   await warning.waitFor();
+  assert.equal(await warning.locator('.news-dot').count(), 0);
   await app.evaluate(() => globalThis.finishList());
   await go('Settings');
+  await p.getByRole('button', { name: 'What’s new', description: 'New release highlights' }).waitFor();
   const login = p.getByRole('switch', { name: 'Open at login' });
   await login.click();
   await p.getByRole('switch', { name: 'Open at login', checked: true }).waitFor();
@@ -632,15 +745,23 @@ try {
   await p.getByText('Imported 1 project and 2 entries.').waitFor();
   await go('Manage backups');
   await p.getByText('Newer backup warning').waitFor();
+  // Exercise the same ordering even if the 30-second check hasn't fired.
+  await win.evaluate((w) => w.webContents.send('backups', { items: [], warning: '' }));
   await app.evaluate(() => globalThis.finishList());
   await p.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
   assert.ok(await p.getByText('Newer backup warning').isVisible());
   assert.ok(await warning.isVisible());
-  const win = await app.browserWindow(p);
+  // Once delivered, the later status must clear the warning in both views.
+  await resumeBackups.evaluate((resume) => resume());
+  await resumeBackups.dispose();
+  await p.getByText('Automatic backups are on').waitFor();
+  await p.getByTitle('Settings · New release highlights').waitFor();
   await saveWindowCoverage(app);
+  // Electron can finish navigation before Playwright switches to the new document.
   await win.evaluate((w) => w.loadURL('about:blank'));
+  await p.waitForURL('about:blank', { timeout: actionTimeout });
   await assert.rejects(
     p.evaluate(() => window.clockstitch.get()),
     /Invalid sender/,

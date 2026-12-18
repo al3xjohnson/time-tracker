@@ -10,7 +10,7 @@ export async function checkProjectColors(page) {
   await page.emulateMedia({ forcedColors: 'active' });
   try {
     const radios = page.getByRole('radio');
-    assert.equal(await radios.count(), 7);
+    assert.equal(await radios.count(), 12);
     for (const radio of await radios.all()) {
       const label = await radio.getAttribute('aria-label');
       assert.ok(

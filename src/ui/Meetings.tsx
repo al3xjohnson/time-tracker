@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ListClock, ChevronRight, Bell, CalendarCheck, FileUp, X } from 'lucide-react';
 import { sourceNames, type CalendarTask, type Suggestion } from '../meetings';
 import { ordered, dayStart } from '../model';
+import { dateKey, policyAt } from '../billing';
 import { api, Heading, NewProject, AddTime, dateLabel, clock, span, local, type UI } from './shared';
 import { readLocal } from '../time-format';
 import { CalendarConnections } from './CalendarAccounts';
@@ -40,7 +41,7 @@ export function MeetingLink({ ui }: { ui: UI }) {
         </strong>
         <p>
           {ui.page === 'timers'
-            ? 'Choose a project and billing status for each meeting you attended.'
+            ? 'Choose a project for each meeting you attended.'
             : 'These meetings are separate from logged hours until you confirm them.'}
         </p>
       </div>
@@ -66,7 +67,7 @@ export function MeetingPrompt({
     <div className="meeting-link" role="status">
       <Bell />
       <div className="stack expand">
-        <strong>{e ? 'Bill for this meeting?' : 'End-of-day review'}</strong>
+        <strong>{e ? 'Log this meeting?' : 'End-of-day review'}</strong>
         <small className="cut">
           {e ? e.title + ' · ' + span(e.end - e.start) : pending.length + ' awaiting review'}
         </small>
@@ -368,7 +369,9 @@ function MeetingForm({ ui, e, done }: { ui: UI; e: Suggestion; done: (message: s
     overlap?.range === range &&
     !conflict &&
     (!ids.length || confirmed === range);
-  async function review(choice: 'skip' | 'later' | 'billable' | 'non-billable') {
+  // Billing choices only apply where the project charges for this day.
+  const charged = !!project && valid && policyAt(ui.state.billing, project, dateKey(from)).billable;
+  async function review(choice: 'skip' | 'later' | 'log' | 'non-billable') {
     if (busy) return;
     setBusy(true);
     setError('');
@@ -385,7 +388,7 @@ function MeetingForm({ ui, e, done }: { ui: UI; e: Suggestion; done: (message: s
               revision: ui.state.revision,
               projectId: project,
               note,
-              billing: choice,
+              billable: choice === 'log',
               confirmOverlap: confirmed === range,
             },
       );
@@ -396,7 +399,12 @@ function MeetingForm({ ui, e, done }: { ui: UI; e: Suggestion; done: (message: s
             ? 'Meeting skipped.'
             : choice === 'later'
               ? 'Reminder set for 15 minutes from now.'
-              : span(to - from) + ' logged as ' + choice + '.',
+              : span(to - from) +
+                (!charged
+                  ? ' logged.'
+                  : choice === 'log'
+                    ? ' logged as billable.'
+                    : ' logged as non-billable.'),
         );
     } catch {
       setError('Could not save this meeting. Try again.');
@@ -498,12 +506,14 @@ function MeetingForm({ ui, e, done }: { ui: UI; e: Suggestion; done: (message: s
       <div className="stack">
         {!!projects.length && (
           <div className="calendar-actions">
-            <button className="primary" disabled={busy || !canLog} onClick={() => review('billable')}>
-              Bill time
+            <button className="primary" disabled={busy || !canLog} onClick={() => review('log')}>
+              {charged ? 'Bill time' : 'Log time'}
             </button>
-            <button className="outline" disabled={busy || !canLog} onClick={() => review('non-billable')}>
-              Log as non-billable
-            </button>
+            {charged && (
+              <button className="outline" disabled={busy || !canLog} onClick={() => review('non-billable')}>
+                Log as non-billable
+              </button>
+            )}
           </div>
         )}
         <div className="calendar-actions">

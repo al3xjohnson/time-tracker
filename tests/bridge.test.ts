@@ -10,8 +10,9 @@ import { LocalBridge } from '../src/bridge';
 import { Tracker } from '../src/store';
 import { Service } from '../src/service';
 import { parseCommand, validAddress } from '../src/commands';
+import { sanitizeLabel } from '../src/model';
 
-test('CLI validates addresses and exact arguments before connecting', () => {
+test('CLI validates addresses and exact arguments before connecting', async () => {
   const suffix = 'a'.repeat(36);
   assert.ok(validAddress('/tmp/clockstitch-' + suffix + '.sock'));
   assert.ok(validAddress('\\\\.\\pipe\\Clockstitch-' + suffix));
@@ -23,11 +24,11 @@ test('CLI validates addresses and exact arguments before connecting', () => {
     '/tmp/clockstitch-' + suffix.slice(2) + '.sock',
   ])
     assert.equal(validAddress(addr), false);
-  assert.deepEqual(parseCommand(['create', 'Project A']), { op: 'create', name: 'Project A' });
-  assert.deepEqual(parseCommand(['start', '42']), { op: 'start', id: 42 });
-  assert.deepEqual(parseCommand(['report', 'week']), { op: 'report', period: 'week' });
-  assert.deepEqual(parseCommand(['export']), { op: 'export' });
-  assert.equal(parseCommand(['mcp']), 'mcp');
+  assert.deepEqual(await parseCommand(['create', 'Project A']), { op: 'create', name: 'Project A' });
+  assert.deepEqual(await parseCommand(['start', '42']), { op: 'start', id: 42 });
+  assert.deepEqual(await parseCommand(['report', 'week']), { op: 'report', period: 'week' });
+  assert.deepEqual(await parseCommand(['export']), { op: 'export' });
+  assert.equal(await parseCommand(['mcp']), 'mcp');
   for (const args of [
     ['start', '01'],
     ['start', '1e3'],
@@ -36,9 +37,13 @@ test('CLI validates addresses and exact arguments before connecting', () => {
     ['mcp', 'extra'],
     ['report', 'year'],
   ])
-    assert.throws(() => parseCommand(args), /Usage/);
-  assert.throws(() => parseCommand(['start', '1', 'extra']), /Unexpected arguments/);
-  assert.throws(() => parseCommand(['create', 'hello\nworld']), /Invalid input/);
+    await assert.rejects(parseCommand(args), /Usage/);
+  await assert.rejects(parseCommand(['start', '1', 'extra']), /Unexpected arguments/);
+  await assert.rejects(parseCommand(['create', 'hello\nworld']), /Invalid input/);
+  for (const badName of ['\u200B', 'Billing\u200B', 'Demo\u202E', 'Line1\u2028Line2', 'Line1\u2029Line2'])
+    await assert.rejects(parseCommand(['create', badName]), /Invalid input/);
+  assert.equal(sanitizeLabel('Billing\u202E\u200B\u2028Demo'), 'Billing Demo');
+  await assert.rejects(parseCommand(['create', 'Project A', 'extra']), /Unexpected arguments/);
 });
 
 test(
@@ -138,6 +143,7 @@ test('an interrupted message and a late listen callback cannot revive a disabled
   const tool = t.mock.method(service, 'tool');
   bridge.sync(true);
   const server = listen.mock.calls[0].result!;
+  assert.equal(server.maxConnections, 32);
   server.emit('connection', socket);
   socket.emit('data', '{"token":');
   assert.equal(socket.destroyed, false);

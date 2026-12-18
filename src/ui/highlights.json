@@ -1,0 +1,133 @@
+[
+  {
+    "id": "project-colors-and-icons",
+    "title": "Tell projects apart at a glance",
+    "description": "Open Color and icon in a project to choose from 12 colors and 24 icons. Preview your choice beside the name and see it in the mini timer."
+  },
+  {
+    "id": "project-order",
+    "title": "Arrange your projects",
+    "description": "Drag projects into the order you want on Projects. Timers, the mini timer and number shortcuts follow the same order. Archiving now asks you to confirm.",
+    "icon": "ArrowDownUp"
+  },
+  {
+    "id": "project-billing",
+    "title": "Turn tracked time into earnings",
+    "description": "Set a rate, currency and rounding rule for each project. Choose when a rate takes effect or adjust a single charge without changing your tracked time.",
+    "icon": "Wallet",
+    "featured": true,
+    "action": "projects"
+  },
+  {
+    "id": "assistant-setup",
+    "title": "Track time from chat",
+    "description": "Connect an AI assistant from What’s new. Ask it to start a timer or log past work, and choose which actions need your approval.",
+    "icon": "Plug",
+    "featured": true,
+    "action": "assistants"
+  },
+  {
+    "id": "hour-budgets",
+    "title": "Stay within your project budgets",
+    "description": "Set an hour limit and see time remaining as you work. Choose when to get alerts, flag extra hours for review or cap billable time.",
+    "icon": "Gauge"
+  },
+  {
+    "id": "project-report-details",
+    "title": "Explore interactive reports",
+    "description": "Switch between bars and lines in Week or Month. Compare tracked and billable hours, check project budgets and earnings, or expand a project in Day to see its entries.",
+    "icon": "ChartColumn"
+  },
+  {
+    "id": "six-month-trends",
+    "title": "See six months of trends",
+    "description": "Compare months and select a slice of the project mix chart to see how much of your time went to that project.",
+    "icon": "ChartPie"
+  },
+  {
+    "id": "billing-export",
+    "title": "Share hours with or without earnings",
+    "description": "Export a billing CSV with charges, or hide financial amounts to share hours only.",
+    "icon": "FileDown"
+  },
+  {
+    "id": "entry-corrections",
+    "title": "Correct time entries more easily",
+    "description": "When an edit would overlap another entry or end in the future, preview an earlier start or use the longest duration that fits.",
+    "icon": "Clock3"
+  },
+  {
+    "id": "hours-only",
+    "title": "Keep billing controls out of the way",
+    "description": "If no active project is billable, you’ll see hours, budgets and time exports without rates or earnings.",
+    "icon": "EyeOff"
+  },
+  {
+    "id": "large-histories",
+    "title": "Work faster with large histories",
+    "description": "Timers, reports, backups and CSV previews are faster when you have lots of time entries.",
+    "icon": "Zap"
+  },
+  {
+    "id": "release-highlights",
+    "title": "Catch up on past releases",
+    "description": "Choose Release history to browse earlier versions. You can return to What’s new from Settings or Help at any time.",
+    "icon": "History"
+  },
+  {
+    "id": "chat-timers",
+    "title": "Track time from chat",
+    "description": "Ask your assistant to start a timer or log past work. You choose which actions need your approval.",
+    "icon": "Plug",
+    "action": "assistants",
+    "archive": true
+  },
+  {
+    "id": "upgrade-copy",
+    "title": "A safety copy before database upgrades",
+    "description": "If an update needs to change your database, Clockstitch first saves a verified copy under Local backups.",
+    "icon": "ShieldCheck",
+    "archive": true
+  },
+  {
+    "id": "background-updates",
+    "title": "Update on your schedule",
+    "description": "Updates download in the background. Restart when you’re ready. Your timers keep counting.",
+    "icon": "RefreshCw"
+  },
+  {
+    "id": "multiple-assistants",
+    "title": "Connect multiple assistants",
+    "description": "Review recent activity and undo automatic time entries from your connected assistants.",
+    "icon": "MessageSquareText",
+    "archive": true
+  },
+  {
+    "id": "backup-destination",
+    "title": "Keep a second copy of your backups",
+    "description": "Save new backups to a private folder in OneDrive, Google Drive or another location.",
+    "icon": "CloudCheck",
+    "action": "copies"
+  },
+  {
+    "id": "confirm-deletion",
+    "title": "Confirm before deleting an entry",
+    "description": "Clockstitch asks you to confirm when you delete a time entry from another screen.",
+    "icon": "Trash2",
+    "archive": true
+  },
+  {
+    "id": "parallel-projects",
+    "title": "Track several projects at once",
+    "description": "Start multiple timers and see where work overlaps in Time entries under Timeline.",
+    "icon": "Timer",
+    "archive": true
+  },
+  {
+    "id": "mini-timer",
+    "title": "Use the mini timer",
+    "description": "Start and stop timers from the menu bar or system tray. Press Escape to hide the panel and keep tracking.",
+    "icon": "PanelTop",
+    "archive": true
+  }
+]

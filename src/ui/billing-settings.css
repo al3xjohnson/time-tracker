@@ -1,0 +1,332 @@
+#root .td .panel {
+  &:has(.project-editor),
+  &:has(.billing-date) {
+    width: min(540px, 100%);
+    @media (width < 420px) {
+      max-width: calc(100vw - 16px);
+      padding-inline: 12px;
+    }
+    .heading .iconbutton {
+      margin-inline-end: 0;
+    }
+    .toolbar {
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+    }
+    .stack {
+      gap: 5px;
+    }
+  }
+
+  &:has(.project-editor) {
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
+    .heading {
+      flex-wrap: nowrap;
+    }
+    .heading h2 {
+      overflow-wrap: anywhere;
+    }
+    .project-editor {
+      grid-template-rows: auto minmax(0, 1fr);
+      min-height: 0;
+      gap: 14px;
+    }
+    .project-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      width: 100%;
+      button {
+        gap: 6px;
+      }
+    }
+    .invalid-tab {
+      color: var(--bad);
+      font-weight: 900;
+    }
+    .project-details:not([hidden]),
+    .billing-fields {
+      display: grid;
+      overflow: auto;
+      overscroll-behavior: contain;
+      margin: -4px 0;
+      padding: 4px;
+      scrollbar-gutter: stable;
+      scroll-padding: 6px;
+      align-content: start;
+      gap: 11px;
+    }
+    .customize {
+      padding-block: 2px;
+    }
+    .billing-section > .section-control {
+      flex-direction: row-reverse;
+      justify-content: space-between;
+      color: var(--ink);
+      input.toggle {
+        width: 37px;
+        height: 22px;
+        margin: 0;
+      }
+      font-size: 15px;
+    }
+    .setup-hint {
+      font-size: 14px;
+      color: var(--dim);
+      max-width: 47ch;
+      line-height: 1.5;
+      margin: 0 0 10px;
+    }
+    .toolbar {
+      margin-top: 0;
+    }
+  }
+  .billing-fields,
+  .billing-section {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .billing-section {
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+  }
+
+  .billing-pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(var(--field-min, 138px), 100%), 1fr));
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .budget-options {
+    --field-min: 176px;
+  }
+
+  &:has(.threshold-picker) {
+    padding-block: 16px;
+    gap: 12px;
+    .project-editor {
+      gap: 11px;
+    }
+    .billing-fields {
+      gap: 8px;
+    }
+    .billing-section {
+      container: budget / inline-size;
+      padding-top: 9px;
+      gap: 8px;
+    }
+    .toolbar {
+      padding-top: 11px;
+    }
+  }
+  .threshold-picker {
+    display: grid;
+    min-width: 0;
+    gap: 8px;
+    border-top: 1px solid var(--line);
+    padding-top: 4px;
+    font-variant-numeric: tabular-nums;
+  }
+  .threshold-heading {
+    display: flex;
+    align-items: center;
+    gap: 4px 16px;
+    flex-wrap: wrap;
+    strong {
+      font-size: 14px;
+      margin-inline-end: auto;
+    }
+    button:last-child {
+      gap: 3px;
+    }
+  }
+  .threshold-grid {
+    display: grid;
+    gap: 7px;
+    grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    button {
+      min-width: 0;
+      flex-direction: column;
+      gap: 3px;
+      padding: 8px 2px;
+      border: 1px solid var(--edge);
+      border-radius: 9px;
+      font-size: 13px;
+      span {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+      }
+      svg {
+        width: 13px;
+        height: 13px;
+        stroke-width: 2.5;
+      }
+      small {
+        font-weight: 550;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      &[aria-pressed='true'] {
+        border-color: var(--brand);
+        background: var(--tint);
+        color: var(--brand);
+        small {
+          color: inherit;
+        }
+      }
+      &:hover:not(:disabled) {
+        border-color: var(--brand);
+        background: var(--shade);
+      }
+    }
+  }
+  .threshold-custom {
+    display: grid;
+    grid-template-columns: 76px 1fr auto auto;
+    gap: 8px;
+    align-items: center;
+    padding: 8px 10px;
+    background: var(--panel);
+    border-radius: var(--curve);
+    .threshold-value {
+      position: relative;
+      input {
+        text-align: right;
+        padding-inline-end: 27px;
+        height: 36px;
+      }
+      span {
+        position: absolute;
+        right: 10px;
+        top: 50%;
+        transform: translateY(-50%);
+        color: var(--dim);
+        font-size: 13px;
+        pointer-events: none;
+      }
+    }
+  }
+  @container budget (width >= 435px) {
+    .budget-amount {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(156px, 1fr);
+    }
+  }
+  @container budget (width < 435px) {
+    .budget-amount > label:last-child {
+      grid-column: 1/-1;
+    }
+    .threshold-grid {
+      grid-template-columns: repeat(auto-fit, minmax(min(73px, 100%), 1fr));
+    }
+    .threshold-custom {
+      grid-template-columns: 76px 1fr auto;
+      small {
+        grid-column: 2/-1;
+      }
+      .ghost {
+        grid-column: 2;
+        justify-self: end;
+      }
+    }
+  }
+  @container budget (width < 305px) {
+    .threshold-heading {
+      column-gap: 9px;
+    }
+  }
+
+  .desktop-alerts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    align-items: center;
+    justify-content: space-between;
+    small {
+      flex-basis: 100%;
+    }
+    button {
+      min-height: 26px;
+    }
+  }
+  .effective-control {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    label {
+      flex: 1 1 156px;
+      min-width: 0;
+    }
+    .tlink {
+      margin-bottom: 5px;
+    }
+  }
+  .date-history:not([hidden]) {
+    display: grid;
+    max-height: 156px;
+    overflow: auto;
+    background: var(--panel);
+    border-radius: var(--curve);
+    padding: 5px;
+    > small {
+      padding: 6px 8px;
+    }
+    button {
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 4px 10px;
+      padding: 7px 9px;
+      min-height: 34px;
+      font-size: 13px;
+      &[aria-pressed='true'] {
+        color: var(--brand);
+        background: var(--paper);
+      }
+    }
+  }
+  .billing-date .spread {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+
+  .billing-date .tlink {
+    min-height: 24px;
+  }
+
+  .billing-preview {
+    display: grid;
+    gap: 8px;
+    padding: 12px;
+    border-radius: var(--curve);
+    background: var(--panel);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .billing-preview .billing-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .billing-preview .billing-pair > div {
+    display: grid;
+    gap: 2px;
+    border-radius: 7px;
+    padding: 5px 9px;
+    color: var(--dim);
+    font-size: 12px;
+  }
+
+  .billing-preview b {
+    font: 600 15px var(--num);
+  }
+
+  .billing-preview .billing-pair .selected {
+    color: var(--brand);
+    background: var(--paper);
+    border-left: 3px solid var(--brand);
+  }
+}

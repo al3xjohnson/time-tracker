@@ -4,17 +4,16 @@ import type { Service } from './service';
 import { ordered, projectKey, type Project } from './model';
 import { local } from './time-format';
 import {
-  calendarTask,
   sourceNames,
   type CalendarReply,
   type CalendarSettings,
   type CalendarStatus,
-  type CalendarTask,
   type Meeting,
   type Source,
   type Suggestion,
   type ImportBatch,
 } from './meetings';
+import { calendarTask, type CalendarTask } from './meeting-tasks';
 import { CalendarAccounts, type AccountIO } from './calendar-accounts';
 
 type CalendarIO = AccountIO & {
@@ -239,7 +238,7 @@ export class Calendar {
     const e = this.status().pending.find((m) => m.key === task.key);
     if (!e || task.start !== e.start || task.end !== e.end) throw Error(changed);
     if (task.op === 'log') {
-      const overlaps = this.tracker.overlaps(task.from, task.to);
+      const overlaps = this.tracker.overlappingProjects(task.from, task.to);
       if (overlaps.includes(task.projectId))
         throw Error('Time already tracked on this project. Adjust the times or skip this meeting.');
       if (overlaps.length && !task.confirmOverlap)
@@ -251,7 +250,7 @@ export class Calendar {
         start: task.from,
         end: task.to,
         note: task.note,
-        billing: task.billing,
+        ...(!task.billable && { billableMinutes: 0 }),
       });
       this.db.prepare('INSERT OR REPLACE INTO projects VALUES(?,?)').run(e.series, task.projectId);
     }
@@ -269,7 +268,7 @@ export class Calendar {
         case 'status':
           return { status: this.status() };
         case 'check':
-          return { overlaps: this.tracker.overlaps(task.from, task.to) };
+          return { overlaps: this.tracker.overlappingProjects(task.from, task.to) };
         case 'settings':
           this.settings = { after: task.after, daily: task.daily, time: task.time };
           this.saveSettings();

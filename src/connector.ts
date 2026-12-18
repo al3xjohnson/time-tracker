@@ -2,8 +2,7 @@ import { readProfile } from './helper-profiles';
 import { connectorRoot, profileDir } from './profile';
 import { request } from './connector-client';
 import { homedir } from 'node:os';
-import { z } from 'zod';
-import { projectFields, timeFields, type Tool } from './model';
+import type { Tool } from './model';
 import { parseCommand } from './commands';
 import { version } from '../package.json';
 
@@ -23,6 +22,8 @@ async function invoke(input: Tool, signal: AbortSignal) {
 }
 async function mcp() {
   // One-shot desktop commands don't need the MCP server or transport.
+  const { projectFields, timeFields } = await import('./validation');
+  const { z } = await import('zod');
   const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js');
   const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
   const server = new McpServer({ name: 'clockstitch', version });
@@ -128,9 +129,14 @@ async function main() {
     throw Error(
       'Connect an assistant in Clockstitch Settings → Integrations and copy fresh setup instructions.',
     );
-  const input = parseCommand(args);
+  const input = await parseCommand(args);
   if (input === 'mcp') return mcp();
-  console.log(JSON.stringify(await request(dataDir, input, undefined, connection)));
+  console.log(
+    JSON.stringify(await request(dataDir, input, undefined, connection)).replace(
+      /[^\x20-\x7e]/g,
+      (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
+    ),
+  );
 }
 main().catch((e) => {
   console.error(e.message);

@@ -1,6 +1,8 @@
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { saveLocalBackup } from './backups';
+import { createBillingTables } from './billing-store';
+import { convertPreview, createMeetingTable, hasPreviewColumns } from './meeting-store';
 import { pruneActivity, requestDigest } from './connections';
 
 // Append steps in order. A release may include any number of schema changes.
@@ -68,11 +70,32 @@ const migrations = [
   {
     version: 5,
     apply(db: DatabaseSync) {
-      if (!db.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name='billing'").get())
-        db.exec("ALTER TABLE sessions ADD COLUMN billing TEXT CHECK(billing IN ('billable','non-billable'))");
-      if (!db.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name='meeting'").get())
-        db.exec('ALTER TABLE sessions ADD COLUMN meeting TEXT');
-      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS one_meeting ON sessions(meeting) WHERE meeting IS NOT NULL');
+      // Keep the original time rows intact. An absent override means automatic billing,
+      // while an explicit zero preserves work the user chose not to charge.
+      createBillingTables(db);
+      db.exec('CREATE TABLE IF NOT EXISTS budget_alerts(digest BLOB PRIMARY KEY) WITHOUT ROWID');
+    },
+  },
+  {
+    version: 6,
+    apply(db: DatabaseSync) {
+      // Drag-and-drop order replaces pins. Start from the order people already see:
+      // pinned projects first, then creation order. Earlier steps may run again on a current schema.
+      if (db.prepare("SELECT 1 FROM pragma_table_info('projects') WHERE name='position'").get()) return;
+      db.exec(`
+        ALTER TABLE projects ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+        UPDATE projects SET position=(
+          SELECT n FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY pinned DESC, id) - 1 AS n FROM projects) o
+          WHERE o.id=projects.id
+        );
+      `);
+    },
+  },
+  {
+    version: 7,
+    apply(db: DatabaseSync) {
+      createMeetingTable(db);
+      convertPreview(db);
     },
   },
 ];
@@ -128,9 +151,12 @@ export function migrate(db: DatabaseSync, file: string) {
           .get())
     )
       safeguard(file);
-    // The early calendar preview used version 2 for billing before named connections existed.
-    if (from === 2 && db.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name='meeting'").get())
-      migrations[1].apply(db);
+    // Calendar previews numbered their own schemas 2 and 5. Add the released tables
+    // those versions stand for before continuing from the same number.
+    if (hasPreviewColumns(db)) {
+      if (from === 2) migrations[1].apply(db);
+      if (from >= 5) migrations[4].apply(db);
+    }
     for (let i = from; i < migrations.length; i++) {
       const step = migrations[i];
       if (step.version !== i + 1) throw Error('Missing Clockstitch migration step.');

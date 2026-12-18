@@ -37,12 +37,17 @@ export function request(
       ),
     );
     let buffer = '';
-    socket.on('data', (chunk) => {
-      buffer += chunk;
-      if (buffer.length > 4 * 1024 * 1024) return abort();
-      if (!buffer.includes('\n')) return;
+    socket.on('data', (chunk: string) => {
+      // Only scan the new text. Searching the entire prefix after every read
+      // repeatedly copies large, fragmented replies.
+      if (buffer.length + chunk.length > 4 * 1024 * 1024) return abort();
+      const end = chunk.indexOf('\n');
+      if (end < 0) {
+        buffer += chunk;
+        return;
+      }
       try {
-        const reply = JSON.parse(buffer.slice(0, buffer.indexOf('\n')));
+        const reply = JSON.parse(buffer + chunk.slice(0, end));
         if (reply.error) reject(Error(reply.error));
         else resolve(reply.result);
       } catch {

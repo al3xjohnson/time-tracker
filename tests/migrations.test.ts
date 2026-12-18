@@ -125,42 +125,71 @@ test('a partial upgrade starts at schema 2 and keeps private connection data loc
   }
 });
 
-test('schema 5 preserves undo for unchanged assistant entries and still detects billing edits', (t) => {
+test('the meeting upgrade preserves undo for unchanged assistant entries', (t) => {
   const { old, open } = profile(t);
-  // Recreate the previous release's session shape and record an automatic add.
+  // Recreate the previous schema and record an automatic add.
   open();
-  old.exec(`DROP INDEX one_meeting;
-    ALTER TABLE sessions DROP COLUMN meeting;
-    ALTER TABLE sessions DROP COLUMN billing;
-    PRAGMA user_version=4;`);
-  const connections = new Connections(old);
+  old.exec('DROP TABLE meeting_links; PRAGMA user_version=6;');
+  const connections = new Connections(old, (sql) => old.prepare(sql));
   const entry = Tracker.readData(old).entries.find((e) => e.id === 40)!;
   connections.record({ op: 'add', automatic: true, source: 'Assistant' }, 5000, 13, entry);
-  assert.equal(connections.recent()[0].canUndo, true);
   const store = open();
+  assert.equal(old.prepare('PRAGMA user_version').get()!.user_version, schemaVersion);
   const activity = store.connections.recent()[0];
   assert.equal(activity.canUndo, true);
-  old.exec("UPDATE sessions SET billing='billable' WHERE id=40");
+  old.exec('INSERT INTO billing_overrides VALUES(40,0)');
   assert.equal(store.connections.recent()[0].canUndo, false);
   assert.throws(() => store.apply({ kind: 'undoAutomatic', id: activity.id }), /no longer/);
-  assert.equal(store.entry(40)?.billing, 'billable');
+  assert.equal(store.entry(40)?.billableMinutes, 0);
 });
 
-test('the calendar preview schema 2 keeps logged meetings while adding named connections', (t) => {
-  const { old, open, folder } = profile(t);
-  const key = 'a'.repeat(64);
-  old.exec(`ALTER TABLE sessions ADD COLUMN billing TEXT;
-    ALTER TABLE sessions ADD COLUMN meeting TEXT;
-    CREATE UNIQUE INDEX one_meeting ON sessions(meeting) WHERE meeting IS NOT NULL;
-    PRAGMA user_version=2;`);
-  old.prepare("UPDATE sessions SET billing='billable', meeting=? WHERE id=40").run(key);
-  const store = open();
-  assert.equal(store.recordedMeeting(key), true);
-  assert.equal(store.entry(40)?.billing, 'billable');
-  assert.deepEqual(store.connections.list(), []);
-  const backup = readBackup(join(folder, readdirSync(folder)[0]));
-  assert.equal(backup.data.entries.find((e) => e.id === 40)?.meeting, key);
-});
+// Schema 2 was the first calendar preview and 5 the last. Either can already have
+// been stamped 6 by a newer development build that skipped the billing tables.
+for (const version of [2, 5, 6]) {
+  test(`calendar preview schema ${version} keeps meetings and converts billing labels`, (t) => {
+    const { old, open, folder } = profile(t);
+    const [billable, excluded] = ['a'.repeat(64), 'b'.repeat(64)];
+    if (version > 2) {
+      open();
+      old.exec(`DROP TABLE meeting_links; DROP TABLE billing_overrides; DROP TABLE billing_defaults;
+        DROP TABLE billing_policies; DROP TABLE billing_reviews; DROP TABLE budget_alerts;`);
+      if (version === 5) old.exec('ALTER TABLE projects DROP COLUMN position');
+      for (const file of readdirSync(folder)) rmSync(join(folder, file));
+    }
+    old.exec(`
+      ALTER TABLE sessions ADD COLUMN billing TEXT CHECK(billing IN ('billable','non-billable'));
+      ALTER TABLE sessions ADD COLUMN meeting TEXT;
+      CREATE UNIQUE INDEX one_meeting ON sessions(meeting) WHERE meeting IS NOT NULL;
+      INSERT INTO sessions(id,projectId,start,end,note) VALUES(39,13,100,900,'Unlabeled');
+      INSERT INTO sessions(id,projectId,start,end,note) VALUES(42,13,1000,1400,'Not charged');
+      PRAGMA user_version=${version};`);
+    const label = old.prepare('UPDATE sessions SET billing=?, meeting=? WHERE id=?');
+    label.run('billable', billable, 40);
+    label.run('non-billable', excluded, 42);
+    const store = open();
+    const links = (entries: { id: number; meeting?: string; billableMinutes?: number }[]) =>
+      entries.map((e) => [e.id, e.meeting, e.billableMinutes]);
+    const expected = [
+      [41, undefined, undefined],
+      [40, billable, undefined],
+      [42, excluded, 0],
+      [39, undefined, undefined],
+    ];
+    assert.deepEqual(links(store.snapshot().entries), expected);
+    assert.equal(store.recordedMeeting(excluded), true);
+    assert.deepEqual(store.connections.list(), []);
+    assert.deepEqual(
+      old
+        .prepare("SELECT name FROM pragma_table_info('sessions')")
+        .all()
+        .map((row) => row.name),
+      ['id', 'projectId', 'start', 'end', 'note'],
+    );
+    const files = readdirSync(folder);
+    assert.equal(files.length, 1);
+    assert.deepEqual(links(readBackup(join(folder, files[0])).data.entries), expected);
+  });
+}
 
 test('invalid or incomplete data cannot advance the version without a verified backup', (t) => {
   const { old, path, folder } = profile(t);

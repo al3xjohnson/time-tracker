@@ -1,5 +1,15 @@
 ## Change and reason
 
+## What’s new
+
+<!-- Keep one option and replace the prompt with details. -->
+
+- **Queued automatically.** Link the unversioned entry in `src/ui/highlights.json` and its `Unreleased` changelog bullet. Mention any setup shortcut.
+- **Updated existing highlight.** Name the ID you kept and describe the wording or shortcut change.
+- **No highlight needed.** Briefly explain why.
+
+- [ ] Reviewer checked the decision, stable ID and any affected shortcuts. The release workflow assigns versions.
+
 ## Verification
 
 - [ ] Lint and formatting

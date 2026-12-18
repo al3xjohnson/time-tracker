@@ -174,7 +174,7 @@ try {
   await click(page, 'Reports');
   await click(page, 'Week');
   await page.locator('.reporthead').waitFor();
-  assert.equal(await page.locator('.project.entry').count(), 10);
+  assert.equal(await page.locator('.time-project > summary').count(), 10);
   const first = new Date(t);
   first.setHours(0, 0, 0, 0);
   first.setDate(first.getDate() - ((first.getDay() + 6) % 7));
@@ -188,11 +188,26 @@ try {
     const exact = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
       .map((v) => String(v).padStart(2, '0'))
       .join(':');
-    assert.deepEqual(await page.locator('.reporthead .stat strong').allTextContents(), [exact, exact]);
+    const total = page.locator('.reporthead .stat strong');
+    assert.deepEqual(await total.allTextContents(), [
+      Math.floor(seconds / 3600) + 'h ' + exact.split(':')[1] + 'm',
+    ]);
+    assert.equal(await total.getAttribute('title'), exact);
+    assert.equal(await page.locator('.overlap-note').count(), 0);
     assert.equal(query.prepare('SELECT note FROM sessions WHERE id=5001').get().note, 'Edited older entry');
   } finally {
     query.close();
   }
+  // Offscreen rows must remain reachable without a mouse.
+  await click(page, 'Time entries');
+  const lastRow = page.locator('.entry .name').last();
+  await lastRow.focus();
+  const lastNote = await lastRow.locator('small').innerText();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.getByLabel('Note (optional)').inputValue(), lastNote);
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.ok(await lastRow.evaluate((button) => document.activeElement === button));
 } catch (err) {
   await captureFailure('performance', app, err);
   throw err;

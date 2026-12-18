@@ -1,6 +1,7 @@
 import { build } from 'esbuild';
-import { mkdir, writeFile, readFile, copyFile, readdir } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, copyFile, readdir, rm } from 'node:fs/promises';
 import { icons } from './icons.mjs';
+import { highlightDefines } from './highlights.mjs';
 import { parseEnv } from 'node:util';
 import { calendarDefines } from './calendar-clients.mjs';
 
@@ -37,12 +38,13 @@ const jobs = await Promise.all([
     target: 'chrome135',
     entryPoints: ['src/ui/App.tsx'],
     outfile: 'build/ui.js',
-    define: { 'process.env.NODE_ENV': '"production"' },
+    define: { 'process.env.NODE_ENV': '"production"', ...highlightDefines() },
   }),
   build({
     entryPoints: ['src/ui/style.css'],
     outfile: 'build/style.css',
-    bundle: false,
+    bundle: true,
+    external: ['*.woff2'],
     metafile: true,
     minify: true,
     target: 'chrome135',
@@ -91,16 +93,4 @@ ELECTRON_RUN_AS_NODE=1 exec "$binary" "$here/connector.cjs" "$@"
 `,
   { mode: 0o755 },
 );
-await writeFile(
-  'build/clockstitch.cmd',
-  [
-    '@echo off',
-    'setlocal',
-    'set "ELECTRON_RUN_AS_NODE=1"',
-    'set "binary=%~dp0..\\Clockstitch.exe"',
-    'if not exist "%binary%" set "binary=%~dp0..\\node_modules\\electron\\dist\\electron.exe"',
-    '"%binary%" "%~dp0connector.cjs" %*',
-    'exit /b %errorlevel%',
-    '',
-  ].join('\r\n'),
-);
+await rm('build/clockstitch.cmd', { force: true });

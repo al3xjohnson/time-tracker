@@ -3,8 +3,11 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { Tracker } from './store';
 import { Backups } from './backups';
 import { TransferFiles } from './transfer-files';
-import type { BackupReply, Data } from './model';
-import type { BackupJob, Request } from './backup-client';
+import type { Data } from './model';
+import type { BackupJob, Request, WorkerReply } from './backup-client';
+import { loadPeriod, report } from './billing-report';
+import { loadMeters } from './budget';
+import { reportCsvBlocks } from './billing-csv';
 
 const dir: string = workerData;
 const store = new Tracker(databasePath(dir));
@@ -16,15 +19,40 @@ try {
   /* An inaccessible folder is reported by status and retried by automatic. */
 }
 let cache: { version: ReturnType<Tracker['version']>; data: Data } | undefined;
-function check() {
+function current() {
   const version = store.version();
-  // Keep just the live window resident. Full history is only loaded inside
-  // an actual snapshot or a hash comparison, then released.
-  if (!cache || cache.version !== version) cache = { version, data: store.current() };
-  return backups.automatic(cache.data);
+  // Share one live window across reports, meters and automatic backup checks.
+  const since = store.currentSince();
+  if (!cache || cache.version !== version || cache.data.since !== since)
+    cache = { version, data: store.reportData(since) };
+  return cache.data;
 }
-function execute(job: BackupJob): BackupReply {
+const reports = {
+  current,
+  entriesBetween: store.entriesBetween.bind(store),
+  trackedUsage: store.trackedUsage.bind(store),
+};
+function check() {
+  return backups.automatic(current());
+}
+function execute(job: BackupJob): WorkerReply {
   switch (job.kind) {
+    case 'meters':
+      return { meters: store.readTransaction(() => loadMeters(reports, job.now)) };
+    case 'billing-report': {
+      const data = store.readTransaction(() => loadPeriod(reports, job.query));
+      return { report: report(data, job.query, Date.now()) };
+    }
+    case 'billing-csv': {
+      const data = store.readTransaction(() =>
+        loadPeriod(reports, job.query, job.trackingOnly ? 'tracking' : 'export'),
+      );
+      transfers.writeCsv(
+        job.file,
+        reportCsvBlocks(data, job.query, Date.now(), job.hidden, job.trackingOnly),
+      );
+      return {};
+    }
     case 'csv-write':
       return { transfer: transfers.write(job.file) };
     case 'csv-read':
@@ -67,11 +95,21 @@ function execute(job: BackupJob): BackupReply {
 }
 const port = parentPort!;
 port.on('message', ({ id, job }: Request) => {
-  let reply: BackupReply;
+  let reply: WorkerReply;
   try {
     reply = execute(job);
   } catch (error) {
-    reply = backups.failure(error);
+    reply =
+      job.kind === 'billing-report' || job.kind === 'meters'
+        ? { error: 'Could not calculate this report. Try again.' }
+        : job.kind === 'billing-csv'
+          ? {
+              error:
+                'Could not save the ' +
+                (job.trackingOnly ? 'time' : 'billing') +
+                ' CSV. Check the file name and folder permissions.',
+            }
+          : backups.failure(error);
   }
   if (job.kind === 'close') store.close();
   port.postMessage({ id, reply });

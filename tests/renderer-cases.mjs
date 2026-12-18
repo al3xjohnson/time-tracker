@@ -5,6 +5,8 @@ import { cp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { require as tsRequire } from 'tsx/cjs/api';
+import { highlightDefines } from '../scripts/highlights.mjs';
 import {
   launchElectron,
   captureFailure,
@@ -24,7 +26,8 @@ try {
   // Expose unmount only in this test build to verify subscription cleanup.
   const view = join(home, 'view');
   await cp('build', view, { recursive: true });
-  await build({
+  const { metafile } = await build({
+    metafile: true,
     stdin: {
       contents: "import { root } from './src/ui/App'; window.dispose = () => root.unmount();",
       resolveDir: process.cwd(),
@@ -34,8 +37,17 @@ try {
     bundle: true,
     minify: true,
     outfile: join(view, 'ui.js'),
-    define: { 'process.env.NODE_ENV': '"production"' },
+    define: { 'process.env.NODE_ENV': '"production"', ...highlightDefines() },
   });
+  // Billing forms validate drafts locally. The IPC schemas and Zod's
+  // complete translation catalog do not belong in either window.
+  assert.ok(!Object.keys(metafile.inputs).includes('src/validation.ts'));
+  const inputs = Object.values(metafile.outputs).flatMap((file) => Object.entries(file.inputs));
+  const locales = inputs.filter(([path, part]) => path.includes('zod/v4/locales/') && part.bytesInOutput);
+  assert.ok(
+    locales.every(([path]) => path.endsWith('/en.js')),
+    'Unused validation locales in renderer',
+  );
   app = await launchElectron({ args: [resolve('tests/visual-app.cjs')], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(5000);
@@ -53,6 +65,8 @@ try {
       web,
       updates: [],
       history: [],
+      reports: [],
+      bounds: [],
       backups: [],
       actions: [],
       moves: 0,
@@ -67,7 +81,9 @@ try {
     for (const channel of ['act', 'snapshot', 'backup', 'setup', 'updates']) ipcMain.removeHandler(channel);
     ipcMain.handle('snapshot', () => f.state);
     ipcMain.handle('updates', (_, op) => defer(f.updates, op));
+    ipcMain.handle('billing-report', (_, query, revision) => defer(f.reports, { query, revision }));
     ipcMain.handle('history', (_, day, revision) => defer(f.history, { day, revision }));
+    ipcMain.handle('edit-bounds', (_, ...args) => defer(f.bounds, args));
     ipcMain.handle('act', (_, revision, action) => defer(f.actions, { revision, action }));
     ipcMain.handle('backup', (_, task) => defer(f.backups, task));
     ipcMain.handle('setup', () => ({ path: 'Local storage', theme: 'system', moveToApplications: true }));
@@ -99,12 +115,17 @@ try {
     await nextFrame();
   }
   let state = initial;
-  async function update(changes, skip = false) {
+  async function update(changes, { skip = false, changed, project, projects } = {}) {
     state = { ...state, ...changes, revision: state.revision + (skip ? 2 : 1) };
     await app.evaluate((_, state) => {
       globalThis.fixture.state = state;
     }, state);
-    await push('state', skip ? { revision: state.revision, pending: null, changed: [] } : state);
+    await push(
+      'state',
+      skip || changed || project || projects
+        ? { revision: state.revision, pending: null, changed: changed ?? [], project, projects }
+        : state,
+    );
     await page.locator('[data-revision="' + state.revision + '"]').waitFor();
   }
   async function pending(queue) {
@@ -261,7 +282,7 @@ try {
 
   // Simulate losing a state event. The renderer must refresh the full snapshot.
   const since = Date.parse('2026-07-13T00:00');
-  await update({ projects: [], entries: [], since }, true);
+  await update({ projects: [], entries: [], since }, { skip: true });
   await page.getByText(/stays in your system tray/).waitFor();
   await update({ projects, entries });
   await go('Add time');
@@ -279,6 +300,8 @@ try {
   const archived = projects.map((p) => ({ ...p, archived: p.id === 1 }));
   await update({ projects: archived, entries: entries.slice(1) });
   await see('Choose an active project.');
+  assert.equal(await dialog.locator('select[name=project] option[value="1"]').count(), 0);
+  assert.equal(await hours.inputValue(), '1');
   await go('Cancel');
   await reply('history', []);
   await go('Stop all');
@@ -292,6 +315,14 @@ try {
   const editLive = page.getByTitle('Edit Studio time entry');
   await editLive.click();
   const original = await start.inputValue();
+  // A rename in the other window must refresh the choices without losing the draft.
+  const liveNote = dialog.locator('textarea');
+  await liveNote.fill('Review changes');
+  await update({ projects: projects.map((p) => (p.id === 2 ? { ...p, name: 'Field work' } : p)) });
+  assert.equal(await dialog.locator('select[name=project] option[value="2"]').textContent(), 'Field work');
+  assert.equal(await liveNote.inputValue(), 'Review changes');
+  assert.equal(await start.inputValue(), original);
+  await update({ projects });
   await start.fill('');
   await go('Save & stop');
   assert.equal(await start.evaluate((field) => field.validity.valueMissing), true);
@@ -306,16 +337,58 @@ try {
   assert.equal((await reply('actions', {})).action.end, 'now');
   await gone(dialog);
   await update({ entries });
-  await go('Stop Research');
-  await update({ entries: entries.map((e) => (e.id === 2 ? { ...e, end: now } : e)) });
-  await go('Stop Studio');
-  const first = await reply('actions', {});
-  await go('Stop Studio');
-  const second = await reply('actions', {});
-  assert.deepEqual([first.action.id, second.action.id], [2, 1]);
-  assert.equal(first.revision + 1, second.revision);
-  assert.deepEqual(await pending('actions'), []);
+  // Exercise both a full snapshot and a committed timer patch arriving
+  // before the first click's acknowledgement.
+  const stoppedResearch = entries.map((e) => (e.id === 2 ? { ...e, end: now } : e));
+  for (const changed of [undefined, [stoppedResearch[1]]]) {
+    await go('Stop Research');
+    await update({ entries: stoppedResearch }, { changed });
+    await page.getByRole('button', { name: 'Start Research', exact: true }).waitFor();
+    await go('Stop Studio');
+    const first = await reply('actions', {});
+    await go('Stop Studio');
+    const second = await reply('actions', {});
+    assert.deepEqual([first.action.id, second.action.id], [2, 1]);
+    assert.equal(first.revision + 1, second.revision);
+    assert.deepEqual(await pending('actions'), []);
+    await update({ entries });
+  }
+  // Showing Stop all must not move Start or Stop away from the pointer.
+  const firstTimer = page.locator('.timerow .action').first();
+  const timerTop = () => firstTimer.evaluate((el) => el.getBoundingClientRect().top);
+  const runningTop = await timerTop();
+  const finished = entries.map((e) => (e.end === null ? { ...e, end: now } : e));
+  await go('Stop all');
+  await dialog.getByRole('button', { name: 'Stop all', exact: true }).click();
+  await update({ entries: finished }, { changed: finished.filter((_, i) => entries[i].end === null) });
+  await gone(dialog);
+  assert.equal(await timerTop(), runningTop);
+
+  // An acknowledgement for an earlier dialog must not close its replacement.
+  await go('New project');
+  const pendingName = dialog.getByLabel('Project name');
+  await pendingName.fill('New draft');
+  assert.equal((await reply('actions', {})).action.kind, 'stopAll');
+  assert.equal(await pendingName.count(), 1, 'Late Stop all acknowledgement dismissed the new project');
+  assert.equal(await pendingName.inputValue(), 'New draft');
+  await page.keyboard.press('Escape');
+  await gone(dialog);
   await update({ entries });
+  assert.equal(await timerTop(), runningTop);
+
+  // A timer can commit before its acknowledgement. A later draft belongs
+  // to a different action and must survive that reply.
+  await go('Stop Research');
+  await update({ entries: stoppedResearch }, { changed: [stoppedResearch[1]] });
+  await editLive.click();
+  await liveNote.fill('Draft after stopping Research');
+  assert.equal((await reply('actions', {})).action.id, 2);
+  assert.equal(await liveNote.count(), 1, 'Late timer acknowledgement dismissed the editor');
+  assert.equal(await liveNote.inputValue(), 'Draft after stopping Research');
+  await page.keyboard.press('Escape');
+  await gone(dialog);
+  await update({ entries });
+
   await go('Reports');
   await go('Week');
   await page.getByTitle('Choose week').click();
@@ -324,6 +397,30 @@ try {
   assert.equal(await month.inputValue(), '2026-07');
   await page.keyboard.press('Escape');
   await go('Time entries');
+  // Travel without replacing the entry or advancing the clock. Both the
+  // list and its timeline must pick up the new clock format on focus.
+  const session = await page.context().newCDPSession(page);
+  const startUTC = Date.UTC(2026, 6, 15, 15);
+  await page.clock.setFixedTime(startUTC + 3600000);
+  await update({ since: undefined, entries: [{ ...entries[2], start: startUTC, end: startUTC + 1800000 }] });
+  try {
+    for (const timezoneId of ['UTC', 'America/Chicago', 'UTC']) {
+      await session.send('Emulation.setTimezoneOverride', { timezoneId });
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await nextFrame();
+      const range = timezoneId === 'UTC' ? '3:00 PM – 3:30 PM' : '10:00 AM – 10:30 AM';
+      assert.equal(await page.locator('.entry .range').innerText(), range);
+      await go('Timeline');
+      assert.equal(await page.locator('.block').getAttribute('title'), 'Planning · ' + range);
+      await go('List');
+    }
+  } finally {
+    await session.send('Emulation.setTimezoneOverride', { timezoneId: '' });
+    await session.detach();
+    await page.clock.setFixedTime(now);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await update({ entries, since });
+  }
   const date = page.getByLabel('Choose day');
   await date.fill('');
   assert.equal(await date.inputValue(), '2026-07-15');
@@ -352,22 +449,48 @@ try {
   const rows = page.locator('.project.entry');
   assert.equal(await rows.count(), 2);
   assert.match(await rows.first().innerText(), /Two/);
+  // Going back to an unchanged week reuses its committed rows.
+  await date.fill('2026-05-25');
+  await see('Loading entries…');
+  await reply('history', []);
+  await see('No entries this day');
+  await date.fill('2026-05-18');
+  await see('One');
+  await nextFrame();
+  assert.deepEqual(await pending('history'), []);
   // A refresh can finish after the user starts typing in an old week.
   // Keep the draft through loading, failure and a retry of the same entry.
   await page.getByText('One', { exact: true }).click();
   const draft = dialog.locator('textarea');
   await draft.fill('Unsubmitted note');
+  const saveEntry = dialog.getByRole('button', { name: 'Save', exact: true });
+  const minute = 60000;
+  await hours.fill('1');
+  await nextFrame();
+  assert.equal(await saveEntry.isDisabled(), true);
+  assert.deepEqual(await pending('bounds'), [[3, 10, past, past + minute, state.revision]]);
   await update({});
+  // A late reply for the previous revision cannot re-enable Save.
+  await reply('bounds', { earliest: 0, latest: now });
+  assert.equal(await saveEntry.isDisabled(), true);
   assert.equal(await draft.inputValue(), 'Unsubmitted note');
   await reply('history', Error('History unavailable'));
+  await reply('bounds', Error('History changed'));
+  assert.equal(await saveEntry.isDisabled(), true);
   assert.equal(await draft.inputValue(), 'Unsubmitted note');
   await update({});
   await reply('history', historicalRows);
+  await reply('bounds', Error('Unavailable'));
+  await go('Try again');
+  await nextFrame();
+  await reply('bounds', { earliest: past - 30 * minute, latest: past + 20 * minute });
+  await dialog.getByRole('button', { name: 'Use 31 min (maximum)' }).waitFor();
   assert.equal(await draft.inputValue(), 'Unsubmitted note');
   // Once the refreshed week confirms a conflicting edit, close the stale form.
   await update({});
   await reply('history', [{ ...historicalRows[0], end: past + 120000, note: 'Changed elsewhere' }]);
   await gone(dialog);
+  await reply('bounds', { earliest: 0, latest: now });
   await see('Changed elsewhere');
   assert.deepEqual(await pending('actions'), []);
 
@@ -378,7 +501,7 @@ try {
   const adjacent = {
     ...entries[0],
     id: 20,
-    start: entries[0].start - 1000,
+    start: entries[0].start - 2648,
     end: entries[0].start,
     note: 'Adjacent',
   };
@@ -408,14 +531,23 @@ try {
   await see('Time entry deleted');
   assert.equal(await page.locator('.undo-notice').count(), 0);
   await go('List');
+  await page.getByText('Adjacent', { exact: true }).click();
+  assert.match(await dialog.locator('.time-preview').innerText(), /\b2[.,]648s recorded/);
+  await go('Cancel');
+  await page.getByText('Instant', { exact: true }).click();
+  assert.match(await dialog.locator('.time-preview').innerText(), /\b0s recorded/);
+  await go('Cancel');
   await page.getByText('Session 4').click();
   assert.equal(await dialog.locator('option').count(), 3);
   await hours.fill('3.5');
-  await dialog.getByText(/overlaps another entry for this project/).waitFor();
-  await go('Cancel');
+  await dialog.getByText(/Moved the start earlier.*to avoid another entry/).waitFor();
+  await go('Save');
+  const shifted = (await reply('actions', {})).action;
+  assert.equal(shifted.start, entries[3].end - 210 * minute);
+  assert.equal(shifted.end, entries[3].end);
   await page.getByText('Session 3').click();
   await hours.fill('5');
-  await dialog.getByText(/This would end in the future/).waitFor();
+  await dialog.getByText(/Moved the start earlier.*future/).waitFor();
   // A programmatic change can exceed the keyboard's maxlength. Reject a
   // duration at the Date limit when adding it to a nonzero start overflows.
   await dialog.locator('[name=minutes]').fill('0');
@@ -427,6 +559,12 @@ try {
   await hours.fill('');
   await go('Adjust times');
   assert.notEqual(await start.inputValue(), '');
+  const exactEnd = dialog.locator('[name=end]');
+  await exactEnd.fill('2026-07-15T15:00');
+  await go('Save');
+  await see('Times cannot be in the future.');
+  assert.match(await exactEnd.inputValue(), /^2026-07-15T15:00(:00)?$/);
+  assert.deepEqual(await pending('actions'), []);
   await go('Cancel');
   await page.getByText('Instant').click();
   await go('Adjust times');
@@ -434,7 +572,86 @@ try {
   const { action } = await reply('actions', {});
   assert.equal(action.start, instant.start);
   assert.equal(action.end, instant.start);
+
+  // Editing the same stopped entry from Timeline and List uses one preview.
+  const recent = { id: 22, projectId: 3, start: now - 15 * minute, end: now, note: 'Just stopped' };
+  await update({ entries: [recent, entries[1]] });
+  await go('Timeline');
+  await page.locator('button.block[title^="Planning"]').click();
+  const minutes = dialog.locator('[name=minutes]');
+  await minutes.fill('30');
+  const previewText = await dialog.locator('.time-preview').innerText();
+  assert.match(previewText, /2:02:15\s*PM – 2:32:15\s*PM/);
+  assert.match(previewText, /Moved the start earlier by 15 min to avoid a future end time/);
+  // Waiting to save must not change which endpoint stays fixed.
+  await page.clock.setFixedTime(now + 30 * minute);
+  await draft.fill('Keep this stop');
+  await go('Save');
+  const corrected = (await reply('actions', {})).action;
+  assert.equal(corrected.start, now - 30 * minute);
+  assert.equal(corrected.end, now);
+  assert.equal(corrected.note, 'Keep this stop');
+  await page.clock.setFixedTime(now);
+  await go('List');
+  const previous = { ...recent, id: 23, start: now - 45 * minute, end: now - 20 * minute, note: 'Earlier' };
+  await update({ entries: [recent, entries[1], previous] });
+  await page.getByText('Just stopped', { exact: true }).click();
+  await draft.fill('Keep this draft');
+  await minutes.fill('30');
+  await dialog
+    .getByText(/Only 20 minutes fit before 2:32:15\s*PM\. The requested duration would end in the future/)
+    .waitFor();
+  assert.ok(await saveEntry.isDisabled());
+  await minutes.press('Enter');
+  assert.deepEqual(await pending('actions'), []);
+  assert.equal(await minutes.inputValue(), '30');
+  await go('Use 20 min (maximum)');
+  await nextFrame();
+  assert.ok(await saveEntry.evaluate((button) => button === document.activeElement));
+  assert.equal(await minutes.inputValue(), '20');
+  assert.equal(await draft.inputValue(), 'Keep this draft');
+  assert.deepEqual(await pending('actions'), []);
+  await go('Save');
+  const maximum = (await reply('actions', { error: 'History changed. Review this entry.' })).action;
+  assert.equal(maximum.start, previous.end);
+  assert.equal(maximum.end, now);
+  await see('History changed. Review this entry.');
+  assert.equal(await draft.inputValue(), 'Keep this draft');
+  // An external correction of just the start makes this draft stale.
+  await update({ entries: [{ ...recent, start: recent.start + minute }, entries[1], previous] });
+  await gone(dialog);
+  console.log('Duration previews, exact time validation and stale edits passed');
+
   await go('Projects');
+  // A second move of the same project can precede the first acknowledgement.
+  const handle = page.getByRole('button', { name: 'Move Studio', exact: true });
+  const order = () =>
+    page.evaluate(() => [...document.querySelectorAll('.project .name')].map((el) => el.textContent));
+  await handle.waitFor();
+  const studioOrder = await order();
+  const away = studioOrder.indexOf('Studio') ? 'ArrowUp' : 'ArrowDown';
+  await handle.press(away);
+  await page.waitForFunction((names) => {
+    const now = [...document.querySelectorAll('.project .name')].map((el) => el.textContent);
+    return now.join() !== names.join();
+  }, studioOrder);
+  const ids = (names) => names.map((name) => state.projects.find((p) => p.name === name).id);
+  const [{ action: first }] = await pending('actions');
+  assert.equal(first.kind, 'reorder');
+  assert.notDeepEqual(first.ids, ids(studioOrder));
+  // The committed order arrives before the first acknowledgement.
+  const placed = (list) => state.projects.map((p) => ({ ...p, position: list.indexOf(p.id) }));
+  const unmoved = state.projects;
+  const committed = placed(first.ids);
+  await update({ projects: committed }, { projects: committed });
+  await handle.press(away === 'ArrowUp' ? 'ArrowDown' : 'ArrowUp');
+  const moved = await reply('actions', {});
+  const back = await reply('actions', {});
+  assert.deepEqual(back.action.ids, ids(studioOrder));
+  assert.equal(back.revision, moved.revision + 1);
+  await update({ projects: unmoved }, { projects: unmoved });
+  assert.deepEqual(await order(), studioOrder);
+
   await go('Archived');
   await go('Restore');
   await reply('actions', { error: 'Cannot restore this project' });
@@ -550,7 +767,133 @@ try {
     await update({ pending: null });
     await gone(dialog);
   }
+  // An assistant can be disconnected before the reply reaches this window.
+  // A denied request must never be announced as a successful timer change.
+  await update({
+    pending: {
+      id: 'disconnect',
+      source: 'Work',
+      expires: now + 30000,
+      op: 'stop',
+      projectId: projects[0].id,
+    },
+  });
+  await go('Deny & disconnect');
+  await update({ pending: null, clients: [] });
+  await gone(dialog);
+  assert.deepEqual((await reply('actions', {})).action, {
+    kind: 'answer',
+    request: 'disconnect',
+    decision: 'disconnect',
+  });
+  await nextFrame();
+  assert.equal(
+    await page.locator('[role="status"] .toast').innerText(),
+    'Request denied and assistant disconnected',
+  );
   console.log('Assistant undo and entry request confirmations passed');
+
+  // Check Chromium's accessibility tree before scrolling or focusing a row.
+  // Keyboard focus alone can reveal content that a screen reader cannot find.
+  const many = Array.from({ length: 80 }, (_, i) => ({
+    ...projects[0],
+    id: i + 1,
+    name: 'Sample ' + (i + 1),
+  }));
+  await go('Timers');
+  await update({
+    projects: many,
+    entries: many.map(({ id }) => ({ id, projectId: id, start: now - 60000, end: now, note: 'Note ' + id })),
+  });
+  const accessibility = await page.context().newCDPSession(page);
+  try {
+    await accessibility.send('Accessibility.enable');
+    for (const screen of ['Timers', 'Time entries', 'Timeline', 'Projects', 'Reports']) {
+      if (screen !== 'Timers') await go(screen);
+      await nextFrame();
+      const { nodes } = await accessibility.send('Accessibility.getFullAXTree');
+      const role = screen === 'Reports' ? 'StaticText' : 'button';
+      const names = new Set(
+        nodes.filter((n) => !n.ignored && n.role.value === role).map((n) => n.name?.value),
+      );
+      const check = (label) =>
+        assert.ok(names.has(label), screen + ' is missing ' + label + ' from the accessibility tree');
+      for (const { id, name } of many) {
+        if (screen === 'Reports') check(name);
+        else if (screen === 'Time entries') {
+          check(name + ' Note ' + id);
+          check('Edit ' + name + ' time entry');
+        } else {
+          check('Start ' + name);
+          if (screen === 'Projects') {
+            check(name);
+            check('Archive ' + name);
+            check('Move ' + name);
+            check('Edit ' + name);
+          }
+        }
+      }
+    }
+  } finally {
+    await accessibility.detach();
+  }
+  console.log('Offscreen controls and labels passed');
+
+  // Keep the same project visible in both weeks. Its disclosure must
+  // close even though its button and summary can be reused.
+  const prior = now - 7 * 86400000;
+  await update({
+    since: undefined,
+    entries: [state.entries[0], { ...state.entries[0], id: 81, start: prior - 120000, end: prior }],
+  });
+  await go('Week');
+  const weeklyProject = page.locator('.time-project > summary');
+  await weeklyProject.press('Enter');
+  await page.locator('.time-project[open] .report-day').waitFor();
+  await page.getByTitle('Previous week').click();
+  await gone(page.locator('.time-project[open]'));
+  assert.match(await weeklyProject.innerText(), /2m|2 min/);
+  await page.getByTitle('Next week').click();
+  assert.equal(await page.locator('.time-project[open]').count(), 0);
+
+  const { report } = tsRequire('../src/billing-report.ts', import.meta.url);
+  const calculated = page.locator('.reporthead');
+  async function completeReport(time = now) {
+    await see('Calculating report…');
+    await nextFrame();
+    const requests = await pending('reports');
+    assert.equal(requests.length, 1);
+    const [{ query, revision }] = requests;
+    assert.equal(revision, state.revision);
+    assert.equal(query.period, 'month');
+    await reply('reports', report(state, query, time));
+    await calculated.waitFor();
+  }
+  await go('Month');
+  await see('Calculating report…');
+  await nextFrame();
+  await reply('reports', Error('Unavailable'));
+  await go('Try again');
+  await completeReport();
+  await go('Day');
+  await go('Month');
+  await calculated.waitFor();
+  assert.deepEqual(await pending('reports'), []);
+  // Neither a new committed revision nor an active timer can use that copy.
+  await update({ entries: [{ ...state.entries[0], end: null }] });
+  await completeReport();
+  await go('Day');
+  await go('Month');
+  await completeReport();
+  await update({ entries: [] });
+  await completeReport();
+  await go('Day');
+  const tomorrow = now + 86400000;
+  await page.clock.setFixedTime(tomorrow);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await go('Month');
+  await completeReport(tomorrow);
+  console.log('Report retries, reuse, timer changes and date rollover passed');
 
   await page.evaluate(() => window.dispose());
   await gone(page.locator('.td'));

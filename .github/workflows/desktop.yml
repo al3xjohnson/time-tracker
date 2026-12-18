@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # `labeled` lets the full-ci label start the installer tier without a new push.
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -18,16 +20,21 @@ permissions:
   contents: read
 
 concurrency:
-  group: clockstitch-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  # Adding an unrelated label gets its own group so it cannot cancel a running check.
+  group: clockstitch-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('-{0}', github.run_id) || '' }}
   # Re-running an older commit must not interrupt the current push.
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.run_attempt == '1' }}
 
 jobs:
   quality:
+    # Adding any label other than full-ci changes nothing to check.
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     outputs:
       release: ${{ steps.version.outputs.release }}
+      desktop: ${{ steps.scope.outputs.desktop }}
+      installers: ${{ steps.scope.outputs.installers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -70,6 +77,16 @@ jobs:
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100" |
             node scripts/installer-plan.mjs >> "$GITHUB_OUTPUT"
+      - name: Decide which desktop checks to run
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DRAFT: ${{ github.event.pull_request.draft || false }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          RELEASE: ${{ steps.version.outputs.release }}
+        shell: bash
+        run: node scripts/ci-scope.mjs >> "$GITHUB_OUTPUT"
       - name: Scan dependencies with OSV
         if: inputs.release_tree != '' || steps.version.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
         run: bash scripts/security-scan.sh osv
@@ -91,6 +108,7 @@ jobs:
   visual:
     name: ${{ matrix.check }}
     needs: quality
+    if: needs.quality.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -149,6 +167,19 @@ jobs:
       - name: Exercise delayed renderer replies
         if: runner.os == 'macOS'
         run: node tests/renderer-cases.mjs
+      - name: Check billing, overage reviews and private exports
+        run: node tests/billing-desktop.mjs
+      - name: Check time-only reports and switching billing on and off
+        run: node tests/tracking-only.mjs
+      # Pull requests usually skip the installed-app jobs, so run these suites against the build.
+      - name: Exercise timers, backups, restore and MCP
+        if: runner.os == 'macOS' && needs.quality.outputs.installers != 'true'
+        timeout-minutes: 6
+        run: node tests/desktop.mjs
+      - name: Recover after forced shutdown
+        if: ${{ !cancelled() && runner.os == 'macOS' && needs.quality.outputs.installers != 'true' }}
+        timeout-minutes: 4
+        run: node tests/desktop-crash.mjs
       - if: runner.os == 'macOS'
         run: npm run test:visual -- --macos-15-runner
       - if: runner.os == 'Windows'
@@ -174,8 +205,8 @@ jobs:
 
   build:
     needs: quality
-    # Only skip a confirmed non-release push. PRs and manual runs always test installers.
-    if: github.event_name != 'push' || needs.quality.outputs.release != 'false'
+    # Releases, manual runs, packaging changes and PRs labeled full-ci. See scripts/ci-scope.mjs.
+    if: needs.quality.outputs.installers == 'true'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -196,7 +227,6 @@ jobs:
       - run: npm ci --ignore-scripts --include=dev
       - name: Verify npm signatures
         run: npm audit signatures --include=dev
-      - run: npm run test:coverage
       - name: Resolve Electron version
         id: electron
         run: |
@@ -287,7 +317,10 @@ jobs:
       - run: npm ci --ignore-scripts --include=dev
       - name: Verify npm signatures
         run: npm audit signatures --include=dev
-      - run: npm run test:coverage
+      # Quality covers Linux and the Intel Mac job covers macOS. Windows path handling needs one run.
+      - name: Run unit tests on Windows x64
+        if: matrix.os == 'windows-2025'
+        run: npm run test:coverage
       - name: Run Setup, check shortcuts, replace, uninstall and reinstall
         id: install
         shell: pwsh
@@ -427,3 +460,22 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release/Clockstitch.dmg
+
+  # The one check branch rules require. Skipped jobs never expand their matrix,
+  # so per-OS names would stay pending on PRs that skip the installer tier.
+  required:
+    needs: [quality, visual, build, windows, mac, attest]
+    # Mirror quality: an unrelated label has nothing to check.
+    if: always() && (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require quality to pass and every other job to pass or be skipped
+        env:
+          QUALITY: ${{ needs.quality.result }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          [ "$QUALITY" = success ] || { echo "::error::quality: $QUALITY"; exit 1; }
+          failed=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(", ")')
+          [ -z "$failed" ] || { echo "::error::Failed or cancelled: $failed"; exit 1; }
