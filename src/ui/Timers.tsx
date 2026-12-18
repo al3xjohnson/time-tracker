@@ -1,5 +1,6 @@
+import { MeetingLink } from './Meetings';
 import { memo, useMemo } from 'react';
-import { ArrowUpRight, Maximize2, ChevronDown, Plus, Timer, PictureInPicture2 } from 'lucide-react';
+import { Bell, ArrowUpRight, Maximize2, ChevronDown, Plus, Timer, PictureInPicture2 } from 'lucide-react';
 import { dayStart, ordered, summary, type Entry, type Project } from '../model';
 import { BudgetWarning, MiniWarning, ProjectBudget, useProjectMeters } from './Billing';
 import type { LiveMeter } from '../budget';
@@ -196,6 +197,13 @@ export function Timers({ ui }: { ui: UI }) {
           <div className="quickrows">
             {rows.length ? rows : <p>Add your first project to start tracking.</p>}
           </div>
+          {ui.waiting > 0 && (
+            <button className="mini-review" onClick={() => api.show('meetings')}>
+              <Bell />
+              Review {ui.waiting} {ui.waiting === 1 ? 'meeting' : 'meetings'}
+              <ArrowUpRight />
+            </button>
+          )}
           <div className="quickbottom">
             {miniAdd}
             <div className="loc">
@@ -252,6 +260,7 @@ export function Timers({ ui }: { ui: UI }) {
         <NewProject ui={ui} />
         <AddTime ui={ui} />
       </Heading>
+      <MeetingLink ui={ui} />
       {ui.budgets?.failed && (
         <p role="alert">Budget usage is temporarily unavailable. Timers are still tracking.</p>
       )}

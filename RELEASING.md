@@ -11,6 +11,10 @@ npm start
 
 `npm run runtime` verifies the Electron runtime against the pinned package's SHA-256 manifest. `npm run package` creates the host build. On macOS with Xcode command line tools, `npm run package:all` builds all four packages. To run the desktop test against an extracted build, pass the full path to the application executable as the first argument to `node tests/desktop.mjs`. The test uses a temporary data directory and never sends messages to external assistants.
 
+## Calendar sign-in
+
+[Register Clockstitch with Microsoft and Google](docs/calendar-setup.md) and configure the public desktop IDs before building installers with built-in sign-in. Check both sign-in buttons and live read-only sync on each platform. A missing ID disables the default sign-in for that provider on that platform. Advanced setup, file imports and existing accounts remain available.
+
 ## Build the installers on macOS
 
 Only the build machine needs the packaging tools. Use Xcode command line tools, Python 3, NSIS 3.13 (`makensis`), OpenSSL 3 or 4 and `osslsigncode`. Installer inspection uses `7zz`. The scripts also recognize the local tools already in this workspace's ignored `.cache/tools` directory.

@@ -12,6 +12,27 @@ export const billingTables = [
   'billing_reviews',
 ] as const;
 
+export function createBillingTables(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS billing_overrides(
+      entryId INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+      minutes INTEGER NOT NULL CHECK(minutes BETWEEN 0 AND 60000000)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS billing_defaults(
+      effective TEXT PRIMARY KEY, rounding TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS billing_policies(
+      projectId INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      effective TEXT NOT NULL, terms TEXT NOT NULL, PRIMARY KEY(projectId,effective)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS billing_reviews(
+      projectId INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      key TEXT NOT NULL, decision TEXT NOT NULL CHECK(decision IN ('bill','exclude')),
+      PRIMARY KEY(projectId,key)
+    ) STRICT;
+  `);
+}
+
 // An upgrade safety copy or legacy backup has none of these tables. A partial
 // schema must fail to load instead of discarding the remaining billing data.
 export function hasBillingTables(db: DatabaseSync) {

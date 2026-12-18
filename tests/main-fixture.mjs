@@ -8,6 +8,8 @@ import { join, resolve } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import { compileFunction } from 'node:vm';
 import { transformSync } from 'esbuild';
+import * as calendar from '../src/calendar.ts';
+import * as providers from '../src/providers.ts';
 import * as profiles from '../src/helper-profiles.ts';
 import * as assistantSetup from '../src/assistant-setup.ts';
 import * as installation from '../src/install-update.ts';
@@ -219,6 +221,7 @@ export async function desktop(t, options = {}) {
   const ipcMain = Object.assign(new EventEmitter(), { handle: (name, fn) => handlers.set(name, fn) });
   const electron = {
     app,
+    safeStorage: options.safeStorage,
     Notification: class extends EventEmitter {
       static isSupported() {
         return options.notifications !== false;
@@ -310,6 +313,8 @@ export async function desktop(t, options = {}) {
   const modules = {
     electron,
     './profile': profile,
+    './calendar': calendar,
+    './providers': providers,
     // Reuse the service's ESM instance. A fallback require compiles model.ts
     // a second time with different offsets under the same coverage URL.
     './model': model,
@@ -325,6 +330,7 @@ export async function desktop(t, options = {}) {
     './updates': { Updates, InstallError, ManualInstallError },
     './install-update': installation,
     'node:original-fs': load('node:fs'),
+    'node:worker_threads': options.workerThreads,
     './store': { Tracker: TestTracker },
     './service': {
       Service: class extends Service {

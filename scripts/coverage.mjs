@@ -69,7 +69,7 @@ try {
     const path = join(work, 'src', name);
     await writeFile(path, "import './record.mjs';\n" + (await readFile(path, 'utf8')));
   }
-  const entryPoints = ['main.ts', 'backup-worker.ts', 'connector.ts'];
+  const entryPoints = ['main.ts', 'backup-worker.ts', 'invite-worker.ts', 'connector.ts'];
   for (const name of entryPoints) await record(name);
   run('scripts/build.mjs');
   run('tests/renderer-cases.mjs');
@@ -84,6 +84,7 @@ try {
   run('tests/desktop-edges.mjs');
   run('tests/billing-desktop.mjs');
   run('tests/tracking-only.mjs');
+  run('tests/desktop-calendar.mjs');
 
   for (const file of await readdir(raw)) map.merge(JSON.parse(await readFile(join(raw, file), 'utf8')));
   const context = report.createContext({ dir: output, coverageMap: map });

@@ -1,3 +1,4 @@
+import type { CalendarStatus } from '../meetings';
 import {
   type CSSProperties,
   type ReactNode,
@@ -15,6 +16,7 @@ import type { Period } from '../billing';
 import type { BillingQuery, BillingReport } from '../billing-report';
 import {
   type LucideIcon,
+  CalendarDays,
   Cog,
   CircuitBoard,
   DraftingCompass,
@@ -105,6 +107,7 @@ export const pages = {
   day: ['Timeline', ChartGantt],
   reports: ['Reports', ChartColumn],
   bot: ['Integrations', Plug],
+  meetings: ['Review meetings', CalendarDays],
   settings: ['Settings', Settings],
   highlights: ['What’s new', Sparkles],
 } as const;
@@ -119,6 +122,9 @@ export type Editor =
   | { kind: 'delete'; id: number }
   | { kind: 'archive'; project: Project };
 export type UI = {
+  calendar?: CalendarStatus;
+  waiting: number;
+  prompt?: CalendarStatus['prompt'];
   billingEnabled: boolean;
   loadReport: (query: BillingQuery) => Promise<BillingReport>;
   budgets?: BudgetUpdate;

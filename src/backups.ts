@@ -1,4 +1,4 @@
-import { projectFields } from './validation';
+import { meetingKey, projectFields } from './validation';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   constants,
@@ -36,6 +36,7 @@ import type { Tracker } from './store';
 import { hasProjectOrder, naturalOrder, snapshotRows } from './rows';
 import { billingSchema, overrideSchema } from './billing-model';
 import { billingTables, hasBillingTables } from './billing-store';
+import { convertPreview, hasMeetingTable } from './meeting-store';
 
 const filePattern = /^Clockstitch-(\d{13})-(auto|manual|safety|import|upgrade)-[a-f0-9]{8}\.sqlite$/;
 const baseTables = ['clockstitch_backup', 'preferences', 'projects', 'sessions'];
@@ -51,6 +52,7 @@ const tableColumns: Record<string, readonly string[]> = {
   billing_overrides: ['entryId', 'minutes'],
   billing_policies: ['projectId', 'effective', 'terms'],
   billing_reviews: ['projectId', 'key', 'decision'],
+  meeting_links: ['entryId', 'meeting'],
 };
 const allowedIndexes = new Set([
   'CREATE UNIQUE INDEX one_running ON sessions(projectId) WHERE end IS NULL',
@@ -87,16 +89,17 @@ const invalid = 'Choose an intact Clockstitch backup. This file is damaged or ha
 type Rows = ReturnType<typeof snapshotRows>;
 
 function hashRows(
-  { data, entries, hasOverrides }: Rows,
+  { data, entries, hasOverrides, hasMeetings }: Rows,
   created: number,
   kind: BackupKind,
   visit?: (entry: Entry) => void,
 ) {
   // Plain profiles keep working with older builds. Never drop billing
   // history or an explicit override, including a zero-minute override.
-  // Format 3 adds a custom project order to format 2.
+  // Format 3 adds a custom project order to format 2. Format 4 adds logged
+  // meetings, with or without a custom order.
   const ordered = data.projects.some((p) => p.position !== undefined);
-  const version = ordered ? 3 : data.billing || hasOverrides ? 2 : 1;
+  const version = hasMeetings ? 4 : ordered ? 3 : data.billing || hasOverrides ? 2 : 1;
   // Preserve the format-1 and format-2 JSON byte stream, including the order and brackets
   // of its entries array, without allocating one string for the whole history.
   const hash = createHash('sha256');
@@ -154,7 +157,8 @@ function validator(data: Omit<Data, 'entries'>) {
       (e.end !== null && !isInstant(e.end)) ||
       typeof e.note !== 'string' ||
       e.note.length > 500 ||
-      (e.billableMinutes !== undefined && !overrideSchema.safeParse(e.billableMinutes).success)
+      (e.billableMinutes !== undefined && !overrideSchema.safeParse(e.billableMinutes).success) ||
+      (e.meeting !== undefined && !meetingKey.safeParse(e.meeting).success)
     )
       throw Error(invalid);
     const p = projects.get(e.projectId);
@@ -180,7 +184,7 @@ function validator(data: Omit<Data, 'entries'>) {
 // running projects. Only a full read needs to keep the session list.
 function scanBackup(db: DatabaseSync, created: number, kind: BackupKind, visit?: (entry: Entry) => void) {
   const rows = snapshotRows(db);
-  const { data, hasOverrides } = rows;
+  const { data, hasOverrides, hasMeetings } = rows;
   const validate = validator(data);
   // A replaced table may have no primary key. The left join emits at least
   // one row per session. Repeated IDs or duplicate overrides therefore make
@@ -188,13 +192,15 @@ function scanBackup(db: DatabaseSync, created: number, kind: BackupKind, visit?:
   const distinctIds = Number(db.prepare('SELECT COUNT(DISTINCT id) AS n FROM sessions NOT INDEXED').get()!.n);
   let sessions = 0;
   let override = false;
+  let meeting = false;
   const { version, checksum } = hashRows(rows, created, kind, (entry) => {
     if (++sessions > distinctIds) throw Error(invalid);
     validate(entry);
     if (entry.billableMinutes !== undefined) override = true;
+    if (entry.meeting !== undefined) meeting = true;
     visit?.(entry);
   });
-  if (sessions !== distinctIds || hasOverrides !== override) throw Error(invalid);
+  if (sessions !== distinctIds || hasOverrides !== override || hasMeetings !== meeting) throw Error(invalid);
   return { data, version, checksum, sessions };
 }
 
@@ -235,8 +241,10 @@ function readBackupHeader(file: string) {
     });
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;');
     const version = Number(db.prepare('PRAGMA user_version').get()?.user_version) || 1;
-    if (version !== 1 && version !== 2 && version !== 3) throw Error(invalid);
+    if (![1, 2, 3, 4].includes(version)) throw Error(invalid);
     const expected = version === 1 ? baseTables : [...billingTables, ...baseTables];
+    if (version === 4) expected.splice(expected.indexOf('preferences'), 0, 'meeting_links');
+    const ordered = version === 3 || (version === 4 && hasProjectOrder(db));
     const listed = db
       .prepare(
         "SELECT name, type FROM pragma_table_list WHERE schema='main' AND name NOT LIKE 'sqlite_%' ORDER BY name",
@@ -258,7 +266,7 @@ function readBackupHeader(file: string) {
       }) ||
       expected.some((table) => {
         const cols = db!.prepare('PRAGMA table_xinfo(' + table + ')').all();
-        const want = tableColumns[table === 'projects' && version === 3 ? 'orderedProjects' : table];
+        const want = tableColumns[table === 'projects' && ordered ? 'orderedProjects' : table];
         return cols.length !== want.length || cols.some((c, i) => c.name !== want[i] || c.hidden !== 0);
       }) ||
       db.prepare("SELECT 1 FROM preferences WHERE key IN ('connector','control') AND value<>0").get() ||
@@ -273,6 +281,15 @@ function readBackupHeader(file: string) {
             .get() ||
           db.prepare('SELECT 1 FROM billing_defaults WHERE length(rounding)>2048 LIMIT 1').get() ||
           db.prepare('SELECT 1 FROM billing_policies WHERE length(terms)>4096 LIMIT 1').get())) ||
+      (version === 4 &&
+        (db.prepare('SELECT 1 FROM meeting_links GROUP BY entryId HAVING COUNT(*)>1').get() ||
+          db.prepare('SELECT 1 FROM meeting_links GROUP BY meeting HAVING COUNT(*)>1').get() ||
+          db
+            .prepare(
+              `SELECT 1 FROM meeting_links m LEFT JOIN sessions s ON s.id=m.entryId
+               WHERE s.id IS NULL OR m.meeting IS NULL LIMIT 1`,
+            )
+            .get())) ||
       db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok' ||
       db.prepare('PRAGMA foreign_key_check').get()
     )
@@ -622,6 +639,7 @@ export function saveLocalBackup(
           DELETE FROM preferences WHERE key IN ('connector','control');
           CREATE TABLE clockstitch_backup(version INTEGER, created INTEGER, kind TEXT, checksum TEXT);
         `);
+      convertPreview(copy);
       // Keep the older format when the order is what older builds would show anyway.
       if (hasProjectOrder(copy) && naturalOrder(copy)) copy.exec('ALTER TABLE projects DROP COLUMN position');
       // The UI may commit another change during VACUUM. Hash and validate
@@ -631,6 +649,7 @@ export function saveLocalBackup(
       if (version === 1 && hasBillingTables(copy)) {
         for (const table of billingTables) copy.exec('DROP TABLE ' + table);
       }
+      if (version < 4 && hasMeetingTable(copy)) copy.exec('DROP TABLE meeting_links');
       copy.exec('PRAGMA user_version=' + version);
       checksum = snapshot.checksum;
       copy.prepare('INSERT INTO clockstitch_backup VALUES(?,?,?,?)').run(version, created, kind, checksum);
@@ -773,7 +792,8 @@ export class Backups {
     const sum = (rows: Rows) => hashRows(rows, created, 'auto').checksum;
     if (data.since !== undefined) return this.store.readSnapshot(sum);
     const hasOverrides = data.entries.some((e) => e.billableMinutes !== undefined);
-    return sum({ data, entries: data.entries, hasOverrides });
+    const hasMeetings = data.entries.some((e) => e.meeting !== undefined);
+    return sum({ data, entries: data.entries, hasOverrides, hasMeetings });
   }
   private checkLocal(data: Data): boolean {
     const active = data.entries.some((e) => e.end === null);

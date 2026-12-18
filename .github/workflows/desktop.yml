@@ -149,9 +149,18 @@ jobs:
           path: .cache/electron
           key: clockstitch-electron-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-v${{ steps.electron.outputs.version }}
       - run: npm run runtime
+      # Synthetic registrations for the isolated Electron tests only.
       - run: npm run build
+        env:
+          CLOCKSTITCH_OUTLOOK_CLIENT_ID: '11111111-2222-4333-8444-555555555555'
+          CLOCKSTITCH_GOOGLE_MAC_CLIENT_ID: '123-mac.apps.googleusercontent.com'
+          CLOCKSTITCH_GOOGLE_WINDOWS_CLIENT_ID: '123-windows.apps.googleusercontent.com'
       - if: runner.os == 'macOS'
         run: node tests/desktop-audit.mjs
+      - name: Verify native calendar encryption and meeting review in a temporary profile
+        env:
+          CLOCKSTITCH_EXPECT_CALENDAR_CLIENTS: '1'
+        run: node tests/desktop-calendar.mjs
       - name: Exercise desktop recovery and failure paths
         if: runner.os == 'macOS'
         run: node tests/desktop-edges.mjs
@@ -248,6 +257,10 @@ jobs:
             python3 -m pip install --no-index --find-links .cache/tools/wheels --require-hashes --target .cache/tools/pylib -r scripts/installers/requirements.txt
           fi
       - name: Build Windows Setup and universal Mac disk image
+        env:
+          CLOCKSTITCH_OUTLOOK_CLIENT_ID: ${{ vars.CLOCKSTITCH_OUTLOOK_CLIENT_ID }}
+          CLOCKSTITCH_GOOGLE_MAC_CLIENT_ID: ${{ vars.CLOCKSTITCH_GOOGLE_MAC_CLIENT_ID }}
+          CLOCKSTITCH_GOOGLE_WINDOWS_CLIENT_ID: ${{ vars.CLOCKSTITCH_GOOGLE_WINDOWS_CLIENT_ID }}
         run: npm run installers:ci
       - name: Update and reopen a running Mac app with a signed test release
         run: node tests/mac-one-click.mjs

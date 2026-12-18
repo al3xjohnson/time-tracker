@@ -23,6 +23,7 @@ import {
   type Client,
   type ClientAccess,
 } from '../model';
+import { CalendarSettings } from './Meetings';
 import { dateFormatter, Heading, api, span, type UI } from './shared';
 import { Dialog } from './Dialogs';
 
@@ -479,7 +480,8 @@ export function Bot({ ui, back }: { ui: UI; back?: { label: string; go: () => vo
         <ChevronLeft />
         {back?.label ?? 'Back to settings'}
       </button>
-      <Heading title="Integrations" sub="Connect assistants to Clockstitch on this computer." />
+      <Heading title="Integrations" sub="Connect calendars and assistants on this computer." />
+      <CalendarSettings ui={ui} />
       <section className="assistants" aria-label="Assistant connections">
         {!adding && (clients.length > 0 || activity.length > 0) && (
           <div className="spread assistant-tools">

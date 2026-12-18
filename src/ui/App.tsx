@@ -1,3 +1,5 @@
+import type { CalendarStatus } from '../meetings';
+import { MeetingReview, MeetingPrompt } from './Meetings';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { hasBillableProject, monthStart, type Period } from '../billing';
 import { flushSync } from 'react-dom';
@@ -74,21 +76,35 @@ const Navigation = memo(function Navigation({
   page,
   go,
   count,
+  waiting,
   highlights,
   backupWarning,
-}: Pick<UI, 'page' | 'go'> & { count: number; highlights: boolean; backupWarning: string }) {
-  const current = page === 'day' ? 'history' : page === 'bot' || page === 'highlights' ? 'settings' : page;
+}: Pick<UI, 'page' | 'go'> & {
+  count: number;
+  waiting: number;
+  highlights: boolean;
+  backupWarning: string;
+}) {
+  const current =
+    page === 'day' || page === 'meetings'
+      ? 'history'
+      : page === 'bot' || page === 'highlights'
+        ? 'settings'
+        : page;
+  const reviewLabel = 'Review ' + waiting + (waiting === 1 ? ' meeting' : ' meetings');
   function link(page: Page) {
     const [label] = pages[page];
     const selected = current === page;
     const unread = page === 'settings' && highlights && !backupWarning;
     const description = unread
       ? 'New release highlights'
-      : page === 'settings'
-        ? backupWarning
-        : page === 'timers' && count
-          ? count + ' running'
-          : '';
+      : page === 'history' && waiting
+        ? reviewLabel
+        : page === 'settings'
+          ? backupWarning
+          : page === 'timers' && count
+            ? count + ' running'
+            : '';
     return (
       <button
         key={page}
@@ -101,6 +117,11 @@ const Navigation = memo(function Navigation({
       >
         {page === 'settings' && backupWarning ? <TriangleAlert className="danger" /> : pageIcons.get(page)}
         <span>{label}</span>
+        {page === 'history' && waiting > 0 && (
+          <b aria-hidden="true" className="badge">
+            {waiting > 99 ? '99+' : waiting}
+          </b>
+        )}
         {unread && <i className="news-dot" aria-hidden="true" />}
         {page === 'timers' && count > 0 && (
           <b className="badge active-count" aria-hidden="true">
@@ -170,9 +191,52 @@ const screens = {
   settings: Settings,
   highlights: Highlights,
   bot: Bot,
+  meetings: MeetingReview,
 };
 function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [state, setState] = useState(initial);
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => {
+    if (!compact) return;
+    let current = true;
+    const off = api.onMeetingCount((count) => {
+      current = false;
+      setWaiting(count);
+    });
+    void api.meetingCount().then((count) => {
+      if (current) setWaiting(count);
+    });
+    return () => {
+      current = false;
+      off();
+    };
+  }, []);
+  const [calendar, setCalendar] = useState<CalendarStatus>();
+  const [prompt, setPrompt] = useState<CalendarStatus['prompt']>();
+  useEffect(() => {
+    if (compact) return;
+    let current = true;
+    const off = api.onCalendar((status) => {
+      current = false;
+      setCalendar(status);
+      setPrompt((previous) => {
+        if (!status.pending.length) return undefined;
+        if (status.prompt) return status.prompt;
+        if (previous?.kind === 'after') {
+          const meeting = status.pending.find((e) => e.key === previous.key);
+          if (!meeting || (meeting.later && meeting.later > Date.now())) return undefined;
+        }
+        return previous;
+      });
+    });
+    void api.calendar({ op: 'status' }).then((r) => {
+      if (current) setCalendar(r.status);
+    });
+    return () => {
+      current = false;
+      off();
+    };
+  }, []);
   const [theme, setTheme] = useState(setup.theme);
   const [update, setUpdate] = useState<UpdateStatus>();
   // Keep the banner through a re-check after an expired offer or failed restart,
@@ -393,7 +457,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const go = useCallback(
     (p: Page) => {
       notify('');
-      if (p === 'timers' || !['history', 'reports', 'day'].includes(page)) setPast(null);
+      if (p === 'history' || p === 'day') setPrompt(undefined);
+      if (p === 'timers' || !['history', 'reports', 'day', 'meetings'].includes(page)) setPast(null);
       if (p === 'settings') visitPreferences((n) => n + 1);
       setPage(p);
       if (p === page) document.querySelector('.main')?.scrollTo(0, 0);
@@ -427,7 +492,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       // The committed revision may already have let the user open a new editor.
       if (editor && a.kind !== 'answer') setEditor((current) => (current === editor ? null : current));
       if (a.kind === 'create') {
-        go('timers');
+        if (page !== 'meetings') go('timers');
         notify(a.start ? 'Project created and timer started' : 'Project created');
       }
       if (a.kind === 'save') {
@@ -489,6 +554,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     act({ kind: live(state, p) ? 'stop' : 'start', id: p.id });
   });
   const ui: UI = {
+    calendar,
+    waiting,
+    prompt,
     billingEnabled,
     loadReport,
     budgets,
@@ -513,7 +581,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         ? {
             count: undo.count,
             restore: () => {
-              const { projectId, start, end, note, billableMinutes } = undo.entry;
+              const { projectId, start, end, note, billableMinutes, meeting } = undo.entry;
               void send(
                 {
                   kind: 'save',
@@ -522,6 +590,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
                   end,
                   note,
                   ...(billableMinutes !== undefined && { billableMinutes }),
+                  ...(meeting !== undefined && { meeting }),
                 },
                 undo.revision,
               );
@@ -581,6 +650,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [state, page, date, today, editor, conflict, updating]);
+  useEffect(() => {
+    if (page === 'meetings' && prompt) setPrompt(undefined);
+  }, [page, prompt]);
   const Screen = screens[page];
   return (
     <div data-revision={state.revision} className={'td ' + (compact ? 'tray' : 'list')}>
@@ -593,6 +665,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
             page={page}
             go={go}
             count={running(state).length}
+            waiting={calendar?.pending.length ?? 0}
             highlights={highlights.unread}
             backupWarning={backupWarning}
           />
@@ -602,6 +675,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
             inert={updating}
             key={page === 'settings' || page === 'highlights' ? page + preferencesVisit : page}
           >
+            {prompt && page !== 'meetings' && !!calendar?.pending.length && (
+              <MeetingPrompt ui={ui} prompt={prompt} dismiss={() => setPrompt(undefined)} />
+            )}
             <Screen ui={ui} />
           </main>
         </div>

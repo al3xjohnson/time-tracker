@@ -1,3 +1,4 @@
+import { MeetingLink, MeetingTabs } from './Meetings';
 import { flushSync } from 'react-dom';
 import {
   memo,
@@ -392,6 +393,8 @@ function UndoNotice({ restore, dismiss }: NonNullable<UI['undo']>) {
   );
 }
 function EntriesHeader({ ui }: { ui: UI }) {
+  const calendar = ui.calendar;
+  const connected = calendar && !!(calendar.files || calendar.pending.length || calendar.accounts.length);
   return (
     <>
       <Heading title={pages.history[0]}>
@@ -405,14 +408,22 @@ function EntriesHeader({ ui }: { ui: UI }) {
             : `${ui.undo.count} time entries deleted. Undo restores the last entry.`)}
       </div>
       {ui.undo && <UndoNotice {...ui.undo} />}
+      {connected && (
+        <>
+          <MeetingTabs ui={ui} />
+          <MeetingLink ui={ui} />
+        </>
+      )}
       <div className="spread entry-toolbar">
         <Picker ui={ui} />
-        <Segment
-          first="List"
-          last="Timeline"
-          selected={ui.page === 'day'}
-          set={(timeline) => ui.go(timeline ? 'day' : 'history')}
-        />
+        {!connected && (
+          <Segment
+            first="List"
+            last="Timeline"
+            selected={ui.page === 'day'}
+            set={(timeline) => ui.go(timeline ? 'day' : 'history')}
+          />
+        )}
       </div>
       <HistoryStatus ui={ui} />
     </>
@@ -1280,8 +1291,8 @@ export function Settings({ ui }: { ui: UI }) {
               Connections
             </h2>
             <Setting
-              label="Assistants and local apps"
-              sub="Connect assistants, manage permissions and review recent changes."
+              label="Calendars, assistants and local apps"
+              sub="Connect calendars, manage permissions and review recent changes."
             >
               <button className="outline" onClick={() => ui.go('bot')}>
                 Integrations

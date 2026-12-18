@@ -1,3 +1,7 @@
+import { Calendar } from './calendar';
+import { authorize } from './providers';
+import type { ImportBatch } from './meetings';
+import { Worker } from 'node:worker_threads';
 import { profileId, pruneProfiles, saveProfile } from './helper-profiles';
 import { assistantSetup, skillRequest } from './assistant-setup';
 import skill from '../skills/clockstitch/SKILL.md';
@@ -13,6 +17,7 @@ import {
   nativeImage,
   nativeTheme,
   powerMonitor,
+  safeStorage,
   protocol,
   net,
   ipcMain,
@@ -99,6 +104,10 @@ if (!app.requestSingleInstanceLock()) {
 let main: BrowserWindow, mini: BrowserWindow | undefined, tray: Tray;
 let service: Service, bridge: LocalBridge;
 let backups: BackupClient;
+let calendar: Calendar | undefined;
+let calendarReady: Promise<void>;
+let meetingCount = 0;
+let calendarTimer: ReturnType<typeof setInterval> | undefined;
 let budgets: BudgetMonitor;
 let desktopUnavailable = false;
 let testingAlert: Promise<AlertDelivery> | undefined;
@@ -280,7 +289,10 @@ function showMini(fromTray = false) {
   const width = Math.min(area.width - 12, 404);
   const height = Math.min(
     area.height - 12,
-    Math.max(285, 216 + 58 * service.snapshot().projects.filter((p) => !p.archived).length),
+    Math.max(
+      285,
+      216 + (meetingCount ? 42 : 0) + 58 * service.snapshot().projects.filter((p) => !p.archived).length,
+    ),
     700,
   );
   const clamp = (n: number, v: number, range: number, size: number) =>
@@ -569,11 +581,17 @@ async function handleBackup(task: BackupTask): Promise<BackupReply> {
         });
       }
       case 'restore': {
+        const previous = service.snapshot().projects;
         let result: BackupReply = {};
         await service.restoreWith(async (revision) => {
           result = await backups.run({ kind: 'restore', revision, token: task.token, resume: task.resume });
           if (!result.restored) throw Error(result.error || 'Restore failed.');
         });
+        // Calendar storage can still be unlocking. A failure here must not
+        // turn an already committed tracker restore into a failed restore.
+        void calendarReady
+          .then(() => calendar?.trackerRestored(previous))
+          .catch(() => recordFailure('Calendar review unavailable'));
         return result;
       }
       default:
@@ -657,10 +675,96 @@ async function requestedTransfer(op: 'import' | 'export', signal: AbortSignal, c
   }
   return result.counts ?? { canceled: true };
 }
+async function importInvites(email?: string) {
+  const result = await dialog.showOpenDialog(main, {
+    title: 'Import calendar invitations',
+    properties: ['openFile'],
+    filters: [{ name: 'iCalendar', extensions: ['ics'] }],
+  });
+  if (result.canceled) return;
+  // Keep untrusted recurrence expansion off the Electron main thread.
+  const worker = new Worker(join(__dirname, 'invite-worker.cjs'), {
+    workerData: { file: result.filePaths[0], email },
+    resourceLimits: { maxOldGenerationSizeMb: 128 },
+  });
+  return new Promise<ImportBatch>((resolve, reject) => {
+    // A result can arrive before the worker has closed its file. Wait for
+    // clean shutdown and only force termination when the deadline expires.
+    let batch: ImportBatch | undefined;
+    const timeout = setTimeout(() => {
+      void worker.terminate();
+      reject(Error('Calendar file too complex'));
+    }, 10000);
+    worker.once('message', (result) => {
+      batch = result;
+    });
+    worker.once('error', reject);
+    worker.once('exit', (code) => {
+      clearTimeout(timeout);
+      if (code === 0 && batch) resolve(batch);
+      else reject(Error('Calendar worker exited'));
+    });
+  });
+}
+function createCalendar(store: Tracker) {
+  async function requireProtection() {
+    if (
+      !(await safeStorage.isAsyncEncryptionAvailable()) ||
+      (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
+    )
+      throw Error('Credential storage unavailable');
+  }
+  return Calendar.open(join(dir, 'calendar.sqlite'), store, service, {
+    // The build replaces these three expressions with public IDs. A
+    // packaged app never takes its registration from the launch environment.
+    clientIds: {
+      outlook: process.env.CLOCKSTITCH_OUTLOOK_CLIENT_ID,
+      google: mac
+        ? process.env.CLOCKSTITCH_GOOGLE_MAC_CLIENT_ID
+        : process.platform === 'win32'
+          ? process.env.CLOCKSTITCH_GOOGLE_WINDOWS_CLIENT_ID
+          : undefined,
+    },
+    readFile: importInvites,
+    login: (client, signal) => authorize(client, (url) => shell.openExternal(url), signal),
+    encrypt: async (data) => {
+      await requireProtection();
+      return safeStorage.encryptStringAsync(data);
+    },
+    decrypt: async (data) => {
+      await requireProtection();
+      return safeStorage.decryptStringAsync(data);
+    },
+    publish: (status) => {
+      if (quitting || !main || main.isDestroyed()) return;
+      meetingCount = status.pending.length;
+      if (mini && !mini.isDestroyed()) mini.webContents.send('meeting-count', meetingCount);
+      main.webContents.send('calendar-status', status);
+      if (status.prompt && Notification.isSupported()) {
+        const daily = status.prompt.kind === 'daily';
+        const notification = new Notification({
+          title: daily ? 'End-of-day review' : 'Log this meeting?',
+          body: daily
+            ? 'Review your unlogged meetings in Clockstitch.'
+            : 'Review the project and time before logging.',
+        });
+        notification.on('click', () => showMain('meetings'));
+        notification.show();
+      }
+    },
+  });
+}
 function openTracker() {
   const store = new Tracker(databasePath(dir));
   try {
     service = new Service(store, broadcast, 45000, requestedTransfer);
+    // A locked keychain must not block opening the tracker or its backups.
+    calendarReady = createCalendar(store)
+      .then((opened) => {
+        if (quitting) opened.close();
+        else calendar = opened;
+      })
+      .catch(() => recordFailure('Calendar storage unavailable'));
   } catch (e) {
     store.close();
     throw e;
@@ -956,6 +1060,17 @@ function boot() {
     }
     openTracker();
   }
+  ipcMain.handle('meeting-count', (event) => {
+    trusted(event);
+    return meetingCount;
+  });
+  ipcMain.handle('calendar', async (event, task: unknown) => {
+    trusted(event);
+    await calendarReady;
+    if (event.sender !== main.webContents || quitting || !calendar)
+      return { error: 'Calendar unavailable. Check your local storage and reopen Clockstitch.' };
+    return calendar.handle(task);
+  });
   backups = new BackupClient(dir);
   budgets = new BudgetMonitor({
     clock: Date.now,
@@ -1205,6 +1320,17 @@ function boot() {
     for (const w of [main, mini]) if (w && !w.isDestroyed()) w.setBackgroundColor(color);
   });
   enableUpdates();
+  const checkCalendar = () => {
+    if (quitting) return;
+    try {
+      calendar?.tick(() => recordFailure('Calendar review unavailable'));
+    } catch {
+      recordFailure('Calendar review unavailable');
+    }
+  };
+  calendarTimer = setInterval(checkCalendar, 15000);
+  main.webContents.once('did-finish-load', () => void calendarReady.then(checkCalendar));
+  powerMonitor.on('resume', checkCalendar);
   const disconnectAllAssistants = () => {
     const s = service.snapshot();
     if (!s.clients?.length) return;
@@ -1362,6 +1488,8 @@ async function prepareToQuit() {
   }
 }
 function closeResources() {
+  clearInterval(calendarTimer);
+  calendar?.close();
   clearTimeout(budgetTimer);
   budgets?.close();
   bridge?.stop();

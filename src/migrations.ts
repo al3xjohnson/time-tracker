@@ -1,6 +1,8 @@
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { saveLocalBackup } from './backups';
+import { createBillingTables } from './billing-store';
+import { convertPreview, createMeetingTable, hasPreviewColumns } from './meeting-store';
 import { pruneActivity, requestDigest } from './connections';
 
 // Append steps in order. A release may include any number of schema changes.
@@ -70,25 +72,8 @@ const migrations = [
     apply(db: DatabaseSync) {
       // Keep the original time rows intact. An absent override means automatic billing,
       // while an explicit zero preserves work the user chose not to charge.
-      db.exec(`
-        CREATE TABLE IF NOT EXISTS billing_overrides(
-          entryId INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-          minutes INTEGER NOT NULL CHECK(minutes BETWEEN 0 AND 60000000)
-        ) STRICT;
-        CREATE TABLE IF NOT EXISTS billing_defaults(
-          effective TEXT PRIMARY KEY, rounding TEXT NOT NULL
-        ) STRICT;
-        CREATE TABLE IF NOT EXISTS billing_policies(
-          projectId INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-          effective TEXT NOT NULL, terms TEXT NOT NULL, PRIMARY KEY(projectId,effective)
-        ) STRICT;
-        CREATE TABLE IF NOT EXISTS billing_reviews(
-          projectId INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-          key TEXT NOT NULL, decision TEXT NOT NULL CHECK(decision IN ('bill','exclude')),
-          PRIMARY KEY(projectId,key)
-        ) STRICT;
-        CREATE TABLE IF NOT EXISTS budget_alerts(digest BLOB PRIMARY KEY) WITHOUT ROWID;
-      `);
+      createBillingTables(db);
+      db.exec('CREATE TABLE IF NOT EXISTS budget_alerts(digest BLOB PRIMARY KEY) WITHOUT ROWID');
     },
   },
   {
@@ -104,6 +89,13 @@ const migrations = [
           WHERE o.id=projects.id
         );
       `);
+    },
+  },
+  {
+    version: 7,
+    apply(db: DatabaseSync) {
+      createMeetingTable(db);
+      convertPreview(db);
     },
   },
 ];
@@ -159,6 +151,12 @@ export function migrate(db: DatabaseSync, file: string) {
           .get())
     )
       safeguard(file);
+    // Calendar previews numbered their own schemas 2 and 5. Add the released tables
+    // those versions stand for before continuing from the same number.
+    if (hasPreviewColumns(db)) {
+      if (from === 2) migrations[1].apply(db);
+      if (from >= 5) migrations[4].apply(db);
+    }
     for (let i = from; i < migrations.length; i++) {
       const step = migrations[i];
       if (step.version !== i + 1) throw Error('Missing Clockstitch migration step.');

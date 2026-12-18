@@ -1,3 +1,4 @@
+import type { CalendarTask, CalendarReply, CalendarStatus } from './meetings';
 import type { Action, ResumeOverlap } from './validation';
 export type { Action, Tool } from './validation';
 import type { BillingQuery, BillingReport } from './billing-report';
@@ -22,6 +23,8 @@ export type Entry = {
   end: number | null;
   note: string;
   billableMinutes?: number;
+  // An opaque calendar occurrence, so the same meeting is never logged twice.
+  meeting?: string;
 };
 export type Settings = {
   seconds: boolean;
@@ -212,6 +215,10 @@ export function unpackWeek(reply: HistoryReply) {
 }
 
 export type Bridge = {
+  meetingCount: () => Promise<number>;
+  onMeetingCount: (listener: (count: number) => void) => () => void;
+  calendar: (task: CalendarTask) => Promise<CalendarReply>;
+  onCalendar: (listener: (status: CalendarStatus) => void) => () => void;
   billingReport: (query: BillingQuery, revision: number) => Promise<BillingReport>;
   billingCsv: (query: BillingQuery & { trackingOnly: boolean }, revision: number) => Promise<TransferResult>;
   budgets: () => Promise<BudgetUpdate | undefined>;

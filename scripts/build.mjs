@@ -2,6 +2,14 @@ import { build } from 'esbuild';
 import { mkdir, writeFile, readFile, copyFile, readdir, rm } from 'node:fs/promises';
 import { icons } from './icons.mjs';
 import { highlightDefines } from './highlights.mjs';
+import { parseEnv } from 'node:util';
+import { calendarDefines } from './calendar-clients.mjs';
+
+const local = await readFile('.env.local', 'utf8').catch((error) => {
+  if (error.code === 'ENOENT') return '';
+  throw error;
+});
+const calendar = calendarDefines(process.env, parseEnv(local));
 await mkdir('build', { recursive: true });
 const release = JSON.parse(await readFile('package.json', 'utf8'));
 const common = { bundle: true, metafile: true, minify: true, legalComments: 'inline' };
@@ -9,10 +17,17 @@ const jobs = await Promise.all([
   build({
     ...common,
     platform: 'node',
+    define: calendar,
     loader: { '.md': 'text' },
     format: 'cjs',
     target: 'node22',
-    entryPoints: ['src/main.ts', 'src/preload.ts', 'src/connector.ts', 'src/backup-worker.ts'],
+    entryPoints: [
+      'src/main.ts',
+      'src/preload.ts',
+      'src/connector.ts',
+      'src/backup-worker.ts',
+      'src/invite-worker.ts',
+    ],
     outdir: 'build',
     outExtension: { '.js': '.cjs' },
     external: ['electron'],

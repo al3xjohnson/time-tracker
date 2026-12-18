@@ -14,7 +14,44 @@ After an update, your first visit shows highlights since the version you last re
 
 Starting with Clockstitch 0.5.0, you can go straight to the latest release. When a database upgrade is needed, Clockstitch saves and verifies a local **Before update** backup and applies the missing changes in order. Running timers keep their original start times. If the backup fails, check free space and folder permissions and reopen Clockstitch. If an upgrade is interrupted, reopen the app to retry.
 
-Find the copy in [**Settings → Manage backups**](../screenshots/backups.png). It contains the same time data and preferences as a manual backup. Connection credentials stay out of backups. If you restore a backup, reconnect your assistants. Older builds of Clockstitch cannot open a database with a newer schema.
+Find the copy in [**Settings → Manage backups**](../screenshots/backups.png). It contains the same time data and preferences as a manual backup. Connection credentials stay out of backups. If you restore a backup, reconnect your assistants. Calendar accounts stay connected. Check calendar defaults after restoring. Clockstitch clears defaults and remembered series choices when the restored project number or name no longer matches. Older builds of Clockstitch cannot open a database with a newer schema.
+
+## Review meeting time
+
+This feature is in the development build. Open **Settings → Integrations → Calendars**. The local connector can stay off. No calendar access is requested until you choose a source.
+
+- **Google Calendar** — Choose **Connect**, then **Sign in with Google**. Allow read-only access to your calendar list and events.
+- **Outlook** — Choose **Connect**, then **Sign in with Microsoft**. Leave shared calendars unchecked for your own calendar. Choose **Request read access to shared calendars** if you also need calendars shared with you. Your organization may require administrator approval.
+- **Import .ics** reads a local UTF-8 calendar or invitation up to 8 MB. Enter your attendee email to filter your own declines on multi-person invitations. Imports skip meetings that started more than 30 days ago. Recurrences expand through the next 366 days. If a local time falls in a daylight-saving gap, the import skips that occurrence. Use a smaller date range for very large calendars. Import an updated invitation to refresh it. **Clear imports** removes file-based suggestions and leaves logged time intact.
+
+Sign in on the provider’s website. Clockstitch never needs your password. If your build has no registration for a provider, ask the maintainer to [configure calendar sign-in](calendar-setup.md) or use **Advanced** with a desktop registration you trust. Only a custom Google desktop registration has an optional client secret field. Never enter a web client secret or a service account key.
+
+### Choose calendars and optional projects
+
+See how [calendar selections and optional defaults](images/calendar-projects.png) appear in [meeting review](images/meeting-review.png).
+
+1. After sign-in, select the calendars to sync and choose **Save calendars**. Only the primary calendar starts checked. Closing the picker before saving leaves the new account paused.
+2. Each calendar starts with **No default project**. You can leave it that way, select a project or clear it later. A default only suggests a project during review. It never starts a timer or logs time.
+3. Use **Add account** beside either provider for another sign-in. The usual sign-in uses Clockstitch’s registration. **Advanced** lets you reuse another account’s registration or enter your own. Each account has its own sign-in, selections and sync status.
+4. **Sync now** refreshes that account’s calendar list and selected meetings. New calendars start unchecked. Go to **Manage calendars** to change selections, search a long list or update defaults. Uncheck all calendars to pause automatic sync. Unchecking a calendar clears its cached meetings. Invitations from other calendars stay available.
+5. In **Manage calendars**, use **Reconnect** to authorize the same account again. **Disconnect** removes only that account from this device after confirmation. Logged time stays in your history.
+
+An older link marked **Existing connection** continues syncing the original default calendar. Use **Reconnect** to replace the old link and choose calendars. After successful authorization, the old cache clears. Select the calendars and save to resume syncing.
+
+### Reminders and review
+
+Clockstitch reads selected calendars at launch and every five minutes while running, including in the tray. The sync window covers the previous 30 days, today and the next 30 days. Temporary failures, including rate limits, keep the last successful results. Clockstitch drops cached meetings when a calendar disappears from a refreshed list or the provider explicitly reports lost access or a missing calendar. Check the last sync in Integrations before relying on cached times. File imports are local snapshots.
+
+**Reminders** lets you independently enable prompts after meetings and a daily review, initially set to 5 PM local time. The app checks local end times every 15 seconds. A meeting that ended within the last hour can trigger a prompt. Older meetings go straight to the review list. Desktop notification delivery depends on system settings. Select the count beside **Time entries**, the **Review meetings** button or the mini timer shortcut to catch up. Upcoming, canceled, all-day and known declined events stay out of review.
+
+1. In **Time entries → Meeting review**, select a meeting. The list combines calendars and files across dates. Invitations with the same occurrence identifier appear once. The last active project used for a series takes priority over a calendar default. If calendars suggest different projects with no previous choice, choose a project yourself. When there is only one active project, Clockstitch can preselect it.
+2. Check that you attended, choose the project and correct the start, minutes and note. The meeting title initially fills the note. An existing entry on the same project blocks overlapping time. Another project requires explicit confirmation.
+3. Choose **Log time** to create a stopped time entry. If the project is billable on that date, choose **Bill time** to apply its rate, rounding and budget, or **Log as non-billable** to record 0 billable minutes. Both count toward tracked hours. Clockstitch does not issue an invoice or charge anyone. **Remind in 15 min** keeps the meeting pending. **Skip meeting** dismisses that occurrence without adding time.
+4. Use **List** to edit the entry. **Billable time** works as it does for any other entry: set the minutes yourself or choose **Reset to automatic**.
+
+Calendar settings, connections, cached invitations and decisions stay on this device outside tracker backups. Clockstitch uses macOS Keychain or Windows DPAPI to protect credentials, account labels, calendar names and IDs, and cached meeting titles and times. If secure storage is locked, unlock it and reopen Clockstitch. Earlier copies of the calendar cache and original .ics files may still contain readable details.
+
+Review the note before logging a meeting. The title is filled in for you and will be readable in your history, backups and CSV exports if you keep it. Logged time, billable minutes, notes and opaque meeting identifiers are in tracker backups. Versions without calendar review cannot restore a backup that contains logged meetings. CSV exports omit meeting identifiers. The development build upgrades the local tracker database on first open. Back up your data before switching builds because older versions cannot open an upgraded database.
 
 ## Project billing and hour budgets
 

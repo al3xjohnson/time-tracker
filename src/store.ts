@@ -60,6 +60,16 @@ export class Tracker {
   projects() {
     return readProjectList(this.db);
   }
+  recordedMeeting(key: string) {
+    return !!this.stmt('SELECT 1 FROM meeting_links WHERE meeting=?').get(key);
+  }
+  overlappingProjects(start: number, end: number) {
+    return this.stmt(
+      'SELECT DISTINCT projectId FROM sessions WHERE start<? AND (end IS NULL OR end>?) AND (end IS NULL OR end>start)',
+    )
+      .all(end, start)
+      .map((row) => Number(row.projectId));
+  }
   snapshot(): Data {
     return Tracker.readData(this.db);
   }
@@ -166,9 +176,11 @@ export class Tracker {
         project.run(p.id, p.name, p.color, p.icon, +p.pinned, +p.archived, p.position ?? fallback.get(p.id)!);
       const session = this.db.prepare('INSERT INTO sessions(id,projectId,start,end,note) VALUES(?,?,?,?,?)');
       const override = this.db.prepare('INSERT INTO billing_overrides(entryId,minutes) VALUES(?,?)');
+      const link = this.db.prepare('INSERT INTO meeting_links(entryId,meeting) VALUES(?,?)');
       for (const e of data.entries) {
         session.run(e.id, e.projectId, e.start, e.end ?? (resume ? null : Math.max(at, e.start)), e.note);
         if (e.billableMinutes !== undefined) override.run(e.id, e.billableMinutes);
+        if (e.meeting !== undefined) link.run(e.id, e.meeting);
       }
       const pref = this.db.prepare('INSERT INTO preferences(key,value) VALUES(?,?)');
       pref.run('seconds', +data.settings.seconds);
@@ -461,6 +473,7 @@ export class Tracker {
             throw Error('This project already has a time entry during that time.');
           let id = a.id;
           if (id === undefined) {
+            if (a.meeting && this.recordedMeeting(a.meeting)) throw Error('This meeting is already logged.');
             const saved = run(
               'INSERT INTO sessions(projectId,start,end,note) VALUES(?,?,?,?)',
               a.projectId,
@@ -469,6 +482,7 @@ export class Tracker {
               a.note,
             );
             id = Number(saved.lastInsertRowid);
+            if (a.meeting) run('INSERT INTO meeting_links(entryId,meeting) VALUES(?,?)', id, a.meeting);
           } else if (old?.projectId === a.projectId && old.start === a.start && old.end === finish) {
             // Keep the time indexes untouched on note and billing edits.
             run('UPDATE sessions SET note=? WHERE id=?', a.note, id);

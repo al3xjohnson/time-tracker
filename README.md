@@ -72,6 +72,10 @@ To start billing, select a project’s name in **Projects**, open **Billing** an
 
 Use **Reports → Month** to compare estimated earnings, see a month-end projection and review extra hours. For screen sharing, turn on **Settings → Billing → Hide financial amounts**. The [billing guide](docs/guide.md#project-billing-and-hour-budgets) explains effective dates, caps, privacy and exports.
 
+### Review meeting time in this development build
+
+Open **Settings → Integrations** to [connect Google Calendar or Outlook, or import an .ics file](docs/guide.md#review-meeting-time). Add multiple accounts, choose calendars for each and optionally set a default project per calendar. The count beside **Time entries** shows meetings still waiting for review. Choose **Meeting review** to adjust the project, minutes or note, then log the time, defer or skip the meeting. On a billable project, choose whether to bill it. A calendar event alone never adds time.
+
 ## Keyboard shortcuts
 
 | Action | Windows | macOS |

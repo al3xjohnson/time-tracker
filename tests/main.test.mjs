@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { existsSync, linkSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
 import { join, win32 } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
@@ -6,6 +7,68 @@ import test from 'node:test';
 import { desktop } from './main-fixture.mjs';
 import { unpackWeek } from '../src/model.ts';
 import { profileId } from '../src/helper-profiles.ts';
+
+test('new calendar connections require async OS encryption before browser sign-in', async (t) => {
+  const available = t.mock.fn(async () => false);
+  const encrypt = t.mock.fn(async () => {
+    throw Error('unavailable');
+  });
+  const { invoke } = await desktop(t, {
+    safeStorage: {
+      isAsyncEncryptionAvailable: available,
+      encryptStringAsync: encrypt,
+    },
+  });
+  assert.equal((await invoke('calendar', { op: 'status' })).status.accounts.length, 0);
+  assert.equal(available.mock.callCount(), 0);
+  const result = await invoke('calendar', { op: 'connect', provider: 'google', clientId: 'sample-app' });
+  assert.match(result.error, /secure credential storage/);
+  assert.equal(available.mock.callCount(), 1);
+  assert.equal(encrypt.mock.callCount(), 0);
+  assert.deepEqual((await invoke('calendar', { op: 'status' })).status.accounts, []);
+});
+
+test('calendar imports wait for a clean worker exit and terminate only on timeout', async (t) => {
+  const workers = [];
+  const terminate = t.mock.fn();
+  class Worker extends EventEmitter {
+    constructor() {
+      super();
+      workers.push(this);
+    }
+    terminate = terminate;
+  }
+  const encrypt = t.mock.fn(async (data) => Buffer.from(data));
+  const { invoke, time } = await desktop(t, {
+    workerThreads: { Worker },
+    safeStorage: { isAsyncEncryptionAvailable: async () => true, encryptStringAsync: encrypt },
+  });
+  const start = () => invoke('calendar', { op: 'import' });
+  const batch = { events: [], remove: [], replaceSeries: [] };
+  const failed = start();
+  await flush();
+  workers[0].emit('message', batch);
+  await flush();
+  assert.equal(encrypt.mock.callCount(), 0);
+  workers[0].emit('exit', 1);
+  assert.match((await failed).error, /Could not read/);
+  assert.equal(terminate.mock.callCount(), 0);
+  const delayed = start();
+  await flush();
+  time.take(10000)();
+  assert.equal(terminate.mock.callCount(), 1);
+  workers[1].emit('exit', 1);
+  assert.match((await delayed).error, /Could not read/);
+  assert.equal(encrypt.mock.callCount(), 0);
+  const success = start();
+  await flush();
+  workers[2].emit('message', batch);
+  workers[2].emit('exit', 0);
+  assert.equal((await success).status.files, 0);
+  assert.equal(terminate.mock.callCount(), 1);
+  assert.equal(encrypt.mock.callCount(), 1);
+  assert.throws(() => time.take(10000), /No timer scheduled/);
+});
 
 const connect = { kind: 'connect', name: 'Desktop' };
 

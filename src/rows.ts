@@ -1,5 +1,6 @@
 import type { DatabaseSync, StatementSync, SQLInputValue } from 'node:sqlite';
 import { hasBillingTables, readBilling } from './billing-store';
+import { hasMeetingTable } from './meeting-store';
 import type { Data, Entry, Project, Settings } from './model';
 
 const initial: Settings = {
@@ -14,16 +15,20 @@ const sessionColumns = ['id', 'projectId', 'start', 'end', 'note'];
 export const sessionFields = sessionColumns.join(', ');
 const fields = sessionColumns.map((name) => 'sessions.' + name).join(', ');
 const sessions = 'SELECT ' + fields + ' FROM sessions';
-export const selectEntries = 'SELECT ' + fields + withOverrides;
+const selectBilled = 'SELECT ' + fields + withOverrides;
+export const selectEntries = `SELECT ${fields}, billing_overrides.minutes AS billableMinutes, meeting_links.meeting
+  FROM sessions LEFT JOIN billing_overrides ON billing_overrides.entryId=sessions.id
+  LEFT JOIN meeting_links ON meeting_links.entryId=sessions.id`;
 export const selectTimes =
   "SELECT sessions.id, sessions.projectId, sessions.start, sessions.end, '' AS note" + withOverrides;
 
 // The projections above fix tuple order. Backup verification checks the
 // complete table schema before using these same decoders.
-type Fields = [number, number, number, number | null, string, (number | null)?];
-function asEntry([id, projectId, start, end, note, minutes]: Fields) {
+type Fields = [number, number, number, number | null, string, (number | null)?, (string | null)?];
+function asEntry([id, projectId, start, end, note, minutes, meeting]: Fields) {
   const row: Entry = { id, projectId, start, end, note };
   if (minutes != null) row.billableMinutes = minutes;
+  if (meeting != null) row.meeting = meeting;
   return row;
 }
 // Report queries specify the exact fields and omit notes. These objects
@@ -106,13 +111,14 @@ export function readProfile(db: DatabaseSync) {
 export function snapshotRows(db: DatabaseSync, order: 'history' | 'id' = 'history') {
   const { data, hasBilling } = readProfile(db);
   const hasOverrides = hasBilling && !!db.prepare('SELECT 1 FROM billing_overrides LIMIT 1').get();
-  const select = hasOverrides ? selectEntries : sessions;
+  const hasMeetings = hasMeetingTable(db) && !!db.prepare('SELECT 1 FROM meeting_links LIMIT 1').get();
+  const select = hasMeetings ? selectEntries : hasOverrides ? selectBilled : sessions;
   const by = order === 'id' ? 'id' : 'start DESC,id DESC';
-  return { data, entries: streamEntries(db.prepare(select + ' ORDER BY ' + by)), hasOverrides };
+  return { data, entries: streamEntries(db.prepare(select + ' ORDER BY ' + by)), hasOverrides, hasMeetings };
 }
 export function readData(db: DatabaseSync, since?: number): Data {
   const { data, hasBilling } = readProfile(db);
-  const select = hasBilling ? selectEntries : sessions;
+  const select = hasMeetingTable(db) ? selectEntries : hasBilling ? selectBilled : sessions;
   const entries =
     since === undefined
       ? readEntries(db.prepare(select + ' ORDER BY start DESC,id DESC'))

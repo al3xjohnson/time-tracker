@@ -7,6 +7,7 @@ const resumeOverlap = z.enum(['recorded', 'running']);
 export type ResumeOverlap = z.infer<typeof resumeOverlap>;
 const id = z.number().int().positive();
 const mode = z.enum(['parallel', 'switch']).optional();
+export const meetingKey = z.string().regex(/^[a-f0-9]{64}$/);
 const instant = z.number().int().nonnegative().max(8640000000000000);
 export const projectFields = {
   name: z
@@ -69,6 +70,7 @@ export const schema = z.discriminatedUnion('kind', [
     end: z.union([instant, z.literal('now')]).nullable(),
     note: z.string().trim().max(500),
     billableMinutes: overrideSchema.nullable().optional(),
+    meeting: meetingKey.optional(),
   }),
   z.strictObject({ kind: z.literal('delete'), id }),
   z.strictObject({
