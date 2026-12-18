@@ -10,6 +10,16 @@ import { Backups, readBackup } from '../src/backups';
 import { ordered, type Action } from '../src/model';
 
 const now = Date.parse('2026-12-13T13:00:00Z');
+// Close every connection before cleanup: Windows cannot delete an open SQLite file.
+function query(file: string, sql: string) {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    return db.prepare(sql).all();
+  } finally {
+    db.close();
+  }
+}
+const schema = (file: string) => query(file, 'PRAGMA user_version')[0].user_version;
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'clockstitch-order-'));
   const file = join(dir, 'clockstitch.sqlite');
@@ -73,15 +83,12 @@ test('custom order uses backup format 3 and restores; natural order keeps format
   const plain = b.create('manual');
   const plainData = readBackup(join(b.folder, plain.file)).data;
   assert.ok(plainData.projects.every((p) => p.position === undefined));
-  assert.equal(
-    new DatabaseSync(join(b.folder, plain.file)).prepare('PRAGMA user_version').get()!.user_version,
-    1,
-  );
+  assert.equal(schema(join(b.folder, plain.file)), 1);
 
   act({ kind: 'reorder', ids: ids('B', 'C', 'A') });
   const custom = b.create('manual');
   const file = join(b.folder, custom.file);
-  assert.equal(new DatabaseSync(file).prepare('PRAGMA user_version').get()!.user_version, 3);
+  assert.equal(schema(file), 3);
   assert.deepEqual(readBackup(file).data.projects, state().projects);
 
   act({ kind: 'reorder', ids: ids('A', 'B', 'C') });
@@ -110,14 +117,14 @@ test('the upgrade keeps pinned projects first, then creation order', (t) => {
   db.exec('ALTER TABLE projects DROP COLUMN position; PRAGMA user_version=5;');
   db.close();
   const upgraded = new Tracker(file, () => now);
-  t.after(() => upgraded.close());
-  assert.deepEqual(
-    ordered(upgraded.snapshot().projects).map((p) => p.name),
-    ['Two', 'Four', 'One', 'Three'],
-  );
-  const positions = new DatabaseSync(file, { readOnly: true })
-    .prepare('SELECT name FROM projects ORDER BY position')
-    .all()
-    .map((row) => row.name);
+  try {
+    assert.deepEqual(
+      ordered(upgraded.snapshot().projects).map((p) => p.name),
+      ['Two', 'Four', 'One', 'Three'],
+    );
+  } finally {
+    upgraded.close();
+  }
+  const positions = query(file, 'SELECT name FROM projects ORDER BY position').map((row) => row.name);
   assert.deepEqual(positions, ['Two', 'Four', 'One', 'Three']);
 });
