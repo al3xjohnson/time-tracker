@@ -241,7 +241,8 @@ h1 {
 }
 .tour,
 .downloads,
-.faq {
+.faq,
+.sponsors {
   padding-block: clamp(4rem, 8vw, 7.5rem);
   border-bottom: 1px solid var(--rule);
 }
@@ -261,6 +262,7 @@ h2 {
 }
 .tour p:not(.kicker),
 #build,
+.sponsors p,
 details p {
   margin-top: 1.2rem;
   color: var(--muted);
@@ -300,15 +302,18 @@ details p {
     0 0 0 1px var(--rule),
     0 20px 52px -24px #12102940;
 }
-.downloads {
+.downloads,
+.sponsors {
   text-align: center;
 }
-#build {
+#build,
+.sponsors p {
   text-wrap: pretty;
   max-width: 44rem;
   margin-inline: auto;
 }
-.downloads .more {
+.downloads .more,
+.sponsors .more {
   margin-inline: auto;
 }
 [hidden] {
@@ -664,7 +669,8 @@ h1 em {
   }
   .tour,
   .faq,
-  .downloads {
+  .downloads,
+  .sponsors {
     max-width: 680px;
   }
   footer {
@@ -743,6 +749,7 @@ h1 em {
   }
   .tour p:not(.kicker),
   #build,
+  .sponsors p,
   details p,
   summary {
     font-size: 1rem;
