@@ -12,6 +12,9 @@ const pending = catalog
   .filter((item) => !published.some((other) => other.id === item.id))
   .map((item) => ({ ...item, version: 'Unreleased' }));
 const next = [...pending, ...published];
+// A development checkout labels new entries Unreleased; a staged release tree has
+// already recorded them under the new version. Either way the first group is current.
+const latest = next.filter((item) => item.version === next[0].version);
 const ids = (items: { id: string }[]) => items.map((item) => item.id);
 const item = (id: string, version: string, extra = {}) => ({ id, version, ...extra });
 
@@ -19,7 +22,7 @@ test('minor releases add to the page for their major version', () => {
   for (const previous of [undefined, '0.10.0', '0.9.0', '0.6.0']) {
     const { banners, rows, carried, earlier, primary } = selectHighlights(next, previous);
     assert.deepEqual(ids(banners), ['project-billing', 'assistant-setup']);
-    assert.deepEqual(ids(rows), ids(pending));
+    assert.deepEqual(ids(rows), ids(latest));
     assert(ids(carried).includes('hour-budgets'));
     assert.equal(ids(carried).includes('multiple-assistants'), previous === '0.6.0');
     assert(!ids(carried).includes('chat-timers'));

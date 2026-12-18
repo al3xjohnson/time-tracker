@@ -447,3 +447,22 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release/Clockstitch.dmg
+
+  # The one check branch rules require. Skipped jobs never expand their matrix,
+  # so per-OS names would stay pending on PRs that skip the installer tier.
+  required:
+    needs: [quality, visual, build, windows, mac, attest]
+    # Mirror quality: an unrelated label has nothing to check.
+    if: always() && (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require quality to pass and every other job to pass or be skipped
+        env:
+          QUALITY: ${{ needs.quality.result }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          [ "$QUALITY" = success ] || { echo "::error::quality: $QUALITY"; exit 1; }
+          failed=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(", ")')
+          [ -z "$failed" ] || { echo "::error::Failed or cancelled: $failed"; exit 1; }
